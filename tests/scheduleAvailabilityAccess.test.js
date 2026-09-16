@@ -284,3 +284,19 @@ test('odebranie uprawnienia nadal czyści managerskie dane i pozwala na ponowne 
   assert.match(source, /wasListeningToAnotherEmployee[\s\S]*stopAvailabilityListener\(\)/)
   assert.match(source, /if \(selectedViewMode\.value === 'all'\) \{\s*loadMonthAvailability\(\)/)
 })
+
+test('widok ukrywa zapis w trybie tylko do odczytu i pozostawia informacje dodatkowe', async () => {
+  const source = await readFile(new URL(
+    '../src/views/grafik/GrafikKalendarzDyspozycjiView.vue',
+    import.meta.url
+  ), 'utf8')
+
+  assert.match(
+    source,
+    /<button\s+v-if="canEditSelectedAvailability"\s+type="button"\s+class="schedule-availability-save-button"/
+  )
+  assert.match(
+    source,
+    /class="schedule-availability-info-button"/
+  )
+})
