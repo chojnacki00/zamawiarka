@@ -995,6 +995,7 @@
 
 
 <button
+  v-if="canEditSelectedAvailability"
   type="button"
   class="schedule-availability-save-button"
   :disabled="
