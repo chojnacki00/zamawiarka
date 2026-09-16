@@ -82,6 +82,17 @@
               {{ formatDate(schedule.dateTo) }}
             </div>
 
+            <div
+              v-if="schedule.hasUnpublishedChanges"
+              class="schedule-list-unpublished-changes"
+            >
+              <strong>Nieopublikowane zmiany</strong>
+              <span>
+                Grafik zostaĹ‚ zmieniony po publikacji. Pracownicy nadal
+                widzÄ… poprzedniÄ… wersjÄ™.
+              </span>
+            </div>
+
             <div class="schedule-list-counts">
               <span>{{ schedule.daysCount || 0 }} dni</span>
               <span>{{ schedule.assignedCount || 0 }} obsadzonych</span>
@@ -101,6 +112,14 @@
             </span>
             <div class="schedule-list-actions">
               <button
+                v-if="canPublishChanges(schedule)"
+                class="schedule-list-publish-changes-button"
+                type="button"
+                @click.stop="openPublishChangesConfirm(schedule)"
+              >
+                Opublikuj zmiany
+              </button>
+              <button
                 v-if="canUnpublish(schedule)"
                 class="schedule-list-unpublish-button"
                 type="button"
@@ -119,6 +138,41 @@
             </div>
           </div>
         </article>
+      </div>
+    </div>
+
+    <div
+      v-if="scheduleToPublishChanges"
+      class="app-dialog-overlay schedule-unpublish-overlay"
+      @click.self="closePublishChangesConfirm"
+    >
+      <div class="app-dialog-card schedule-delete-dialog">
+        <div class="app-dialog-icon schedule-publish-changes-icon">â†‘</div>
+        <div class="app-dialog-title">OpublikowaÄ‡ najnowsze zmiany?</div>
+        <div class="app-dialog-message">
+          Obecna wersja widoczna dla pracownikĂłw zostanie zastÄ…piona.
+        </div>
+        <div v-if="publishChangesError" class="schedule-delete-error">
+          {{ publishChangesError }}
+        </div>
+        <div class="app-dialog-actions">
+          <button
+            class="app-dialog-button app-dialog-cancel"
+            type="button"
+            :disabled="isPublishingChanges"
+            @click="closePublishChangesConfirm"
+          >
+            Anuluj
+          </button>
+          <button
+            class="app-dialog-button app-dialog-ok"
+            type="button"
+            :disabled="isPublishingChanges"
+            @click="confirmPublishChanges"
+          >
+            {{ isPublishingChanges ? 'Publikowanie...' : 'Opublikuj zmiany' }}
+          </button>
+        </div>
       </div>
     </div>
 
@@ -241,6 +295,9 @@ const scheduleToUnpublish = ref(null)
 const isUnpublishing = ref(false)
 const unpublishError = ref('')
 const showUnpublishSuccess = ref(false)
+const scheduleToPublishChanges = ref(null)
+const isPublishingChanges = ref(false)
+const publishChangesError = ref('')
 
 const canManageSchedule = computed(() => canUnpublishSchedule({
   employeePermissions: authorizationStore.permissions,
@@ -277,6 +334,60 @@ const canUnpublish = schedule => (
     PUBLICATION_STATUSES.PUBLISHED
   ].includes(schedule?.publicationStatus)
 )
+
+const canPublishChanges = schedule => (
+  canManageSchedule.value &&
+  schedule?.hasUnpublishedChanges === true &&
+  [
+    PUBLICATION_STATUSES.PARTIALLY_PUBLISHED,
+    PUBLICATION_STATUSES.PUBLISHED
+  ].includes(schedule?.publicationStatus)
+)
+
+const openPublishChangesConfirm = schedule => {
+  if (!canPublishChanges(schedule)) return
+
+  scheduleToPublishChanges.value = schedule
+  publishChangesError.value = ''
+}
+
+const closePublishChangesConfirm = () => {
+  if (isPublishingChanges.value) return
+
+  scheduleToPublishChanges.value = null
+  publishChangesError.value = ''
+}
+
+const confirmPublishChanges = async () => {
+  const selectedSchedule = scheduleToPublishChanges.value
+
+  if (!selectedSchedule || isPublishingChanges.value) return
+
+  isPublishingChanges.value = true
+  publishChangesError.value = ''
+
+  try {
+    await scheduleDraftsStore.publishScheduleChanges({
+      scheduleId: selectedSchedule.id,
+      expectedSchedule: {
+        id: selectedSchedule.id,
+        dateFrom: selectedSchedule.dateFrom,
+        dateTo: selectedSchedule.dateTo,
+        publicationStatus: selectedSchedule.publicationStatus,
+        publishedUntil: selectedSchedule.publishedUntil ?? null,
+        publishedRevision:
+          Number(selectedSchedule.publishedRevision) || 0
+      }
+    })
+    scheduleToPublishChanges.value = null
+  } catch (error) {
+    console.error('BĹ‚Ä…d publikowania zmian grafiku:', error)
+    publishChangesError.value =
+      'Nie udaĹ‚o siÄ™ opublikowaÄ‡ zmian. Poprzednia wersja pozostaje dostÄ™pna dla pracownikĂłw.'
+  } finally {
+    isPublishingChanges.value = false
+  }
+}
 
 const openUnpublishConfirm = schedule => {
   if (!canUnpublish(schedule)) return
@@ -541,6 +652,27 @@ const getStatusClass = schedule => {
   font-weight: 650;
 }
 
+.schedule-list-unpublished-changes {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  margin-top: 12px;
+  padding: 10px 12px;
+  border: 1px solid #fdba74;
+  border-radius: 12px;
+  color: #9a3412;
+  background: #fff7ed;
+}
+
+.schedule-list-unpublished-changes strong {
+  font-size: 13px;
+}
+
+.schedule-list-unpublished-changes span {
+  font-size: 12px;
+  line-height: 1.4;
+}
+
 .schedule-list-counts {
   display: flex;
   flex-wrap: wrap;
@@ -666,6 +798,11 @@ const getStatusClass = schedule => {
   background: #ffedd5;
 }
 
+.schedule-list-publish-changes-button {
+  color: #ffffff;
+  background: #0f766e;
+}
+
 .schedule-delete-overlay,
 .schedule-unpublish-overlay {
   z-index: 4000;
@@ -683,6 +820,11 @@ const getStatusClass = schedule => {
 .schedule-unpublish-icon {
   color: #ffffff;
   background: #ea580c;
+}
+
+.schedule-publish-changes-icon {
+  color: #ffffff;
+  background: #0f766e;
 }
 
 .schedule-unpublish-success-icon {

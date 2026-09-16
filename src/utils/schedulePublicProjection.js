@@ -465,3 +465,65 @@ export const preparePublicScheduleProjection = ({
     writesCount: assertAtomicPublicationSize(days.length)
   }
 }
+
+export const preparePublicScheduleChangesProjection = ({
+  previousSchedule,
+  publishedSchedule,
+  previousDays = [],
+  publishedDays = [],
+  existingHeader,
+  existingDays = [],
+  updatedAt
+} = {}) => {
+  assertExpectedPublicScheduleHeader({
+    existingHeader,
+    previousSchedule
+  })
+
+  const previousDaysByDate = new Map(
+    previousDays.map(day => [day?.date || day?.id, day])
+  )
+  const existingDaysByDate = new Map(
+    existingDays.map(day => [day?.date || day?.id, day])
+  )
+  const days = publishedDays.map(day => {
+    const dateKey = day?.date || day?.id
+    const previousDay = previousDaysByDate.get(dateKey)
+    const existingDay = existingDaysByDate.get(dateKey)
+
+    if (!previousDay || !existingDay) {
+      throw new Error(
+        `Brakuje poprzedniej publikacji dnia ${dateKey || ''}.`
+      )
+    }
+
+    assertExpectedPublicScheduleDay({
+      existingDay,
+      expectedDay: buildPublicScheduleDay({
+        day: previousDay,
+        publishedAt: existingDay.publishedAt,
+        updatedAt: existingDay.updatedAt
+      })
+    })
+
+    return buildPublicScheduleDay({
+      day,
+      publishedAt: existingDay.publishedAt,
+      updatedAt
+    })
+  })
+  const header = buildPublicScheduleHeader({
+    schedule: publishedSchedule,
+    publishedAt: existingHeader?.publishedAt,
+    lastPublishedAt: updatedAt,
+    updatedAt
+  })
+
+  assertPublicProjectionShape({ header, days })
+
+  return {
+    header,
+    days,
+    writesCount: assertAtomicPublicationSize(days.length)
+  }
+}

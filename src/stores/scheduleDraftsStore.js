@@ -61,9 +61,11 @@ import {
   canPublishSchedule,
   getPublicationDateKeys,
   getWorkingEditPublicationState,
-  prepareSchedulePublication
+  prepareSchedulePublication,
+  prepareSchedulePublicationChanges
 } from '../utils/schedulePublication.js'
 import {
+  preparePublicScheduleChangesProjection,
   preparePublicScheduleProjection
 } from '../utils/schedulePublicProjection.js'
 import {
@@ -429,6 +431,7 @@ export const useScheduleDraftsStore = defineStore(
           workingRevision: 1,
           publishedRevision: 0,
           hasUnpublishedChanges: false,
+          unpublishedChangedDayIds: [],
           publishedAt: null,
           lastPublishedAt: null,
           publishedByEmployeeId: null,
@@ -1138,6 +1141,207 @@ export const useScheduleDraftsStore = defineStore(
       return result
     }
 
+    const publishScheduleChanges = async ({
+      scheduleId,
+      expectedSchedule
+    } = {}) => {
+      const authorizationStore = useAuthorizationStore()
+      authorizationStore.requirePermission('can_manage_schedule')
+      const restaurantId = await getRestaurantId()
+
+      if (!restaurantId || !scheduleId) {
+        throw new Error('Brak danych grafiku do publikacji zmian.')
+      }
+
+      if (!canPublishSchedule({
+        employeePermissions: authorizationStore.permissions,
+        isOwner: authorizationStore.isOwner,
+        isFirebaseEmployee: authorizationStore.isFirebaseEmployee
+      })) {
+        throw new Error(
+          'Nie masz uprawnienia do publikowania zmian grafiku.'
+        )
+      }
+
+      const expectedHeader = {
+        ...(expectedSchedule || {}),
+        id: scheduleId,
+        publishedUntil: expectedSchedule?.publishedUntil ?? null,
+        publishedRevision:
+          Number(expectedSchedule?.publishedRevision) || 0
+      }
+      const publishedDateKeys = getDateKeysInRange(
+        expectedHeader.dateFrom,
+        expectedHeader.publishedUntil
+      )
+      const scheduleRef = doc(
+        db,
+        'users',
+        restaurantId,
+        'grafiki',
+        scheduleId
+      )
+      const publicScheduleRef = doc(
+        db,
+        'users',
+        restaurantId,
+        'grafiki_opublikowane',
+        scheduleId
+      )
+      const dayRefs = publishedDateKeys.map(dateKey => doc(
+        db,
+        'users',
+        restaurantId,
+        'grafik_dni',
+        getScheduleDayDocumentId(dateKey)
+      ))
+      const publicDayRefs = publishedDateKeys.map(dateKey => doc(
+        db,
+        'users',
+        restaurantId,
+        'grafik_opublikowane_dni',
+        getScheduleDayDocumentId(dateKey)
+      ))
+      const auth = getAuth()
+      const performer = {
+        employeeId: authorizationStore.employeeId || null,
+        authUid: authorizationStore.isEmployee
+          ? null
+          : auth.currentUser?.uid || null
+      }
+
+      const result = await runTransaction(db, async transaction => {
+        const snapshots = await Promise.all([
+          transaction.get(scheduleRef),
+          transaction.get(publicScheduleRef),
+          ...dayRefs.map(dayRef => transaction.get(dayRef)),
+          ...publicDayRefs.map(dayRef => transaction.get(dayRef))
+        ])
+        const scheduleSnapshot = snapshots[0]
+        const publicScheduleSnapshot = snapshots[1]
+        const daySnapshots = snapshots.slice(2, 2 + dayRefs.length)
+        const publicDaySnapshots = snapshots.slice(2 + dayRefs.length)
+
+        if (!scheduleSnapshot.exists()) {
+          throw new Error('Nie znaleziono nagĹ‚Ăłwka grafiku.')
+        }
+
+        const scheduleData = scheduleSnapshot.data()
+        const existingDays = daySnapshots
+          .filter(snapshot => snapshot.exists())
+          .map(snapshot => ({
+            id: snapshot.id,
+            ...snapshot.data()
+          }))
+        const prepared = prepareSchedulePublicationChanges({
+          schedule: {
+            id: scheduleSnapshot.id,
+            ...scheduleData
+          },
+          days: existingDays,
+          expectedPublicationStatus:
+            expectedHeader.publicationStatus,
+          expectedPublishedUntil:
+            expectedHeader.publishedUntil,
+          expectedPublishedRevision:
+            expectedHeader.publishedRevision
+        })
+        const publishedAt = serverTimestamp()
+        const headerUpdate = {
+          ...prepared.header,
+          lastPublishedAt: publishedAt,
+          lastPublishedByEmployeeId: performer.employeeId,
+          lastPublishedByAuthUid: performer.authUid,
+          updatedAt: publishedAt
+        }
+        const publicProjection = preparePublicScheduleChangesProjection({
+          previousSchedule: {
+            id: scheduleSnapshot.id,
+            ...scheduleData
+          },
+          publishedSchedule: {
+            id: scheduleSnapshot.id,
+            ...scheduleData,
+            ...headerUpdate
+          },
+          previousDays: prepared.previousDays,
+          publishedDays: prepared.days,
+          existingHeader: publicScheduleSnapshot.exists()
+            ? {
+                id: publicScheduleSnapshot.id,
+                ...publicScheduleSnapshot.data()
+              }
+            : null,
+          existingDays: publicDaySnapshots
+            .filter(snapshot => snapshot.exists())
+            .map(snapshot => ({
+              id: snapshot.id,
+              ...snapshot.data()
+            })),
+          updatedAt: publishedAt
+        })
+        const preparedDaysByDate = new Map(
+          prepared.days.map(day => [day.date, day])
+        )
+        const publicDaysByDate = new Map(
+          publicProjection.days.map(day => [day.date, day])
+        )
+
+        daySnapshots.forEach(daySnapshot => {
+          const preparedDay = preparedDaysByDate.get(daySnapshot.id)
+
+          if (!preparedDay) return
+
+          transaction.update(daySnapshot.ref, {
+            publishedShifts: preparedDay.publishedShifts,
+            publishedRevision: preparedDay.publishedRevision,
+            hasUnpublishedChanges: false,
+            updatedAt: publishedAt
+          })
+          transaction.set(
+            publicDayRefs[publishedDateKeys.indexOf(daySnapshot.id)],
+            publicDaysByDate.get(daySnapshot.id)
+          )
+        })
+        transaction.update(scheduleRef, headerUpdate)
+        transaction.set(publicScheduleRef, publicProjection.header)
+
+        return {
+          schedule: {
+            id: scheduleSnapshot.id,
+            ...scheduleData,
+            ...headerUpdate
+          },
+          days: prepared.days,
+          publicProjection
+        }
+      })
+
+      result.days.forEach(publishedDay => {
+        const dayIndex = currentDays.value.findIndex(
+          day => day.id === publishedDay.id
+        )
+
+        if (dayIndex !== -1) {
+          currentDays.value[dayIndex] = publishedDay
+        }
+      })
+
+      if (currentSchedule.value?.id === result.schedule.id) {
+        currentSchedule.value = result.schedule
+      }
+
+      const scheduleIndex = schedules.value.findIndex(
+        schedule => schedule.id === result.schedule.id
+      )
+
+      if (scheduleIndex !== -1) {
+        schedules.value[scheduleIndex] = result.schedule
+      }
+
+      return result
+    }
+
     const unpublishSchedule = async ({
       scheduleId,
       expectedSchedule = null
@@ -1517,7 +1721,9 @@ export const useScheduleDraftsStore = defineStore(
           Number(scheduleData.vacanciesCount) || 0
         const publicationState = getWorkingEditPublicationState({
           day: dayData,
-          schedule: scheduleData
+          schedule: scheduleData,
+          nextWorkingShifts: nextShifts,
+          knownDays: currentDays.value
         })
         const nextDay = {
           ...dayData,
@@ -1540,7 +1746,9 @@ export const useScheduleDraftsStore = defineStore(
           workingRevision:
             (Number(scheduleData.workingRevision) || 0) + 1,
           hasUnpublishedChanges:
-            publicationState.scheduleHasUnpublishedChanges
+            publicationState.scheduleHasUnpublishedChanges,
+          unpublishedChangedDayIds:
+            publicationState.unpublishedChangedDayIds
         }
 
         transaction.update(dayRef, {
@@ -1558,6 +1766,8 @@ export const useScheduleDraftsStore = defineStore(
           workingRevision: nextSchedule.workingRevision,
           hasUnpublishedChanges:
             publicationState.scheduleHasUnpublishedChanges,
+          unpublishedChangedDayIds:
+            publicationState.unpublishedChangedDayIds,
           updatedAt: serverTimestamp()
         })
 
@@ -1705,7 +1915,9 @@ export const useScheduleDraftsStore = defineStore(
         ]
         const publicationState = getWorkingEditPublicationState({
           day: dayData,
-          schedule: scheduleData
+          schedule: scheduleData,
+          nextWorkingShifts: nextShifts,
+          knownDays: currentDays.value
         })
         const nextDay = {
           ...dayData,
@@ -1728,7 +1940,9 @@ export const useScheduleDraftsStore = defineStore(
           workingRevision:
             (Number(scheduleData.workingRevision) || 0) + 1,
           hasUnpublishedChanges:
-            publicationState.scheduleHasUnpublishedChanges
+            publicationState.scheduleHasUnpublishedChanges,
+          unpublishedChangedDayIds:
+            publicationState.unpublishedChangedDayIds
         }
 
         transaction.update(dayRef, {
@@ -1746,6 +1960,8 @@ export const useScheduleDraftsStore = defineStore(
           workingRevision: nextSchedule.workingRevision,
           hasUnpublishedChanges:
             publicationState.scheduleHasUnpublishedChanges,
+          unpublishedChangedDayIds:
+            publicationState.unpublishedChangedDayIds,
           updatedAt: serverTimestamp()
         })
 
@@ -1847,7 +2063,9 @@ export const useScheduleDraftsStore = defineStore(
         ]
         const publicationState = getWorkingEditPublicationState({
           day: dayData,
-          schedule: scheduleData
+          schedule: scheduleData,
+          nextWorkingShifts: nextShifts,
+          knownDays: currentDays.value
         })
         const nextDay = {
           ...dayData,
@@ -1872,7 +2090,9 @@ export const useScheduleDraftsStore = defineStore(
           workingRevision:
             (Number(scheduleData.workingRevision) || 0) + 1,
           hasUnpublishedChanges:
-            publicationState.scheduleHasUnpublishedChanges
+            publicationState.scheduleHasUnpublishedChanges,
+          unpublishedChangedDayIds:
+            publicationState.unpublishedChangedDayIds
         }
 
         transaction.update(dayRef, {
@@ -1890,6 +2110,8 @@ export const useScheduleDraftsStore = defineStore(
           workingRevision: nextSchedule.workingRevision,
           hasUnpublishedChanges:
             publicationState.scheduleHasUnpublishedChanges,
+          unpublishedChangedDayIds:
+            publicationState.unpublishedChangedDayIds,
           updatedAt: serverTimestamp()
         })
 
@@ -1995,7 +2217,7 @@ export const useScheduleDraftsStore = defineStore(
 
         const scheduleData = scheduleSnapshot.data()
         const changedDays = []
-        let changedPublishedDay = false
+        let publicationScheduleState = scheduleData
 
         daySnapshots.forEach((daySnapshot, dayIndex) => {
           if (!daySnapshot.exists()) return
@@ -2042,11 +2264,17 @@ export const useScheduleDraftsStore = defineStore(
 
           const publicationState = getWorkingEditPublicationState({
             day: dayData,
-            schedule: scheduleData
+            schedule: publicationScheduleState,
+            nextWorkingShifts: nextShifts,
+            knownDays: currentDays.value
           })
-          changedPublishedDay =
-            changedPublishedDay ||
-            publicationState.dayHasUnpublishedChanges
+          publicationScheduleState = {
+            ...publicationScheduleState,
+            hasUnpublishedChanges:
+              publicationState.scheduleHasUnpublishedChanges,
+            unpublishedChangedDayIds:
+              publicationState.unpublishedChangedDayIds
+          }
 
           const nextDay = {
             ...dayData,
@@ -2084,14 +2312,17 @@ export const useScheduleDraftsStore = defineStore(
           workingRevision:
             (Number(scheduleData.workingRevision) || 0) + 1,
           hasUnpublishedChanges:
-            scheduleData.hasUnpublishedChanges === true ||
-            changedPublishedDay
+            publicationScheduleState.hasUnpublishedChanges,
+          unpublishedChangedDayIds:
+            publicationScheduleState.unpublishedChangedDayIds
         }
 
         transaction.update(scheduleRef, {
           workingRevision: nextSchedule.workingRevision,
           hasUnpublishedChanges:
             nextSchedule.hasUnpublishedChanges,
+          unpublishedChangedDayIds:
+            nextSchedule.unpublishedChangedDayIds,
           updatedAt: serverTimestamp()
         })
 
@@ -2148,6 +2379,7 @@ export const useScheduleDraftsStore = defineStore(
       fetchSchedule,
       fetchScheduleDays,
       publishSchedule,
+      publishScheduleChanges,
       unpublishSchedule,
       fetchPlanningContext,
       updateWorkingShift,

@@ -4,6 +4,7 @@ import {
   isValidDateRange
 } from './scheduleCreationValidation.js'
 import { FIRESTORE_ATOMIC_WRITE_LIMIT } from './scheduleStructure.js'
+import { normalizeSchedulePositionColor } from './schedulePositionColors.js'
 
 export const PUBLICATION_STATUSES = Object.freeze({
   UNPUBLISHED: 'unpublished',
@@ -73,6 +74,79 @@ export const isScheduleDayPublished = day => (
   (Number(day?.publishedRevision) || 0) > 0
 )
 
+const normalizeNullableText = value => {
+  const normalized = String(value || '').trim()
+  return normalized || null
+}
+
+const buildComparablePublicShift = shift => {
+  const employeeId = normalizeNullableText(shift?.employeeId)
+
+  if (!employeeId) return null
+
+  const comparableShift = {
+    id: normalizeNullableText(shift?.id),
+    shiftGroupId: normalizeNullableText(shift?.shiftGroupId),
+    employeeId,
+    employeeNameSnapshot:
+      normalizeNullableText(shift?.employeeNameSnapshot),
+    positionId: normalizeNullableText(shift?.positionId),
+    positionNameSnapshot:
+      normalizeNullableText(shift?.positionNameSnapshot),
+    from: normalizeNullableText(shift?.from),
+    to: normalizeNullableText(shift?.to),
+    shiftType: shift?.origin === 'MANUAL_EXTRA'
+      ? 'EXTRA'
+      : 'REGULAR'
+  }
+
+  if (
+    comparableShift.positionId &&
+    Object.hasOwn(shift || {}, 'positionColorSnapshot')
+  ) {
+    comparableShift.positionColorSnapshot = normalizeNullableText(
+      normalizeSchedulePositionColor(shift.positionColorSnapshot)
+    )
+  }
+
+  return comparableShift
+}
+
+const getComparablePublicShifts = shifts => (
+  (Array.isArray(shifts) ? shifts : [])
+    .map(buildComparablePublicShift)
+    .filter(Boolean)
+    .sort((first, second) => (
+      String(first.id || '').localeCompare(String(second.id || ''))
+    ))
+)
+
+export const hasUnpublishedPublicChangesForDay = ({
+  day,
+  workingShifts = day?.workingShifts
+} = {}) => (
+  isScheduleDayPublished(day) &&
+  JSON.stringify(getComparablePublicShifts(workingShifts)) !==
+    JSON.stringify(getComparablePublicShifts(day?.publishedShifts))
+)
+
+const getDayId = day => String(day?.date || day?.id || '').trim()
+
+const getInitialChangedDayIds = ({ schedule, knownDays }) => {
+  if (Array.isArray(schedule?.unpublishedChangedDayIds)) {
+    return new Set(
+      schedule.unpublishedChangedDayIds.map(String).filter(Boolean)
+    )
+  }
+
+  return new Set(
+    (Array.isArray(knownDays) ? knownDays : [])
+      .filter(day => hasUnpublishedPublicChangesForDay({ day }))
+      .map(getDayId)
+      .filter(Boolean)
+  )
+}
+
 export const getDefaultPublicationEndDate = schedule => {
   const dateTo = String(schedule?.dateTo || '').trim()
 
@@ -92,15 +166,36 @@ export const getDefaultPublicationEndDate = schedule => {
 
 export const getWorkingEditPublicationState = ({
   day,
-  schedule
+  schedule,
+  nextWorkingShifts = day?.workingShifts,
+  knownDays = []
 } = {}) => {
-  const editedDayWasPublished = isScheduleDayPublished(day)
+  const dayId = getDayId(day)
+  const dayHasUnpublishedChanges =
+    hasUnpublishedPublicChangesForDay({
+      day,
+      workingShifts: nextWorkingShifts
+    })
+  const changedDayIds = getInitialChangedDayIds({
+    schedule,
+    knownDays
+  })
+
+  if (dayId) {
+    if (dayHasUnpublishedChanges) {
+      changedDayIds.add(dayId)
+    } else {
+      changedDayIds.delete(dayId)
+    }
+  }
+
+  const unpublishedChangedDayIds = [...changedDayIds].sort()
 
   return {
-    dayHasUnpublishedChanges: editedDayWasPublished,
+    dayHasUnpublishedChanges,
     scheduleHasUnpublishedChanges:
-      schedule?.hasUnpublishedChanges === true ||
-      editedDayWasPublished
+      unpublishedChangedDayIds.length > 0,
+    unpublishedChangedDayIds
   }
 }
 
@@ -312,7 +407,134 @@ export const prepareSchedulePublication = ({
       publishedRevision:
         (Number(schedule.publishedRevision) || 0) + 1,
       hasUnpublishedChanges:
-        schedule.hasUnpublishedChanges === true
+        schedule.hasUnpublishedChanges === true,
+      ...(Array.isArray(schedule.unpublishedChangedDayIds)
+        ? {
+            unpublishedChangedDayIds: [
+              ...schedule.unpublishedChangedDayIds
+            ]
+          }
+        : {})
+    }
+  }
+}
+
+export const prepareSchedulePublicationChanges = ({
+  schedule,
+  days,
+  expectedPublicationStatus,
+  expectedPublishedUntil,
+  expectedPublishedRevision,
+  expectedDayRevisions
+} = {}) => {
+  if (![
+    PUBLICATION_STATUSES.PARTIALLY_PUBLISHED,
+    PUBLICATION_STATUSES.PUBLISHED
+  ].includes(schedule?.publicationStatus)) {
+    throw new Error('Grafik nie ma aktywnej publikacji do zaktualizowania.')
+  }
+
+  if (
+    expectedPublicationStatus !== undefined &&
+    schedule.publicationStatus !== expectedPublicationStatus
+  ) {
+    throw new Error(
+      'Status publikacji zmieniĹ‚ siÄ™ na innym urzÄ…dzeniu. OdĹ›wieĹĽ widok.'
+    )
+  }
+
+  const publishedUntil = String(schedule?.publishedUntil || '').trim()
+
+  if (
+    !isValidDateKey(publishedUntil) ||
+    publishedUntil < schedule?.dateFrom ||
+    publishedUntil > schedule?.dateTo
+  ) {
+    throw new Error('Zapisany zakres publikacji jest niespĂłjny.')
+  }
+
+  if (
+    expectedPublishedUntil !== undefined &&
+    publishedUntil !== expectedPublishedUntil
+  ) {
+    throw new Error(
+      'Zakres publikacji zmieniĹ‚ siÄ™ na innym urzÄ…dzeniu. OdĹ›wieĹĽ widok.'
+    )
+  }
+
+  if (
+    expectedPublishedRevision !== undefined &&
+    (Number(schedule?.publishedRevision) || 0) !==
+      Number(expectedPublishedRevision)
+  ) {
+    throw new Error(
+      'Grafik zostaĹ‚ opublikowany na innym urzÄ…dzeniu. OdĹ›wieĹĽ widok.'
+    )
+  }
+
+  const publishedDateKeys = new Set(getDateKeysInRange(
+    schedule.dateFrom,
+    publishedUntil
+  ))
+  const sourceDays = (Array.isArray(days) ? days : []).filter(day => (
+    publishedDateKeys.has(getDayDateKey(day))
+  ))
+
+  if (sourceDays.length !== publishedDateKeys.size) {
+    throw new Error(
+      'Brakuje dni opublikowanego zakresu. Aktualizacja zostaĹ‚a anulowana.'
+    )
+  }
+
+  const changedDays = sourceDays.filter(day => (
+    hasUnpublishedPublicChangesForDay({ day })
+  ))
+
+  if (!changedDays.length) {
+    throw new Error('Grafik nie zawiera zmian wymagajÄ…cych publikacji.')
+  }
+
+  assertAtomicPublicationSize(changedDays.length)
+
+  const publishedDays = changedDays.map(day => {
+    const dateKey = getDayDateKey(day)
+    const expectedWorkingRevision = getExpectedRevision(
+      expectedDayRevisions,
+      dateKey
+    )
+
+    if (
+      expectedDayRevisions !== undefined &&
+      Number(day.workingRevision) !== Number(expectedWorkingRevision)
+    ) {
+      throw new Error(
+        `DzieĹ„ ${dateKey} zmieniĹ‚ siÄ™ na innym urzÄ…dzeniu. OdĹ›wieĹĽ grafik.`
+      )
+    }
+
+    return {
+      ...day,
+      publishedShifts: cloneValue(
+        Array.isArray(day.workingShifts) ? day.workingShifts : []
+      ),
+      publishedRevision: Number(day.workingRevision),
+      hasUnpublishedChanges: false
+    }
+  })
+
+  return {
+    dateKeys: publishedDays.map(getDayDateKey),
+    previousDays: changedDays,
+    days: publishedDays,
+    header: {
+      publicationStatus: schedule.publicationStatus,
+      publishedUntil,
+      publishedDaysCount:
+        Number(schedule.publishedDaysCount) || publishedDateKeys.size,
+      publishedRevision:
+        (Number(schedule.publishedRevision) || 0) + 1,
+      hasUnpublishedChanges: false,
+      unpublishedChangedDayIds: []
     }
   }
 }
