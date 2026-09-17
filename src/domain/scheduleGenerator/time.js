@@ -66,11 +66,3 @@ export const shiftDateKey = (dateKey, days) => {
 }
 
 export const getWeekday = dateKey => parseDateKey(dateKey)?.getUTCDay()
-
-export const areConsecutiveDates = (first, second) => {
-  const firstDate = parseDateKey(first)
-  const secondDate = parseDateKey(second)
-  return Boolean(
-    firstDate && secondDate && secondDate.getTime() - firstDate.getTime() === DAY_MS
-  )
-}

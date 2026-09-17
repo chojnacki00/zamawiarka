@@ -6,9 +6,11 @@ import {
   useScheduleEmploymentProfilesStore
 } from '../src/stores/scheduleEmploymentProfilesStore.js'
 import {
+  getConsecutiveWorkRunContainingDate,
   getEmploymentRuleWarnings,
   getRequiredWeeklyMaximumHours,
   getScaledEmploymentProfile,
+  getWeeklyRestAssessment,
   getWeeklyMaximumValidationMessage
 } from '../src/utils/employmentRules.js'
 
@@ -328,4 +330,260 @@ test('pracownik bez profilu nie otrzymuje reguł profilowych', () => {
   })
 
   assert.deepEqual(warnings, [])
+})
+
+const dateKey = offset => {
+  const date = new Date(Date.UTC(2026, 8, 7 + offset))
+  return date.toISOString().slice(0, 10)
+}
+
+const buildDays = (count, shiftsByOffset = {}) => Array.from(
+  { length: count },
+  (_, offset) => createDay(
+    dateKey(offset),
+    shiftsByOffset[offset] || null
+  )
+)
+
+const getManualWarnings = ({
+  count,
+  evaluatedOffset,
+  workedOffsets,
+  candidateFrom = '09:00',
+  candidateTo = '17:00',
+  rules = {},
+  generatorSettings = null
+}) => {
+  const shiftsByOffset = Object.fromEntries(
+    workedOffsets
+      .filter(offset => offset !== evaluatedOffset)
+      .map(offset => [offset, createShift(
+        `shift-${offset}`,
+        '09:00',
+        '17:00'
+      )])
+  )
+  const days = buildDays(count, shiftsByOffset)
+  const employee = {
+    ...createEmployee(100),
+    effectiveEmploymentRules: createProfile({
+      targetHours: { applies: false, amount: 0, unit: 'week' },
+      maximumWeeklyHours: { applies: false, hours: 168 },
+      minimumRest: { applies: false, hours: 11 },
+      minimumWeeklyRest: { applies: false, hours: 35 },
+      maximumConsecutiveDays: { applies: false, days: 6 },
+      ...rules
+    })
+  }
+
+  return getEmploymentRuleWarnings({
+    employee,
+    profile: null,
+    days,
+    day: days[evaluatedOffset],
+    shift: createShift('candidate', candidateFrom, candidateTo),
+    generatorSettings
+  })
+}
+
+test('poniedziałek–piątek pozostawia ponad 35 godzin odpoczynku weekendowego', () => {
+  const warnings = getManualWarnings({
+    count: 7,
+    evaluatedOffset: 4,
+    workedOffsets: [0, 1, 2, 3, 4],
+    rules: { minimumWeeklyRest: { applies: true, hours: 35 } }
+  })
+  assert.equal(warnings.some(warning => warning.includes(
+    'odpoczynku tygodniowego'
+  )), false)
+})
+
+test('dokładnie 35 godzin odpoczynku tygodniowego spełnia regułę', () => {
+  const shifts = [
+    { date: dateKey(0), from: '08:00', to: '20:00' },
+    { date: dateKey(1), from: '08:00', to: '20:00' },
+    { date: dateKey(2), from: '08:00', to: '20:00' },
+    { date: dateKey(5), from: '08:00', to: '20:00' },
+    { date: dateKey(6), from: '08:00', to: '20:00' }
+  ]
+  const assessment = getWeeklyRestAssessment({
+    shifts,
+    evaluatedShift: {
+      date: dateKey(4),
+      from: '07:00',
+      to: '20:00'
+    },
+    rangeDateFrom: dateKey(0),
+    rangeDateTo: dateKey(6),
+    minimumHours: 35
+  })
+  assert.equal(assessment.evaluated, true)
+  assert.equal(assessment.longestRestHours, 35)
+  assert.equal(assessment.violation, false)
+})
+
+test('odpoczynek krótszy niż 35 godzin tworzy ręczne ostrzeżenie', () => {
+  const shiftsByOffset = {
+    0: createShift('shift-0', '08:00', '20:00'),
+    1: createShift('shift-1', '08:00', '20:00'),
+    2: createShift('shift-2', '08:00', '20:00'),
+    5: createShift('shift-5', '08:00', '20:00'),
+    6: createShift('shift-6', '08:00', '20:00')
+  }
+  const days = buildDays(7, shiftsByOffset)
+  const employee = {
+    ...createEmployee(100),
+    effectiveEmploymentRules: createProfile({
+      targetHours: { applies: false, amount: 0, unit: 'week' },
+      maximumWeeklyHours: { applies: false, hours: 168 },
+      minimumRest: { applies: false, hours: 11 },
+      minimumWeeklyRest: { applies: true, hours: 35 },
+      maximumConsecutiveDays: { applies: false, days: 6 }
+    })
+  }
+  const warnings = getEmploymentRuleWarnings({
+    employee,
+    profile: null,
+    days,
+    day: days[4],
+    shift: createShift('candidate', '06:00', '20:00')
+  })
+  assert.ok(warnings.some(warning => warning.includes(
+    'najdłuższa nieprzerwana przerwa wynosi 34 h'
+  )))
+})
+
+test('12 kolejnych zmian bez 35 godzin przerwy narusza odpoczynek tygodniowy', () => {
+  const warnings = getManualWarnings({
+    count: 12,
+    evaluatedOffset: 11,
+    workedOffsets: Array.from({ length: 12 }, (_, index) => index),
+    rules: { minimumWeeklyRest: { applies: true, hours: 35 } }
+  })
+  assert.ok(warnings.some(warning => warning.includes(
+    'odpoczynku tygodniowego'
+  )))
+})
+
+test('nieaktywna reguła odpoczynku tygodniowego nie tworzy ostrzeżenia', () => {
+  const warnings = getManualWarnings({
+    count: 12,
+    evaluatedOffset: 11,
+    workedOffsets: Array.from({ length: 12 }, (_, index) => index),
+    rules: { minimumWeeklyRest: { applies: false, hours: 35 } }
+  })
+  assert.equal(warnings.some(warning => warning.includes(
+    'odpoczynku tygodniowego'
+  )), false)
+})
+
+test('ręczne ostrzeżenie nie zależy od trybu generatora', () => {
+  const base = {
+    count: 12,
+    evaluatedOffset: 11,
+    workedOffsets: Array.from({ length: 12 }, (_, index) => index),
+    rules: { minimumWeeklyRest: { applies: true, hours: 35 } }
+  }
+  const hardWarnings = getManualWarnings({
+    ...base,
+    generatorSettings: { minimumWeeklyRest: { mode: 'hard' } }
+  })
+  const offWarnings = getManualWarnings({
+    ...base,
+    generatorSettings: { minimumWeeklyRest: { mode: 'off' } }
+  })
+  assert.deepEqual(hardWarnings, offWarnings)
+  assert.ok(hardWarnings.some(warning => warning.includes(
+    'odpoczynku tygodniowego'
+  )))
+})
+
+test('seria sześciu dni mieści się w limicie sześciu', () => {
+  const warnings = getManualWarnings({
+    count: 6,
+    evaluatedOffset: 5,
+    workedOffsets: [0, 1, 2, 3, 4, 5],
+    rules: { maximumConsecutiveDays: { applies: true, days: 6 } }
+  })
+  assert.equal(warnings.some(warning => warning.includes(
+    'kolejnych dni pracy'
+  )), false)
+})
+
+test('siódmy dzień tworzy ostrzeżenie dla serii siedmiu dni', () => {
+  const warnings = getManualWarnings({
+    count: 7,
+    evaluatedOffset: 6,
+    workedOffsets: [0, 1, 2, 3, 4, 5, 6],
+    rules: { maximumConsecutiveDays: { applies: true, days: 6 } }
+  })
+  assert.ok(warnings.some(warning => warning.includes(
+    '7 dni zamiast maksymalnie 6'
+  )))
+})
+
+test('12 kolejnych dni tworzy ostrzeżenie dotyczące tej serii', () => {
+  const warnings = getManualWarnings({
+    count: 12,
+    evaluatedOffset: 11,
+    workedOffsets: Array.from({ length: 12 }, (_, index) => index),
+    rules: { maximumConsecutiveDays: { applies: true, days: 6 } }
+  })
+  assert.ok(warnings.some(warning => warning.includes(
+    '12 dni zamiast maksymalnie 6'
+  )))
+})
+
+test('dzień wolny przerywa wcześniejszą serię 12 dni', () => {
+  const warnings = getManualWarnings({
+    count: 14,
+    evaluatedOffset: 13,
+    workedOffsets: [
+      ...Array.from({ length: 12 }, (_, index) => index),
+      13
+    ],
+    rules: { maximumConsecutiveDays: { applies: true, days: 6 } }
+  })
+  assert.equal(warnings.some(warning => warning.includes(
+    'kolejnych dni pracy'
+  )), false)
+})
+
+test('nowa seria po dniu wolnym otrzymuje własne ostrzeżenie', () => {
+  const warnings = getManualWarnings({
+    count: 20,
+    evaluatedOffset: 19,
+    workedOffsets: [
+      ...Array.from({ length: 12 }, (_, index) => index),
+      ...Array.from({ length: 7 }, (_, index) => index + 13)
+    ],
+    rules: { maximumConsecutiveDays: { applies: true, days: 6 } }
+  })
+  assert.ok(warnings.some(warning => warning.includes(
+    '7 dni zamiast maksymalnie 6'
+  )))
+  assert.equal(warnings.some(warning => warning.includes('12 dni')), false)
+})
+
+test('dwie oddzielne serie są liczone niezależnie', () => {
+  assert.equal(getConsecutiveWorkRunContainingDate(
+    [dateKey(0), dateKey(1), dateKey(2), dateKey(4), dateKey(5)],
+    dateKey(5)
+  ), 2)
+})
+
+test('oceniany dzień nie dziedziczy dłuższej błędnej serii z innej części grafiku', () => {
+  const warnings = getManualWarnings({
+    count: 17,
+    evaluatedOffset: 16,
+    workedOffsets: [
+      ...Array.from({ length: 12 }, (_, index) => index),
+      15,
+      16
+    ],
+    rules: { maximumConsecutiveDays: { applies: true, days: 6 } }
+  })
+  assert.equal(warnings.some(warning => warning.includes(
+    'kolejnych dni pracy'
+  )), false)
 })

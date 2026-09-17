@@ -1,5 +1,10 @@
 import { getCompetencyStars } from '../../utils/employeeAssignments.js'
-import { getShiftHours, roundHours } from '../../utils/employmentRules.js'
+import {
+  getConsecutiveWorkRunContainingDate,
+  getShiftHours,
+  getWeeklyRestAssessment,
+  roundHours
+} from '../../utils/employmentRules.js'
 import { isManualAssignment } from '../../utils/scheduleAssignments.js'
 import {
   CANDIDATE_STATUSES,
@@ -11,7 +16,6 @@ import {
 } from './constants.js'
 import { normalizeScheduleGeneratorInput } from './normalizeInput.js'
 import {
-  areConsecutiveDates,
   getIsoWeekKey,
   getRestHoursBetween,
   getShiftInterval,
@@ -87,55 +91,6 @@ const addProfileFinding = ({
     penalty: mode === 'suggestion' ? 25 : 0,
     details
   }))
-}
-
-const getLongestConsecutiveRun = dates => {
-  const sorted = [...new Set(dates)].sort()
-  let longest = 0
-  let current = 0
-  let previous = null
-  sorted.forEach(date => {
-    current = previous && areConsecutiveDates(previous, date)
-      ? current + 1
-      : 1
-    longest = Math.max(longest, current)
-    previous = date
-  })
-  return longest
-}
-
-const getLongestWeeklyRestHours = (shifts, weekKey) => {
-  const weekStart = new Date(`${weekKey}T00:00:00.000Z`).getTime()
-  const weekEnd = weekStart + 7 * 24 * 60 * 60 * 1000
-  const intervals = shifts
-    .map(getShiftInterval)
-    .filter(interval => (
-      interval && interval.start < weekEnd && interval.end > weekStart
-    ))
-    .map(interval => ({
-      start: Math.max(interval.start, weekStart),
-      end: Math.min(interval.end, weekEnd)
-    }))
-    .sort((first, second) => first.start - second.start)
-
-  const merged = []
-  intervals.forEach(interval => {
-    const previous = merged.at(-1)
-    if (!previous || previous.end < interval.start) {
-      merged.push({ ...interval })
-      return
-    }
-    previous.end = Math.max(previous.end, interval.end)
-  })
-
-  let longestGap = 0
-  let cursor = weekStart
-  merged.forEach(interval => {
-    longestGap = Math.max(longestGap, interval.start - cursor)
-    cursor = Math.max(cursor, interval.end)
-  })
-  longestGap = Math.max(longestGap, weekEnd - cursor)
-  return longestGap / (60 * 60 * 1000)
 }
 
 const getConsecutiveWeekendCount = (workedDates, date, weekday) => {
@@ -245,19 +200,26 @@ const evaluateProfileRules = ({ input, employee, shift, existingShifts }) => {
   }
 
   if (rules.minimumWeeklyRest?.applies) {
-    const longestWeeklyRest = roundHours(getLongestWeeklyRestHours(
-      [...existingShifts, shift],
-      weekKey
-    ))
-    if (longestWeeklyRest < Number(rules.minimumWeeklyRest.hours)) {
+    const availableDates = [...input.history.days, ...input.days]
+      .map(day => day.date)
+      .filter(Boolean)
+      .sort()
+    const weeklyRest = getWeeklyRestAssessment({
+      shifts: existingShifts,
+      evaluatedShift: shift,
+      rangeDateFrom: availableDates[0],
+      rangeDateTo: availableDates.at(-1),
+      minimumHours: rules.minimumWeeklyRest.hours
+    })
+    if (weeklyRest.violation) {
       addProfileFinding({
         input,
         findings,
         rule: 'minimumWeeklyRest',
         code: REASON_CODES.MINIMUM_WEEKLY_REST,
-        message: `Najdłuższy odpoczynek tygodniowy wynosi ${longestWeeklyRest} h zamiast co najmniej ${rules.minimumWeeklyRest.hours} h.`,
+        message: `Najdłuższy odpoczynek tygodniowy wynosi ${weeklyRest.longestRestHours} h zamiast co najmniej ${rules.minimumWeeklyRest.hours} h.`,
         details: {
-          hours: longestWeeklyRest,
+          hours: weeklyRest.longestRestHours,
           limit: Number(rules.minimumWeeklyRest.hours)
         }
       })
@@ -267,15 +229,18 @@ const evaluateProfileRules = ({ input, employee, shift, existingShifts }) => {
   const workedDates = existingShifts.map(item => item.date)
   workedDates.push(shift.date)
   if (rules.maximumConsecutiveDays?.applies) {
-    const longestRun = getLongestConsecutiveRun(workedDates)
-    if (longestRun > Number(rules.maximumConsecutiveDays.days)) {
+    const evaluatedRun = getConsecutiveWorkRunContainingDate(
+      workedDates,
+      shift.date
+    )
+    if (evaluatedRun > Number(rules.maximumConsecutiveDays.days)) {
       addProfileFinding({
         input,
         findings,
         rule: 'maximumConsecutiveDays',
         code: REASON_CODES.MAXIMUM_CONSECUTIVE_DAYS,
-        message: `Przekroczony limit kolejnych dni pracy: ${longestRun} zamiast ${rules.maximumConsecutiveDays.days}.`,
-        details: { days: longestRun, limit: Number(rules.maximumConsecutiveDays.days) }
+        message: `Przekroczony limit kolejnych dni pracy: ${evaluatedRun} zamiast ${rules.maximumConsecutiveDays.days}.`,
+        details: { days: evaluatedRun, limit: Number(rules.maximumConsecutiveDays.days) }
       })
     }
   }
