@@ -449,7 +449,7 @@ test('edycja nieopublikowanego dnia nie jest poprawką publikacji', () => {
   assert.equal(state.scheduleHasUnpublishedChanges, false)
 })
 
-test('Ĺ›wieĹĽo opublikowany grafik nie ma nieopublikowanych zmian', () => {
+test('świeżo opublikowany grafik nie ma nieopublikowanych zmian', () => {
   const shifts = shiftsForDate('2026-09-02')
   const day = createDay('2026-09-02', {
     workingShifts: shifts,
@@ -476,7 +476,7 @@ test('rzeczywista zmiana danych widocznych dla pracownika jest oznaczana', () =>
 test('zapis bez zmiany danych publicznych nie tworzy oznaczenia', () => {
   const publishedShifts = shiftsForDate('2026-09-02')
   const workingShifts = structuredClone(publishedShifts)
-  workingShifts[0].warnings = ['Nowe ostrzeĹĽenie wewnÄ™trzne']
+  workingShifts[0].warnings = ['Nowe ostrzeżenie wewnętrzne']
   const day = createDay('2026-09-02', {
     workingShifts,
     publishedShifts,
@@ -486,7 +486,7 @@ test('zapis bez zmiany danych publicznych nie tworzy oznaczenia', () => {
   assert.equal(hasUnpublishedPublicChangesForDay({ day }), false)
 })
 
-test('cofniÄ™cie zmian do wersji opublikowanej usuwa oznaczenie', () => {
+test('cofnięcie zmian do wersji opublikowanej usuwa oznaczenie', () => {
   const publishedShifts = shiftsForDate('2026-09-02')
   const day = createDay('2026-09-02', {
     workingShifts: [],
@@ -516,7 +516,7 @@ test('cofniÄ™cie zmian do wersji opublikowanej usuwa oznaczenie', () => {
   assert.deepEqual(reverted.unpublishedChangedDayIds, [])
 })
 
-test('publikacja zmian zastÄ™puje snapshot i zeruje oznaczenia', () => {
+test('publikacja zmian zastępuje snapshot i zeruje oznaczenia', () => {
   const publishedShifts = shiftsForDate('2026-09-02')
   const workingShifts = structuredClone(publishedShifts)
   workingShifts[0].to = '18:00'
@@ -554,7 +554,7 @@ test('publikacja zmian zastÄ™puje snapshot i zeruje oznaczenia', () => {
   assert.equal(result.header.publishedRevision, 3)
 })
 
-test('publikacja zmian bez rzeczywistej rĂłĹĽnicy jest blokowana', () => {
+test('publikacja zmian bez rzeczywistej różnicy jest blokowana', () => {
   const days = dates.map(date => {
     const shifts = shiftsForDate(date)
     return createDay(date, {
@@ -575,7 +575,7 @@ test('publikacja zmian bez rzeczywistej rĂłĹĽnicy jest blokowana', () => {
   }), /nie zawiera zmian/)
 })
 
-test('starszy opublikowany grafik bez nowych pĂłl pozostaje zgodny', () => {
+test('starszy opublikowany grafik bez nowych pól pozostaje zgodny', () => {
   const shifts = shiftsForDate('2026-09-02')
   const day = createDay('2026-09-02', {
     workingShifts: shifts,
@@ -599,7 +599,7 @@ test('starszy opublikowany grafik bez nowych pĂłl pozostaje zgodny', () => {
   assert.deepEqual(state.unpublishedChangedDayIds, [])
 })
 
-test('lista pokazuje akcjÄ™ publikacji zmian tylko przez kontrolÄ™ uprawnienia', async () => {
+test('lista pokazuje akcję publikacji zmian tylko przez kontrolę uprawnienia', async () => {
   const source = await readFile(new URL(
     '../src/views/grafik/GrafikiListaView.vue',
     import.meta.url

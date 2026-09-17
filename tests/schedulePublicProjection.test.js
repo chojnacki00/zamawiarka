@@ -141,7 +141,7 @@ const createExtensionInput = () => {
 
 const sortedKeys = value => Object.keys(value).sort()
 
-test('aktualizacja publikacji zastÄ™puje dzieĹ„ bez usuwania poprzedniej wersji', () => {
+test('aktualizacja publikacji zastępuje dzień bez usuwania poprzedniej wersji', () => {
   const previousSchedule = createSchedule({
     publicationStatus: 'published',
     publishedUntil: dates[4],
@@ -188,7 +188,7 @@ test('aktualizacja publikacji zastÄ™puje dzieĹ„ bez usuwania poprzedniej w
   assert.equal(projection.days[0].publishedAt, 'timestamp-1')
 })
 
-test('bĹ‚Ä…d aktualizacji nie modyfikuje poprzedniego publicznego dnia', () => {
+test('błąd aktualizacji nie modyfikuje poprzedniego publicznego dnia', () => {
   const previousSchedule = createSchedule({
     publicationStatus: 'published',
     publishedUntil: dates[4],

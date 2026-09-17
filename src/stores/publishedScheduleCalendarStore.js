@@ -3,6 +3,7 @@ import { ref } from 'vue'
 import {
   collection,
   getDocs,
+  onSnapshot,
   query,
   where
 } from 'firebase/firestore'
@@ -47,6 +48,81 @@ export const usePublishedScheduleCalendarStore = defineStore(
     const loadingMonthKeys = ref([])
     const error = ref(null)
     let activeRestaurantId = null
+    let activeMonthKey = null
+    let unsubscribeHeaders = null
+    let unsubscribeMonth = null
+    let headersListenerGeneration = 0
+    let monthListenerGeneration = 0
+
+    const stopHeadersListener = () => {
+      headersListenerGeneration += 1
+      if (unsubscribeHeaders) unsubscribeHeaders()
+      unsubscribeHeaders = null
+    }
+
+    const stopMonthListener = () => {
+      monthListenerGeneration += 1
+      if (unsubscribeMonth) unsubscribeMonth()
+      unsubscribeMonth = null
+      activeMonthKey = null
+    }
+
+    const stopLiveListeners = () => {
+      stopHeadersListener()
+      stopMonthListener()
+    }
+
+    const applyHeadersSnapshot = snapshot => {
+      const nextHeaders = snapshot.docs.map(documentSnapshot => ({
+        ...documentSnapshot.data(),
+        documentId: documentSnapshot.id
+      }))
+      let nextIndex
+
+      try {
+        nextIndex = buildPublishedCalendarIndex(nextHeaders)
+      } catch (validationError) {
+        throw createCalendarError(
+          PUBLISHED_CALENDAR_ERROR_CODES.INCONSISTENT_DATA,
+          'Publiczne nagłówki grafików są niespójne.',
+          validationError
+        )
+      }
+
+      headers.value = nextHeaders
+      calendarIndex.value = nextIndex
+      return nextIndex
+    }
+
+    const applyMonthSnapshot = (monthKey, snapshot) => {
+      let mergedMonth
+
+      try {
+        mergedMonth = mergePublishedCalendarMonth({
+          monthKey,
+          calendarIndex: calendarIndex.value,
+          publicDays: snapshot.docs.map(documentSnapshot => ({
+            ...documentSnapshot.data(),
+            documentId: documentSnapshot.id
+          }))
+        })
+      } catch (validationError) {
+        throw createCalendarError(
+          PUBLISHED_CALENDAR_ERROR_CODES.INCONSISTENT_DATA,
+          'Publiczne dni grafiku są niekompletne lub niespójne.',
+          validationError
+        )
+      }
+
+      daysByMonth.value = {
+        ...daysByMonth.value,
+        [monthKey]: mergedMonth.daysByDate
+      }
+      loadedMonthKeys.value = [
+        ...new Set([...loadedMonthKeys.value, monthKey])
+      ]
+      return mergedMonth.daysByDate
+    }
 
     const getReadContext = async () => {
       const authorizationStore = useAuthorizationStore()
@@ -103,24 +179,7 @@ export const usePublishedScheduleCalendarStore = defineStore(
           restaurantId,
           'grafiki_opublikowane'
         ))
-        const nextHeaders = snapshot.docs.map(documentSnapshot => ({
-          ...documentSnapshot.data(),
-          documentId: documentSnapshot.id
-        }))
-        let nextIndex
-
-        try {
-          nextIndex = buildPublishedCalendarIndex(nextHeaders)
-        } catch (validationError) {
-          throw createCalendarError(
-            PUBLISHED_CALENDAR_ERROR_CODES.INCONSISTENT_DATA,
-            'Publiczne nagłówki grafików są niespójne.',
-            validationError
-          )
-        }
-
-        headers.value = nextHeaders
-        calendarIndex.value = nextIndex
+        const nextIndex = applyHeadersSnapshot(snapshot)
         daysByMonth.value = {}
         loadedMonthKeys.value = []
         return nextIndex
@@ -174,33 +233,7 @@ export const usePublishedScheduleCalendarStore = defineStore(
           where('date', '<=', dateTo)
         )
         const snapshot = await getDocs(monthQuery)
-        let mergedMonth
-
-        try {
-          mergedMonth = mergePublishedCalendarMonth({
-            monthKey,
-            calendarIndex: calendarIndex.value,
-            publicDays: snapshot.docs.map(documentSnapshot => ({
-              ...documentSnapshot.data(),
-              documentId: documentSnapshot.id
-            }))
-          })
-        } catch (validationError) {
-          throw createCalendarError(
-            PUBLISHED_CALENDAR_ERROR_CODES.INCONSISTENT_DATA,
-            'Publiczne dni grafiku są niekompletne lub niespójne.',
-            validationError
-          )
-        }
-
-        daysByMonth.value = {
-          ...daysByMonth.value,
-          [monthKey]: mergedMonth.daysByDate
-        }
-        loadedMonthKeys.value = [
-          ...new Set([...loadedMonthKeys.value, monthKey])
-        ]
-        return mergedMonth.daysByDate
+        return applyMonthSnapshot(monthKey, snapshot)
       } catch (readError) {
         error.value = readError
         throw readError
@@ -209,6 +242,129 @@ export const usePublishedScheduleCalendarStore = defineStore(
           key => key !== monthKey
         )
       }
+    }
+
+    const listenHeaders = async ({ onUpdate, onError } = {}) => {
+      const { restaurantId } = await getReadContext()
+      stopHeadersListener()
+      const generation = headersListenerGeneration
+      isLoadingHeaders.value = true
+      error.value = null
+
+      return new Promise((resolve, reject) => {
+        let initialSnapshotPending = true
+
+        unsubscribeHeaders = onSnapshot(
+          collection(db, 'users', restaurantId, 'grafiki_opublikowane'),
+          snapshot => {
+            if (generation !== headersListenerGeneration) return
+
+            try {
+              const nextIndex = applyHeadersSnapshot(snapshot)
+              error.value = null
+              isLoadingHeaders.value = false
+
+              if (initialSnapshotPending) {
+                initialSnapshotPending = false
+                resolve(nextIndex)
+              } else {
+                onUpdate?.(nextIndex)
+              }
+            } catch (snapshotError) {
+              error.value = snapshotError
+              isLoadingHeaders.value = false
+              if (initialSnapshotPending) {
+                initialSnapshotPending = false
+                reject(snapshotError)
+              } else {
+                onError?.(snapshotError)
+              }
+            }
+          },
+          listenerError => {
+            if (generation !== headersListenerGeneration) return
+            error.value = listenerError
+            isLoadingHeaders.value = false
+            if (initialSnapshotPending) {
+              initialSnapshotPending = false
+              reject(listenerError)
+            } else {
+              onError?.(listenerError)
+            }
+          }
+        )
+      })
+    }
+
+    const listenMonth = async (monthKey, { onError } = {}) => {
+      const { restaurantId } = await getReadContext()
+      stopMonthListener()
+      const generation = monthListenerGeneration
+      activeMonthKey = monthKey
+      loadingMonthKeys.value = [
+        ...new Set([...loadingMonthKeys.value, monthKey])
+      ]
+      error.value = null
+      const { dateFrom, dateTo } = getPublishedMonthBounds(monthKey)
+      const monthQuery = query(
+        collection(db, 'users', restaurantId, 'grafik_opublikowane_dni'),
+        where('date', '>=', dateFrom),
+        where('date', '<=', dateTo)
+      )
+
+      return new Promise((resolve, reject) => {
+        let initialSnapshotPending = true
+
+        unsubscribeMonth = onSnapshot(
+          monthQuery,
+          snapshot => {
+            if (
+              generation !== monthListenerGeneration ||
+              activeMonthKey !== monthKey
+            ) return
+
+            try {
+              const nextDays = applyMonthSnapshot(monthKey, snapshot)
+              error.value = null
+              loadingMonthKeys.value = loadingMonthKeys.value.filter(
+                key => key !== monthKey
+              )
+
+              if (initialSnapshotPending) {
+                initialSnapshotPending = false
+                resolve(nextDays)
+              }
+            } catch (snapshotError) {
+              error.value = snapshotError
+              loadingMonthKeys.value = loadingMonthKeys.value.filter(
+                key => key !== monthKey
+              )
+              if (initialSnapshotPending) {
+                initialSnapshotPending = false
+                reject(snapshotError)
+              } else {
+                onError?.(snapshotError)
+              }
+            }
+          },
+          listenerError => {
+            if (
+              generation !== monthListenerGeneration ||
+              activeMonthKey !== monthKey
+            ) return
+            error.value = listenerError
+            loadingMonthKeys.value = loadingMonthKeys.value.filter(
+              key => key !== monthKey
+            )
+            if (initialSnapshotPending) {
+              initialSnapshotPending = false
+              reject(listenerError)
+            } else {
+              onError?.(listenerError)
+            }
+          }
+        )
+      })
     }
 
     const getMonthDays = monthKey => (
@@ -246,6 +402,7 @@ export const usePublishedScheduleCalendarStore = defineStore(
     }
 
     const reset = () => {
+      stopLiveListeners()
       headers.value = []
       calendarIndex.value = emptyCalendarIndex()
       daysByMonth.value = {}
@@ -265,6 +422,9 @@ export const usePublishedScheduleCalendarStore = defineStore(
       error,
       fetchHeaders,
       fetchMonth,
+      listenHeaders,
+      listenMonth,
+      stopLiveListeners,
       getMonthDays,
       getAuthorizedEmployeeShifts,
       reset
