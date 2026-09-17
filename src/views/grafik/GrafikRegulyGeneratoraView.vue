@@ -2,16 +2,26 @@
   <main class="screen-with-topbar generator-settings-screen">
     <div class="zamawiarka-menu-topbar">
       <button class="zamawiarka-menu-back" type="button" @click="goBack">←</button>
-      <h2 class="zamawiarka-menu-title">REGUŁY GRAFIKU</h2>
+      <h2 class="zamawiarka-menu-title">GENERATOR AUTOMATYCZNY</h2>
     </div>
 
     <div class="scroll-area generator-settings-scroll floating-actions-content">
       <section class="generator-settings-intro">
-        <div class="generator-settings-step">GENERATOR GRAFIKU</div>
-        <h1>Reguły układania grafiku</h1>
+        <div class="generator-settings-step">GENERATOR AUTOMATYCZNY</div>
+        <h1>Zasady automatycznego układania grafiku</h1>
         <p>
-          Wartości pochodzą z profilu przypisanego pracownikowi. Tutaj wybierasz,
-          jak generator ma traktować każdą zasadę.
+          Te ustawienia są używane wyłącznie podczas automatycznego generowania grafiku.
+          Nie wpływają na ręczne przypisywanie pracowników ani na ostrzeżenia
+          wyświetlane managerowi podczas ręcznego układania grafiku.
+        </p>
+        <p class="generator-profile-scope">
+          Podczas ręcznego układania manager nadal widzi ograniczenia wynikające
+          z profilu zatrudnienia pracownika i sam decyduje, czy przydzielić go
+          mimo ostrzeżeń.
+        </p>
+        <p class="generator-profile-scope">
+          Wartości zasad pochodzą z profilu zatrudnienia przypisanego pracownikowi.
+          Tutaj wybierasz, jak automatyczny generator ma traktować każdą zasadę.
         </p>
         <p class="generator-profile-scope">
           Reguły pobierane z profilu zatrudnienia dotyczą tylko pracowników, którzy mają przypisany profil.
@@ -21,15 +31,15 @@
       <section class="generator-settings-mode-info">
         <div class="generator-settings-mode-line hard">
           <strong>Twarda zasada</strong>
-          <span>Generator jej nie naruszy, nawet kosztem braku obsady.</span>
+          <span>Automatyczny generator jej nie naruszy, nawet kosztem pozostawienia nieobsadzonej zmiany.</span>
         </div>
         <div class="generator-settings-mode-line suggestion">
           <strong>Sugestia</strong>
-          <span>Może zostać naruszona, jeśli wymaga tego pełna obsada.</span>
+          <span>Automatyczny generator będzie starał się jej przestrzegać, ale może ją naruszyć, jeśli jest to konieczne do uzyskania pełnej obsady. Takie odstępstwo powinno zostać pokazane w ostrzeżeniach.</span>
         </div>
         <div class="generator-settings-mode-line off">
           <strong>Wyłączona</strong>
-          <span>Generator całkowicie pomija daną zasadę.</span>
+          <span>Automatyczny generator całkowicie pomija tę zasadę.</span>
         </div>
       </section>
 

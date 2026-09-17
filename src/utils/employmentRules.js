@@ -1,3 +1,8 @@
+import {
+  getShiftInterval,
+  shiftDateKey
+} from '../domain/scheduleGenerator/time.js'
+
 export const roundHours = value => (
   Math.round(Number(value || 0) * 100) / 100
 )
@@ -84,6 +89,151 @@ const getWeekKey = dateKey => {
   return date.toISOString().slice(0, 10)
 }
 
+const DAY_MS = 24 * 60 * 60 * 1000
+const WEEK_MS = 7 * DAY_MS
+
+export const getConsecutiveWorkRunContainingDate = (
+  workedDates,
+  evaluatedDate
+) => {
+  const normalizedDate = String(evaluatedDate || '')
+  const dates = new Set(
+    (Array.isArray(workedDates) ? workedDates : [])
+      .map(String)
+      .filter(Boolean)
+  )
+  if (!normalizedDate || !dates.has(normalizedDate)) return 0
+
+  let runLength = 1
+  let cursor = shiftDateKey(normalizedDate, -1)
+  while (cursor && dates.has(cursor)) {
+    runLength += 1
+    cursor = shiftDateKey(cursor, -1)
+  }
+  cursor = shiftDateKey(normalizedDate, 1)
+  while (cursor && dates.has(cursor)) {
+    runLength += 1
+    cursor = shiftDateKey(cursor, 1)
+  }
+  return runLength
+}
+
+const getLongestRestInWindow = (intervals, windowStart, windowEnd) => {
+  const clipped = intervals
+    .filter(interval => (
+      interval.start < windowEnd && interval.end > windowStart
+    ))
+    .map(interval => ({
+      start: Math.max(interval.start, windowStart),
+      end: Math.min(interval.end, windowEnd)
+    }))
+    .sort((first, second) => first.start - second.start)
+
+  const merged = []
+  clipped.forEach(interval => {
+    const previous = merged.at(-1)
+    if (!previous || previous.end < interval.start) {
+      merged.push({ ...interval })
+      return
+    }
+    previous.end = Math.max(previous.end, interval.end)
+  })
+
+  let longestRest = 0
+  let cursor = windowStart
+  merged.forEach(interval => {
+    longestRest = Math.max(longestRest, interval.start - cursor)
+    cursor = Math.max(cursor, interval.end)
+  })
+  longestRest = Math.max(longestRest, windowEnd - cursor)
+  return longestRest / (60 * 60 * 1000)
+}
+
+export const getWeeklyRestAssessment = ({
+  shifts,
+  evaluatedShift,
+  rangeDateFrom,
+  rangeDateTo,
+  minimumHours
+}) => {
+  const candidateInterval = getShiftInterval(evaluatedShift)
+  const rangeStart = new Date(`${rangeDateFrom}T00:00:00.000Z`).getTime()
+  const rangeLastDay = new Date(`${rangeDateTo}T00:00:00.000Z`).getTime()
+  const rangeEnd = rangeLastDay + DAY_MS
+  const requiredHours = Number(minimumHours)
+  if (
+    !candidateInterval ||
+    !Number.isFinite(rangeStart) ||
+    !Number.isFinite(rangeLastDay) ||
+    !Number.isFinite(requiredHours) ||
+    requiredHours < 0 ||
+    rangeEnd - rangeStart < WEEK_MS
+  ) {
+    return {
+      evaluated: false,
+      violation: false,
+      longestRestHours: null,
+      minimumHours: requiredHours
+    }
+  }
+
+  const intervals = [
+    ...(Array.isArray(shifts) ? shifts : []),
+    evaluatedShift
+  ].map(getShiftInterval).filter(Boolean)
+  const windows = []
+  for (
+    let windowStart = rangeStart;
+    windowStart + WEEK_MS <= rangeEnd;
+    windowStart += DAY_MS
+  ) {
+    const windowEnd = windowStart + WEEK_MS
+    if (
+      candidateInterval.start < windowEnd &&
+      candidateInterval.end > windowStart
+    ) {
+      windows.push({
+        windowStart,
+        windowEnd,
+        longestRestHours: getLongestRestInWindow(
+          intervals,
+          windowStart,
+          windowEnd
+        )
+      })
+    }
+  }
+
+  if (!windows.length) {
+    return {
+      evaluated: false,
+      violation: false,
+      longestRestHours: null,
+      minimumHours: requiredHours
+    }
+  }
+
+  const violatingWindow = windows.find(window => (
+    window.longestRestHours + 0.0001 < requiredHours
+  ))
+  const longestRestHours = violatingWindow
+    ? violatingWindow.longestRestHours
+    : Math.min(...windows.map(window => window.longestRestHours))
+
+  return {
+    evaluated: true,
+    violation: Boolean(violatingWindow),
+    longestRestHours: roundHours(longestRestHours),
+    minimumHours: requiredHours,
+    windowDateFrom: violatingWindow
+      ? new Date(violatingWindow.windowStart).toISOString().slice(0, 10)
+      : null,
+    windowDateTo: violatingWindow
+      ? new Date(violatingWindow.windowEnd - DAY_MS).toISOString().slice(0, 10)
+      : null
+  }
+}
+
 export const getEmploymentRuleWarnings = ({ employee, profile, days, day, shift }) => {
   const scaledProfile = employee?.effectiveEmploymentRules
     ? employee.effectiveEmploymentRules
@@ -133,22 +283,34 @@ export const getEmploymentRuleWarnings = ({ employee, profile, days, day, shift 
     if (weekHours > upperTarget) warnings.push(`Przekroczony cel tygodniowy z tolerancją: ${roundHours(weekHours)} h przy limicie ${roundHours(upperTarget)} h.`)
   }
 
+  if (scaledProfile.minimumWeeklyRest?.applies) {
+    const sortedDates = (days || [])
+      .map(scheduleDay => scheduleDay.date || scheduleDay.id)
+      .filter(Boolean)
+      .sort()
+    const weeklyRest = getWeeklyRestAssessment({
+      shifts: employeeShifts,
+      evaluatedShift: { ...shift, date: day.date || day.id },
+      rangeDateFrom: sortedDates[0],
+      rangeDateTo: sortedDates.at(-1),
+      minimumHours: scaledProfile.minimumWeeklyRest.hours
+    })
+    if (weeklyRest.violation) {
+      warnings.push(
+        `Brak minimalnego odpoczynku tygodniowego: najdłuższa nieprzerwana przerwa wynosi ${weeklyRest.longestRestHours} h zamiast co najmniej ${weeklyRest.minimumHours} h.`
+      )
+    }
+  }
+
   if (scaledProfile.maximumConsecutiveDays?.applies) {
     const workedDates = new Set(employeeShifts.map(item => item.date))
     workedDates.add(day.date)
-    const sortedDates = [...workedDates].sort()
-    let longestRun = 0
-    let currentRun = 0
-    let previousDate = null
-    sortedDates.forEach(dateKey => {
-      const currentDate = new Date(`${dateKey}T12:00:00`)
-      const difference = previousDate ? Math.round((currentDate - previousDate) / 86400000) : null
-      currentRun = difference === 1 ? currentRun + 1 : 1
-      longestRun = Math.max(longestRun, currentRun)
-      previousDate = currentDate
-    })
-    if (longestRun > Number(scaledProfile.maximumConsecutiveDays.days)) {
-      warnings.push(`Przekroczony limit kolejnych dni pracy: ${longestRun} dni zamiast maksymalnie ${scaledProfile.maximumConsecutiveDays.days}.`)
+    const evaluatedRun = getConsecutiveWorkRunContainingDate(
+      [...workedDates],
+      day.date
+    )
+    if (evaluatedRun > Number(scaledProfile.maximumConsecutiveDays.days)) {
+      warnings.push(`Przekroczony limit kolejnych dni pracy: ${evaluatedRun} dni zamiast maksymalnie ${scaledProfile.maximumConsecutiveDays.days}.`)
     }
   }
   return warnings

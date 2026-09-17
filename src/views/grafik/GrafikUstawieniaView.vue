@@ -56,7 +56,7 @@
           </span>
 
           <span class="schedule-settings-copy">
-            <strong>Reguły grafiku</strong>
+            <strong>Reguły generatora automatycznego</strong>
             <small>
               Przerwy między zmianami, dni pracy i rotacja weekendów
             </small>
