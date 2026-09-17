@@ -797,6 +797,9 @@ import { useEmployeeAuthStore } from '../../stores/employeeAuthStore.js'
 import { useAuthStore } from '../../stores/authStore.js'
 import { useAccountSessionStore } from '../../stores/accountSessionStore.js'
 import { isPeriodEffectivelyOpen } from '../../utils/scheduleCreationValidation.js'
+import {
+  getNextAvailabilityDeadline
+} from '../../utils/scheduleAvailabilityPeriodDefaults.js'
 
 const router = useRouter()
 
@@ -824,6 +827,7 @@ const newPeriodDemandModelId = ref('')
 const newPeriodDateFrom = ref('')
 const newPeriodDateTo = ref('')
 const newPeriodClosesOn = ref('')
+const isPeriodDeadlineManuallyChanged = ref(false)
 const newPeriodBlockedDates = ref([])
 const createError = ref('')
 const loadError = ref('')
@@ -1028,6 +1032,12 @@ const setDefaultPeriodDates = () => {
 
   newPeriodDateTo.value =
     getLastDayOfMonthKey(firstDay)
+
+  newPeriodClosesOn.value = getNextAvailabilityDeadline({
+    dateFrom: newPeriodDateFrom.value,
+    isCreating: true,
+    wasManuallyChanged: false
+  })
 }
 
 const openCreateModal = () => {
@@ -1037,6 +1047,7 @@ const openCreateModal = () => {
   newPeriodName.value = ''
   newPeriodDemandModelId.value = ''
   newPeriodClosesOn.value = ''
+  isPeriodDeadlineManuallyChanged.value = false
   newPeriodBlockedDates.value = []
   createError.value = ''
 
@@ -1066,6 +1077,7 @@ const openEditModal = (period) => {
     getDateKeyFromTimestamp(
       period.closesAt
     )
+  isPeriodDeadlineManuallyChanged.value = true
 
   newPeriodBlockedDates.value = [
     ...(period.blockedDates || [])
@@ -1083,6 +1095,7 @@ const closeCreateModal = () => {
   showCreateModal.value = false
   editingPeriodId.value = null
   editingPeriodStatus.value = null
+  isPeriodDeadlineManuallyChanged.value = false
   newPeriodBlockedDates.value = []
   createError.value = ''
 }
@@ -1238,6 +1251,14 @@ const selectCalendarDate = (day) => {
         newPeriodDateTo.value
     }
 
+    newPeriodClosesOn.value = getNextAvailabilityDeadline({
+      dateFrom: selectedDateKey,
+      currentDeadline: newPeriodClosesOn.value,
+      isCreating: !editingPeriodId.value,
+      wasManuallyChanged:
+        isPeriodDeadlineManuallyChanged.value
+    })
+
     trimBlockedDatesToCurrentRange()
 
     closeDatePicker()
@@ -1294,6 +1315,9 @@ const selectCalendarDate = (day) => {
   }
 
   newPeriodClosesOn.value = selectedDateKey
+  if (!editingPeriodId.value) {
+    isPeriodDeadlineManuallyChanged.value = true
+  }
   closeDatePicker()
 }
 

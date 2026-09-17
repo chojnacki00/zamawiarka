@@ -7,6 +7,7 @@ import {
   buildPublicScheduleDay,
   buildPublicScheduleHeader,
   buildPublicScheduleShift,
+  preparePublicScheduleChangesProjection,
   preparePublicScheduleProjection
 } from '../src/utils/schedulePublicProjection.js'
 import { assertAtomicPublicationSize } from '../src/utils/schedulePublication.js'
@@ -139,6 +140,95 @@ const createExtensionInput = () => {
 }
 
 const sortedKeys = value => Object.keys(value).sort()
+
+test('aktualizacja publikacji zastÄ™puje dzieĹ„ bez usuwania poprzedniej wersji', () => {
+  const previousSchedule = createSchedule({
+    publicationStatus: 'published',
+    publishedUntil: dates[4],
+    publishedDaysCount: 5,
+    publishedRevision: 1
+  })
+  const previousDay = createPublishedDay(dates[0])
+  const existingHeader = buildPublicScheduleHeader({
+    schedule: previousSchedule,
+    publishedAt: 'timestamp-1',
+    lastPublishedAt: 'timestamp-1',
+    updatedAt: 'timestamp-1'
+  })
+  const existingDay = buildPublicScheduleDay({
+    day: previousDay,
+    publishedAt: 'timestamp-1',
+    updatedAt: 'timestamp-1'
+  })
+  const nextShifts = createShifts(dates[0])
+  nextShifts[0].to = '19:00'
+  const publishedDay = {
+    ...previousDay,
+    workingShifts: nextShifts,
+    publishedShifts: nextShifts,
+    workingRevision: 3,
+    publishedRevision: 3
+  }
+  const projection = preparePublicScheduleChangesProjection({
+    previousSchedule,
+    publishedSchedule: {
+      ...previousSchedule,
+      publishedRevision: 2
+    },
+    previousDays: [previousDay],
+    publishedDays: [publishedDay],
+    existingHeader,
+    existingDays: [existingDay],
+    updatedAt: 'timestamp-2'
+  })
+
+  assert.equal(projection.header.publishedAt, 'timestamp-1')
+  assert.equal(projection.header.lastPublishedAt, 'timestamp-2')
+  assert.equal(projection.days[0].shifts[0].to, '19:00')
+  assert.equal(projection.days[0].publishedAt, 'timestamp-1')
+})
+
+test('bĹ‚Ä…d aktualizacji nie modyfikuje poprzedniego publicznego dnia', () => {
+  const previousSchedule = createSchedule({
+    publicationStatus: 'published',
+    publishedUntil: dates[4],
+    publishedDaysCount: 5,
+    publishedRevision: 1
+  })
+  const previousDay = createPublishedDay(dates[0])
+  const existingHeader = buildPublicScheduleHeader({
+    schedule: previousSchedule,
+    publishedAt: 'timestamp-1',
+    lastPublishedAt: 'timestamp-1',
+    updatedAt: 'timestamp-1'
+  })
+  const existingDay = buildPublicScheduleDay({
+    day: previousDay,
+    publishedAt: 'timestamp-1',
+    updatedAt: 'timestamp-1'
+  })
+  const savedExistingDay = structuredClone(existingDay)
+
+  assert.throws(() => preparePublicScheduleChangesProjection({
+    previousSchedule,
+    publishedSchedule: {
+      ...previousSchedule,
+      publishedRevision: 2
+    },
+    previousDays: [previousDay],
+    publishedDays: [{
+      ...previousDay,
+      publishedRevision: 3
+    }],
+    existingHeader,
+    existingDays: [{
+      ...existingDay,
+      scheduleId: 'other-schedule'
+    }],
+    updatedAt: 'timestamp-2'
+  }), /innego grafiku/)
+  assert.deepEqual(existingDay, savedExistingDay)
+})
 
 test('publiczny nagłówek zawiera wyłącznie dozwolone pola', () => {
   const projection = createFirstProjection()

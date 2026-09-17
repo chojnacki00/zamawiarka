@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import { readFile } from 'node:fs/promises'
 import test from 'node:test'
 import {
   PUBLICATION_STATUSES,
@@ -8,7 +9,9 @@ import {
   getPublicationDateKeys,
   getSchedulePublicationErrorMessage,
   getWorkingEditPublicationState,
-  prepareSchedulePublication
+  hasUnpublishedPublicChangesForDay,
+  prepareSchedulePublication,
+  prepareSchedulePublicationChanges
 } from '../src/utils/schedulePublication.js'
 
 test('mapuje brak uprawnień publikacji na czytelny komunikat', () => {
@@ -412,6 +415,7 @@ test('edycja opublikowanego dnia oznacza poprawkę bez zmiany publikacji', () =>
   })
   const state = getWorkingEditPublicationState({
     day,
+    nextWorkingShifts: [],
     schedule: createSchedule({
       publicationStatus: 'partially_published',
       publishedUntil: '2026-09-01',
@@ -443,6 +447,172 @@ test('edycja nieopublikowanego dnia nie jest poprawką publikacji', () => {
 
   assert.equal(state.dayHasUnpublishedChanges, false)
   assert.equal(state.scheduleHasUnpublishedChanges, false)
+})
+
+test('Ĺ›wieĹĽo opublikowany grafik nie ma nieopublikowanych zmian', () => {
+  const shifts = shiftsForDate('2026-09-02')
+  const day = createDay('2026-09-02', {
+    workingShifts: shifts,
+    publishedShifts: structuredClone(shifts),
+    publishedRevision: 2
+  })
+
+  assert.equal(hasUnpublishedPublicChangesForDay({ day }), false)
+})
+
+test('rzeczywista zmiana danych widocznych dla pracownika jest oznaczana', () => {
+  const publishedShifts = shiftsForDate('2026-09-02')
+  const workingShifts = structuredClone(publishedShifts)
+  workingShifts[0].from = '10:00'
+  const day = createDay('2026-09-02', {
+    workingShifts,
+    publishedShifts,
+    publishedRevision: 2
+  })
+
+  assert.equal(hasUnpublishedPublicChangesForDay({ day }), true)
+})
+
+test('zapis bez zmiany danych publicznych nie tworzy oznaczenia', () => {
+  const publishedShifts = shiftsForDate('2026-09-02')
+  const workingShifts = structuredClone(publishedShifts)
+  workingShifts[0].warnings = ['Nowe ostrzeĹĽenie wewnÄ™trzne']
+  const day = createDay('2026-09-02', {
+    workingShifts,
+    publishedShifts,
+    publishedRevision: 2
+  })
+
+  assert.equal(hasUnpublishedPublicChangesForDay({ day }), false)
+})
+
+test('cofniÄ™cie zmian do wersji opublikowanej usuwa oznaczenie', () => {
+  const publishedShifts = shiftsForDate('2026-09-02')
+  const day = createDay('2026-09-02', {
+    workingShifts: [],
+    publishedShifts,
+    publishedRevision: 2
+  })
+  const changed = getWorkingEditPublicationState({
+    day,
+    schedule: createSchedule({
+      publicationStatus: 'published',
+      publishedUntil: '2026-09-05'
+    }),
+    nextWorkingShifts: []
+  })
+  const reverted = getWorkingEditPublicationState({
+    day,
+    schedule: {
+      ...createSchedule(),
+      unpublishedChangedDayIds: changed.unpublishedChangedDayIds
+    },
+    nextWorkingShifts: structuredClone(publishedShifts)
+  })
+
+  assert.equal(changed.scheduleHasUnpublishedChanges, true)
+  assert.equal(reverted.dayHasUnpublishedChanges, false)
+  assert.equal(reverted.scheduleHasUnpublishedChanges, false)
+  assert.deepEqual(reverted.unpublishedChangedDayIds, [])
+})
+
+test('publikacja zmian zastÄ™puje snapshot i zeruje oznaczenia', () => {
+  const publishedShifts = shiftsForDate('2026-09-02')
+  const workingShifts = structuredClone(publishedShifts)
+  workingShifts[0].to = '18:00'
+  const days = dates.map(date => createDay(date, {
+    workingShifts: shiftsForDate(date),
+    publishedShifts: structuredClone(shiftsForDate(date)),
+    publishedRevision: 2
+  }))
+  days[1] = {
+    ...days[1],
+    workingShifts,
+    publishedShifts,
+    workingRevision: 3
+  }
+  const schedule = createSchedule({
+    publicationStatus: 'published',
+    publishedUntil: '2026-09-05',
+    publishedDaysCount: 5,
+    publishedRevision: 2,
+    hasUnpublishedChanges: true,
+    unpublishedChangedDayIds: ['2026-09-02']
+  })
+  const result = prepareSchedulePublicationChanges({
+    schedule,
+    days,
+    expectedPublicationStatus: 'published',
+    expectedPublishedUntil: '2026-09-05',
+    expectedPublishedRevision: 2
+  })
+
+  assert.deepEqual(result.dateKeys, ['2026-09-02'])
+  assert.deepEqual(result.days[0].publishedShifts, workingShifts)
+  assert.equal(result.header.hasUnpublishedChanges, false)
+  assert.deepEqual(result.header.unpublishedChangedDayIds, [])
+  assert.equal(result.header.publishedRevision, 3)
+})
+
+test('publikacja zmian bez rzeczywistej rĂłĹĽnicy jest blokowana', () => {
+  const days = dates.map(date => {
+    const shifts = shiftsForDate(date)
+    return createDay(date, {
+      workingShifts: shifts,
+      publishedShifts: structuredClone(shifts),
+      publishedRevision: 2
+    })
+  })
+
+  assert.throws(() => prepareSchedulePublicationChanges({
+    schedule: createSchedule({
+      publicationStatus: 'published',
+      publishedUntil: '2026-09-05',
+      publishedDaysCount: 5,
+      publishedRevision: 2
+    }),
+    days
+  }), /nie zawiera zmian/)
+})
+
+test('starszy opublikowany grafik bez nowych pĂłl pozostaje zgodny', () => {
+  const shifts = shiftsForDate('2026-09-02')
+  const day = createDay('2026-09-02', {
+    workingShifts: shifts,
+    publishedShifts: structuredClone(shifts),
+    publishedRevision: 1
+  })
+  const legacySchedule = createSchedule({
+    publicationStatus: 'published',
+    publishedUntil: '2026-09-05',
+    publishedRevision: 1
+  })
+  delete legacySchedule.hasUnpublishedChanges
+
+  const state = getWorkingEditPublicationState({
+    day,
+    schedule: legacySchedule,
+    knownDays: [day]
+  })
+
+  assert.equal(state.scheduleHasUnpublishedChanges, false)
+  assert.deepEqual(state.unpublishedChangedDayIds, [])
+})
+
+test('lista pokazuje akcjÄ™ publikacji zmian tylko przez kontrolÄ™ uprawnienia', async () => {
+  const source = await readFile(new URL(
+    '../src/views/grafik/GrafikiListaView.vue',
+    import.meta.url
+  ), 'utf8')
+  const storeSource = await readFile(new URL(
+    '../src/stores/scheduleDraftsStore.js',
+    import.meta.url
+  ), 'utf8')
+
+  assert.match(source, /v-if="canPublishChanges\(schedule\)"/)
+  assert.match(source, /schedule\?\.hasUnpublishedChanges === true/)
+  assert.match(source, /Opublikuj zmiany/)
+  assert.match(storeSource, /publishScheduleChanges[\s\S]*requirePermission\('can_manage_schedule'\)/)
 })
 
 test('zmiana rewizji dnia na innym urządzeniu blokuje publikację', () => {

@@ -125,7 +125,8 @@ test('resetuje pola nagłówka publikacji', () => {
     publishedByAuthUid: null,
     lastPublishedByEmployeeId: null,
     lastPublishedByAuthUid: null,
-    hasUnpublishedChanges: false
+    hasUnpublishedChanges: false,
+    unpublishedChangedDayIds: []
   })
 })
 
