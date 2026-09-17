@@ -163,7 +163,7 @@
 </template>
 
 <script setup>
-import { computed, onMounted, ref } from 'vue'
+import { computed, onMounted, onUnmounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import { useEmployeeAuthStore } from '../../stores/employeeAuthStore.js'
 import { useAuthorizationStore } from '../../stores/authorizationStore.js'
@@ -334,9 +334,35 @@ const getLoadErrorMessage = error => {
   return 'Nie udało się pobrać opublikowanego grafiku. Spróbuj ponownie.'
 }
 
-const loadDisplayedMonth = async ({ force = false } = {}) => {
+const reportLiveCalendarError = error => {
+  console.error('Błąd nasłuchiwania opublikowanego kalendarza:', error)
+  console.error('Szczegóły danych publicznych:', error?.cause || error)
+  loadError.value = getLoadErrorMessage(error)
+}
+
+const loadDisplayedMonth = async () => {
   if (!publishedMonthKeys.value.includes(displayedMonthKey.value)) return
-  await calendarStore.fetchMonth(displayedMonthKey.value, { force })
+  await calendarStore.listenMonth(displayedMonthKey.value, {
+    onError: reportLiveCalendarError
+  })
+}
+
+const handleLiveHeadersUpdate = async index => {
+  const currentDisplayedMonth = displayedMonthKey.value
+  displayedMonthKey.value = index.publishedMonthKeys.includes(
+    currentDisplayedMonth
+  )
+    ? currentDisplayedMonth
+    : chooseInitialPublishedMonth({
+        currentMonthKey,
+        publishedMonthKeys: index.publishedMonthKeys
+      })
+
+  try {
+    await loadDisplayedMonth()
+  } catch (error) {
+    reportLiveCalendarError(error)
+  }
 }
 
 const refreshCalendar = async () => {
@@ -344,9 +370,13 @@ const refreshCalendar = async () => {
 
   isLoading.value = true
   loadError.value = ''
+  calendarStore.stopLiveListeners()
 
   try {
-    const index = await calendarStore.fetchHeaders({ force: true })
+    const index = await calendarStore.listenHeaders({
+      onUpdate: handleLiveHeadersUpdate,
+      onError: reportLiveCalendarError
+    })
     const currentDisplayedMonth = displayedMonthKey.value
 
     displayedMonthKey.value = index.publishedMonthKeys.includes(
@@ -358,7 +388,7 @@ const refreshCalendar = async () => {
           publishedMonthKeys: index.publishedMonthKeys
         })
 
-    await loadDisplayedMonth({ force: true })
+    await loadDisplayedMonth()
   } catch (error) {
     console.error('Błąd odczytu opublikowanego kalendarza:', error)
     console.error('Szczegóły danych publicznych:', error?.cause || error)
@@ -401,6 +431,10 @@ onMounted(async () => {
   }
 
   await refreshCalendar()
+})
+
+onUnmounted(() => {
+  calendarStore.stopLiveListeners()
 })
 </script>
 

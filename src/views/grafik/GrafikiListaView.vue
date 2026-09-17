@@ -88,8 +88,8 @@
             >
               <strong>Nieopublikowane zmiany</strong>
               <span>
-                Grafik zostaĹ‚ zmieniony po publikacji. Pracownicy nadal
-                widzÄ… poprzedniÄ… wersjÄ™.
+                Grafik został zmieniony po publikacji. Pracownicy nadal
+                widzą poprzednią wersję.
               </span>
             </div>
 
@@ -147,10 +147,10 @@
       @click.self="closePublishChangesConfirm"
     >
       <div class="app-dialog-card schedule-delete-dialog">
-        <div class="app-dialog-icon schedule-publish-changes-icon">â†‘</div>
-        <div class="app-dialog-title">OpublikowaÄ‡ najnowsze zmiany?</div>
+        <div class="app-dialog-icon schedule-publish-changes-icon">↑</div>
+        <div class="app-dialog-title">Opublikować najnowsze zmiany?</div>
         <div class="app-dialog-message">
-          Obecna wersja widoczna dla pracownikĂłw zostanie zastÄ…piona.
+          Obecna wersja widoczna dla pracowników zostanie zastąpiona.
         </div>
         <div v-if="publishChangesError" class="schedule-delete-error">
           {{ publishChangesError }}
@@ -381,9 +381,9 @@ const confirmPublishChanges = async () => {
     })
     scheduleToPublishChanges.value = null
   } catch (error) {
-    console.error('BĹ‚Ä…d publikowania zmian grafiku:', error)
+    console.error('Błąd publikowania zmian grafiku:', error)
     publishChangesError.value =
-      'Nie udaĹ‚o siÄ™ opublikowaÄ‡ zmian. Poprzednia wersja pozostaje dostÄ™pna dla pracownikĂłw.'
+      'Nie udało się opublikować zmian. Poprzednia wersja pozostaje dostępna dla pracowników.'
   } finally {
     isPublishingChanges.value = false
   }
