@@ -13,7 +13,12 @@ export const createGeneratorEmployeeFixture = (overrides = {}) => ({
   effectiveEmploymentRules: {
     targetHours: { applies: true, amount: 40, unit: 'week' },
     targetTolerance: { applies: true, minusHours: 4, plusHours: 4 },
-    settlementPeriod: { applies: true, amount: 1, unit: 'month' },
+    settlementPeriod: {
+      applies: true,
+      amount: 1,
+      unit: 'month',
+      startDate: null
+    },
     maximumDailyHours: { applies: true, hours: 12 },
     maximumWeeklyHours: { applies: true, hours: 48 },
     minimumRest: { applies: true, hours: 11 },

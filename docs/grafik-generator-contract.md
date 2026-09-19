@@ -81,7 +81,7 @@ W każdym rozdziale oznaczenia są jawne:
     warningAcknowledgedAt,
     warningAcknowledgedBy
   },
-  planningContextVersion: 2,
+  planningContextVersion: 3,
   planningContextDocumentsCount,
   planningContextCollection: "grafik_aktualizacje",
   schemaVersion: 1
@@ -212,7 +212,12 @@ profilu ma `effectiveEmploymentRules: null`.
 {
   id, name, description, profileVersionNumber, profileVersionId,
   targetHours: { applies, amount, unit: "week" | "month" | "settlementPeriod" },
-  settlementPeriod: { applies, amount, unit: "day" | "week" | "month" },
+  settlementPeriod: {
+    applies,
+    amount,
+    unit: "week" | "month",
+    startDate: null | "YYYY-MM-DD"
+  },
   targetTolerance: { applies, minusHours, plusHours },
   maximumDailyHours: { applies, hours },
   maximumWeeklyHours: { applies, hours },
@@ -232,6 +237,23 @@ profilu ma `effectiveEmploymentRules: null`.
 maksimum tygodniowe. Nie skaluje maksimum dziennego, odpoczynków, kolejnych
 dni, weekendów ani przerw. Efektywny wynik jest zapisywany w snapshotcie
 pracownika jako `effectiveEmploymentRules`.
+
+Okres rozliczeniowy ma wyłącznie jednostki `week` i `month`. Domyślny
+profil korzysta z `1 month`. Granice są wyznaczane następująco:
+
+- `1 month` — pełny miesiąc kalendarzowy, bez ręcznego początku;
+- kilka miesięcy — cykle liczone od pierwszego dnia miesiąca zapisanego
+  w `startDate`;
+- `1 week` — poniedziałek–niedziela, bez ręcznego początku;
+- kilka tygodni — cykle po 14, 21, 28 itd. dni od dokładnego `startDate`.
+
+`startDate` jest zawsze `null` dla jednego tygodnia i jednego miesiąca.
+Dla kilku miesięcy jest kanonicznym pierwszym dniem wybranego miesiąca.
+Brak wymaganego początku nie blokuje ręcznego grafiku, ale generator zwraca
+`SETTLEMENT_PERIOD_START_MISSING` z identyfikatorem i nazwą profilu.
+Konfiguracja jest kopiowana zarówno do snapshotu profilu, jak i do
+`effectiveEmploymentRules` pracownika, dlatego późniejsza edycja profilu nie
+zmienia istniejącego grafiku.
 
 ### Dyspozycyjność
 
@@ -309,7 +331,7 @@ wewnątrz silnika.
 
 ## Istniejący snapshot planowania
 
-**Fakt.** `planningContextVersion: 2` jest zapisywany atomowo razem z nowym
+**Fakt.** `planningContextVersion: 3` jest zapisywany atomowo razem z nowym
 grafikiem w `grafik_aktualizacje`. Dokumenty mają typy:
 
 - `meta` — ustawienia generatora i liczniki;
@@ -341,7 +363,7 @@ Ref, funkcji i reaktywnych proxy.
 
 ```js
 {
-  contractVersion: 1,
+  contractVersion: 2,
   schedule: {
     id,
     dateFrom,
@@ -378,6 +400,24 @@ Ref, funkcji i reaktywnych proxy.
     employmentPercentage,
     effectiveEmploymentRules: null | object,
     individualScheduleSettings: object
+  }],
+  settlementPeriods: [{
+    employeeId,
+    profileId,
+    profileName,
+    applies,
+    amount,
+    unit: "week" | "month",
+    startDate,
+    requiresStartDate,
+    canResolveBoundary,
+    missingDecision: null | "settlement_period_start",
+    periods: [{
+      dateFrom,
+      dateTo,
+      periodDateFrom,
+      periodDateTo
+    }]
   }],
   positions: [{ id, name, active }],
   availabilityByDate: {
@@ -426,7 +466,7 @@ Zasady walidacji adaptera:
 
 ```js
 {
-  contractVersion: 1,
+  contractVersion: 2,
   engineVersion,
   sourceScheduleId,
   sourceWorkingRevision,
@@ -510,9 +550,9 @@ zwykłych zmianach.
    tydzień, odpoczynki i bieżące serie weekendów/dni. Trzeba ustalić stałe
    okno (np. kilka tygodni) albo wyliczać je z profili i okresu
    rozliczeniowego.
-3. **Cel miesięczny i okres rozliczeniowy.** Trzeba ustalić sposób oceny, gdy
-   grafik obejmuje tylko część miesiąca lub okresu. Bez tego nie ma
-   jednoznacznego celu godzin dla wejścia.
+3. **Cel miesięczny i okres rozliczeniowy.** Granice oraz podział zakresu są
+   już jednoznaczne. Nadal trzeba ustalić sposób oceny niedoboru celu, gdy
+   wejście nie zawiera godzin z całego okresu.
 4. **Wagi sugestii.** `preferred_off`, cel godzin, minimum tygodniowego
    odpoczynku i weekendy potrzebują porównywalnych kar.
 5. **Przerwy.** Ponieważ generator nie dzieli zmian, trzeba ustalić, czy

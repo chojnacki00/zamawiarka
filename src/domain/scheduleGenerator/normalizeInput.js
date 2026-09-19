@@ -1,8 +1,10 @@
 import { normalizeGeneratorSettings } from '../../utils/scheduleGeneratorSettings.js'
 import { GENERATOR_INPUT_VERSION } from './constants.js'
 import { parseDateKey, parseTimeMinutes } from './time.js'
-
-const SETTLEMENT_PERIOD_UNITS = new Set(['day', 'week', 'month'])
+import {
+  normalizeSettlementPeriodConfig,
+  resolveEmployeeSettlementPeriods
+} from './settlementPeriods.js'
 
 const clonePlain = value => {
   if (value === undefined) return null
@@ -45,23 +47,32 @@ const normalizeDay = day => {
   }
 }
 
-const normalizeEmployee = employee => ({
-  ...clonePlain(employee || {}),
-  id: normalizeId(employee?.id || employee?.employeeId),
-  active: employee?.active !== false && employee?.aktywny !== false,
-  positionAssignments: (Array.isArray(employee?.positionAssignments)
-    ? employee.positionAssignments
-    : []).map(assignment => ({
-      positionId: normalizeId(assignment?.positionId),
-      competencyStars: Math.min(
-        5,
-        Math.max(0, Number(assignment?.competencyStars) || 0)
-      )
-    })).filter(assignment => assignment.positionId),
-  effectiveEmploymentRules: clonePlain(
-    employee?.effectiveEmploymentRules || null
-  )
-})
+const normalizeEmployee = employee => {
+  const effectiveEmploymentRules = employee?.effectiveEmploymentRules
+    ? {
+        ...clonePlain(employee.effectiveEmploymentRules),
+        settlementPeriod: normalizeSettlementPeriodConfig(
+          employee.effectiveEmploymentRules.settlementPeriod
+        )
+      }
+    : null
+
+  return {
+    ...clonePlain(employee || {}),
+    id: normalizeId(employee?.id || employee?.employeeId),
+    active: employee?.active !== false && employee?.aktywny !== false,
+    positionAssignments: (Array.isArray(employee?.positionAssignments)
+      ? employee.positionAssignments
+      : []).map(assignment => ({
+        positionId: normalizeId(assignment?.positionId),
+        competencyStars: Math.min(
+          5,
+          Math.max(0, Number(assignment?.competencyStars) || 0)
+        )
+      })).filter(assignment => assignment.positionId),
+    effectiveEmploymentRules
+  }
+}
 
 const normalizeAvailability = availabilityByDate => Object.fromEntries(
   Object.entries(availabilityByDate || {}).map(([date, entries]) => [
@@ -83,28 +94,6 @@ const normalizeAvailability = availabilityByDate => Object.fromEntries(
     )
   ])
 )
-
-export const describeSettlementPeriod = rules => {
-  const source = rules?.settlementPeriod || {}
-  const unit = SETTLEMENT_PERIOD_UNITS.has(source.unit)
-    ? source.unit
-    : 'month'
-  const amount = Math.max(1, Math.trunc(Number(source.amount) || 1))
-  const startDate = parseDateKey(source.startDate)
-    ? String(source.startDate)
-    : null
-
-  return {
-    applies: source.applies === true,
-    amount,
-    unit,
-    startDate,
-    canResolveBoundary: source.applies !== true || Boolean(startDate),
-    missingDecision: source.applies === true && !startDate
-      ? 'settlement_period_start'
-      : null
-  }
-}
 
 export const normalizeScheduleGeneratorInput = input => {
   const source = clonePlain(input || {})
@@ -137,9 +126,13 @@ export const normalizeScheduleGeneratorInput = input => {
     }
   })
 
+  const schedule = clonePlain(source.schedule || {})
+  const rangeDateFrom = schedule.dateFrom || days[0]?.date || null
+  const rangeDateTo = schedule.dateTo || days.at(-1)?.date || null
+
   return {
     contractVersion: GENERATOR_INPUT_VERSION,
-    schedule: clonePlain(source.schedule || {}),
+    schedule,
     days,
     employees,
     positions: clonePlain(Array.isArray(source.positions)
@@ -154,9 +147,10 @@ export const normalizeScheduleGeneratorInput = input => {
       days: historyDays
     },
     engine: clonePlain(source.engine || {}),
-    settlementPeriods: employees.map(employee => ({
-      employeeId: employee.id,
-      ...describeSettlementPeriod(employee.effectiveEmploymentRules)
-    }))
+    settlementPeriods: resolveEmployeeSettlementPeriods({
+      employees,
+      dateFrom: rangeDateFrom,
+      dateTo: rangeDateTo
+    })
   }
 }

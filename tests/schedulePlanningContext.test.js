@@ -24,6 +24,12 @@ const profile = (overrides = {}) => ({
   profileVersionNumber: 4,
   profileVersionId: 'v4',
   targetHours: { applies: true, amount: 40, unit: 'week' },
+  settlementPeriod: {
+    applies: true,
+    amount: 3,
+    unit: 'month',
+    startDate: '2026-09-01'
+  },
   targetTolerance: { applies: true, minusHours: 10, plusHours: 10 },
   maximumDailyHours: { applies: true, hours: 12 },
   maximumWeeklyHours: { applies: true, hours: 50 },
@@ -222,7 +228,48 @@ test('zmiana profilu nie zmienia reguł snapshotu', () => {
   const sourceProfile = profile()
   const context = buildContext({ employmentProfiles: [sourceProfile] })
   sourceProfile.maximumWeeklyHours.hours = 20
+  sourceProfile.settlementPeriod.amount = 1
+  sourceProfile.settlementPeriod.startDate = null
   assert.equal(context.employmentProfiles[0].maximumWeeklyHours.hours, 50)
+  assert.deepEqual(context.employmentProfiles[0].settlementPeriod, {
+    applies: true,
+    amount: 3,
+    unit: 'month',
+    startDate: '2026-09-01'
+  })
+  assert.deepEqual(
+    context.employees[0].effectiveEmploymentRules.settlementPeriod,
+    {
+      applies: true,
+      amount: 3,
+      unit: 'month',
+      startDate: '2026-09-01'
+    }
+  )
+})
+
+test('snapshot ręcznego grafiku zachowuje brak początku wielotygodniowego cyklu', () => {
+  const context = buildContext({
+    employmentProfiles: [profile({
+      settlementPeriod: {
+        applies: true,
+        amount: 2,
+        unit: 'week',
+        startDate: null
+      }
+    })]
+  })
+
+  assert.deepEqual(context.employmentProfiles[0].settlementPeriod, {
+    applies: true,
+    amount: 2,
+    unit: 'week',
+    startDate: null
+  })
+  assert.deepEqual(
+    context.employees[0].effectiveEmploymentRules.settlementPeriod,
+    context.employmentProfiles[0].settlementPeriod
+  )
 })
 
 test('efektywne reguły są przeliczone przez wymiar pracy', () => {

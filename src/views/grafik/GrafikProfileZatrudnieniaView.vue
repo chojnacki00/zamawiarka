@@ -149,7 +149,7 @@
               <button
                 type="button"
                 :disabled="targetRequiresSettlementPeriod"
-                @click="form.settlementPeriod.applies = !form.settlementPeriod.applies"
+                @click="toggleSettlementPeriod"
               >
                 {{ targetRequiresSettlementPeriod ? 'Wymagane' : form.settlementPeriod.applies ? 'Aktywne' : 'Nie dotyczy' }}
               </button>
@@ -158,22 +158,53 @@
               <label>
                 <span>Długość okresu</span>
                 <input
-                  v-model.number="form.settlementPeriod.amount"
+                  :value="form.settlementPeriod.amount"
                   type="number"
                   min="1"
                   :max="settlementPeriodMaximum"
                   inputmode="numeric"
+                  @change="handleSettlementPeriodAmountChange($event.target.value)"
                 >
               </label>
               <label>
                 <span>Jednostka okresu</span>
-                <select v-model="form.settlementPeriod.unit" @change="normalizeSettlementPeriodAmount">
-                  <option value="day">Dni</option>
+                <select
+                  :value="form.settlementPeriod.unit"
+                  @change="handleSettlementPeriodUnitChange($event.target.value)"
+                >
                   <option value="week">Tygodnie</option>
                   <option value="month">Miesiące</option>
                 </select>
               </label>
             </div>
+            <p
+              v-if="form.settlementPeriod.applies && form.settlementPeriod.amount === 1 && form.settlementPeriod.unit === 'month'"
+              class="employment-settlement-note"
+            >
+              Okresem jest miesiąc kalendarzowy — od pierwszego do ostatniego dnia miesiąca.
+            </p>
+            <p
+              v-else-if="form.settlementPeriod.applies && form.settlementPeriod.amount === 1 && form.settlementPeriod.unit === 'week'"
+              class="employment-settlement-note"
+            >
+              Poniedziałek–niedziela. Tydzień jest wyznaczany automatycznie.
+            </p>
+            <label
+              v-else-if="form.settlementPeriod.applies && form.settlementPeriod.unit === 'month'"
+              class="employment-field full employment-settlement-start"
+            >
+              <span>Pierwszy miesiąc cyklu</span>
+              <input v-model="settlementPeriodStartMonth" type="month">
+              <small>Wybierz miesiąc i rok rozpoczynające pierwszy cykl.</small>
+            </label>
+            <label
+              v-else-if="form.settlementPeriod.applies"
+              class="employment-field full employment-settlement-start"
+            >
+              <span>Początek pierwszego okresu</span>
+              <input v-model="form.settlementPeriod.startDate" type="date">
+              <small>Wybrana data rozpoczyna pierwszy wielotygodniowy cykl i nie jest przesuwana na poniedziałek.</small>
+            </label>
           </article>
 
           <article class="employment-parameter-card" :class="{ inactive: !form.targetHours.applies || !form.targetTolerance.applies }">
@@ -441,6 +472,10 @@ import {
   getRequiredWeeklyMaximumHours,
   getWeeklyMaximumValidationMessage
 } from '../../utils/employmentRules.js'
+import {
+  normalizeSettlementPeriodConfig,
+  updateSettlementPeriodConfiguration
+} from '../../domain/scheduleGenerator/settlementPeriods.js'
 
 const router = useRouter()
 const profilesStore = useScheduleEmploymentProfilesStore()
@@ -456,9 +491,17 @@ const targetRequiresSettlementPeriod = computed(() => (
 ))
 
 const settlementPeriodMaximum = computed(() => {
-  if (form.settlementPeriod.unit === 'day') return 365
   if (form.settlementPeriod.unit === 'week') return 52
   return 12
+})
+
+const settlementPeriodStartMonth = computed({
+  get: () => form.settlementPeriod.startDate?.slice(0, 7) || '',
+  set: value => {
+    form.settlementPeriod.startDate = value
+      ? `${value}-01`
+      : null
+  }
 })
 
 const minimumWeeklyHours = computed(() => (
@@ -527,25 +570,16 @@ const clone = value => JSON.parse(JSON.stringify(value))
 const replaceForm = source => {
   const defaults = createDefaultEmploymentProfile()
   const incoming = clone(source || {})
-  const incomingSettlementPeriod = incoming.settlementPeriod || {}
+  const incomingSettlementPeriod = normalizeSettlementPeriodConfig(
+    incoming.settlementPeriod
+  )
   const nextForm = {
     ...defaults,
     ...incoming,
     targetHours: { ...defaults.targetHours, ...(incoming.targetHours || {}) },
     settlementPeriod: {
       ...defaults.settlementPeriod,
-      ...incomingSettlementPeriod,
-      applies: incomingSettlementPeriod.applies
-        ?? incoming.settlementPeriodApplies
-        ?? defaults.settlementPeriod.applies,
-      amount: incomingSettlementPeriod.amount
-        ?? incomingSettlementPeriod.months
-        ?? incoming.settlementPeriodAmount
-        ?? incoming.settlementPeriodMonths
-        ?? defaults.settlementPeriod.amount,
-      unit: incomingSettlementPeriod.unit
-        ?? incoming.settlementPeriodUnit
-        ?? defaults.settlementPeriod.unit
+      ...incomingSettlementPeriod
     },
     targetTolerance: { ...defaults.targetTolerance, ...(incoming.targetTolerance || {}) },
     maximumDailyHours: { ...defaults.maximumDailyHours, ...(incoming.maximumDailyHours || {}) },
@@ -609,13 +643,38 @@ const handleTargetUnitChange = () => {
   if (targetRequiresSettlementPeriod.value) form.settlementPeriod.applies = true
 }
 
-const normalizeSettlementPeriodAmount = () => {
-  const amount = Number(form.settlementPeriod.amount)
-  if (!Number.isFinite(amount) || amount < 1) {
-    form.settlementPeriod.amount = 1
-    return
+const toggleSettlementPeriod = () => {
+  form.settlementPeriod.applies = !form.settlementPeriod.applies
+  if (!form.settlementPeriod.applies) {
+    form.settlementPeriod.startDate = null
   }
-  form.settlementPeriod.amount = Math.min(Math.round(amount), settlementPeriodMaximum.value)
+}
+
+const normalizeSettlementPeriodAmount = () => {
+  Object.assign(
+    form.settlementPeriod,
+    normalizeSettlementPeriodConfig(form.settlementPeriod)
+  )
+}
+
+const handleSettlementPeriodAmountChange = amount => {
+  Object.assign(
+    form.settlementPeriod,
+    updateSettlementPeriodConfiguration(
+      form.settlementPeriod,
+      { amount }
+    )
+  )
+}
+
+const handleSettlementPeriodUnitChange = unit => {
+  Object.assign(
+    form.settlementPeriod,
+    updateSettlementPeriodConfiguration(
+      form.settlementPeriod,
+      { unit }
+    )
+  )
 }
 
 const getHourRuleMinimum = rule => {
@@ -924,6 +983,22 @@ onMounted(async () => {
   gap: 9px;
 }
 .employment-value-grid label { display: grid; gap: 5px; }
+.employment-settlement-note {
+  margin: 11px 0 0;
+  padding: 10px 11px;
+  border-radius: 11px;
+  background: #f5f3ff;
+  color: #5b21b6;
+  font-size: 11px;
+  font-weight: 700;
+  line-height: 1.45;
+}
+.employment-settlement-start { margin-top: 11px; }
+.employment-settlement-start small {
+  color: #64748b;
+  font-size: 10px;
+  line-height: 1.4;
+}
 .employment-single-value {
   width: 150px;
   margin-top: 11px;
