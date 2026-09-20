@@ -12,6 +12,9 @@ import {
 import { db } from '../firebase.js'
 import { useAuthorizationStore } from './authorizationStore.js'
 import { isRestaurantContextCurrent } from '../utils/restaurantDataContext.js'
+import {
+  assertDictionaryCanBeDeleted
+} from '../utils/employeeDictionaryReferences.js'
 
 export const useEmployeeGroupsStore = defineStore('employeeGroups', () => {
   const groups = ref([])
@@ -109,8 +112,9 @@ export const useEmployeeGroupsStore = defineStore('employeeGroups', () => {
     return localGroup
   }
 
-  const deleteGroup = async groupId => {
+  const deleteGroup = async (groupId, verifiedUsage = null) => {
     useAuthorizationStore().requirePermission('can_manage_employees')
+    assertDictionaryCanBeDeleted(verifiedUsage)
     const restaurantId = await getRestaurantId()
     if (!restaurantId) throw new Error('Nie udało się rozpoznać restauracji.')
     await deleteDoc(doc(db, 'users', restaurantId, 'employeeGroups', groupId))

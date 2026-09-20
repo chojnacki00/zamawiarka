@@ -29,7 +29,7 @@
             </button>
             <div class="position-actions">
               <button class="secondary-action" type="button" @click="toggleActive(position)">{{ position.active === false ? 'Aktywuj' : 'Dezaktywuj' }}</button>
-              <button class="danger-action" type="button" :disabled="isPositionUsed(position.id)" :title="isPositionUsed(position.id) ? 'Stanowisko jest przypisane do pracownika' : 'Usuń stanowisko'" @click="confirmDelete(position)">Usuń</button>
+              <button class="danger-action" type="button" :title="getPositionUsage(position).isUsed ? 'Pokaż powiązania blokujące usunięcie' : 'Usuń stanowisko'" @click="confirmDelete(position)">Usuń</button>
             </div>
           </article>
         </section>
@@ -108,6 +108,36 @@
       </form>
     </div>
 
+    <div v-if="blockedPositionUsage" class="app-dialog-overlay">
+      <div class="app-dialog-card usage-dialog-card">
+        <div class="app-dialog-title">Nie można usunąć stanowiska</div>
+        <p v-if="blockedPositionUsage.employeeCount">
+          Stanowisko <strong>{{ blockedPositionUsage.dictionaryName }}</strong>
+          ma {{ blockedPositionUsage.employeeCount }}
+          {{ blockedPositionUsage.employeeCount === 1 ? 'powiązanego pracownika' : 'powiązanych pracowników' }}.
+        </p>
+        <p v-if="blockedPositionUsage.demandModels.length">
+          Stanowisko występuje także w
+          {{ blockedPositionUsage.demandModels.length }}
+          {{ blockedPositionUsage.demandModels.length === 1 ? 'modelu zapotrzebowania' : 'modelach zapotrzebowania' }}.
+        </p>
+        <div class="usage-list">
+          <article v-for="employee in blockedPositionUsage.employees" :key="employee.employeeId" class="usage-item">
+            <strong>{{ employee.employeeName }}</strong>
+            <small>{{ employee.statusLabel }}</small>
+            <span v-for="label in employee.dependencyLabels" :key="label">{{ label }}</span>
+            <button class="usage-profile-button" type="button" @click="openBlockingEmployee(employee.employeeId)">Otwórz profil pracownika</button>
+          </article>
+          <article v-for="model in blockedPositionUsage.demandModels" :key="model.modelId" class="usage-item">
+            <strong>{{ model.modelName }}</strong>
+            <span>{{ model.dependencyLabel }}</span>
+          </article>
+        </div>
+        <p class="usage-help">Usuń przypisanie w profilu pracownika albo w modelu zapotrzebowania, zapisz zmianę i spróbuj ponownie.</p>
+        <button class="cancel-button full-dialog-button" type="button" @click="blockedPositionUsage = null">Zamknij</button>
+      </div>
+    </div>
+
     <div v-if="positionToDelete" class="app-dialog-overlay">
       <div class="app-dialog-card confirm-card">
         <div class="app-dialog-title">Usunąć stanowisko?</div>
@@ -132,6 +162,12 @@ import {
   getSchedulePositionColorOption,
   normalizeSchedulePositionColor
 } from '../utils/schedulePositionColors.js'
+import {
+  assertDictionaryCanBeDeleted,
+  buildDictionaryUsageDiagnostic,
+  findPositionUsage
+} from '../utils/employeeDictionaryReferences.js'
+import { useFirebaseTestProject } from '../firebase.js'
 
 const router = useRouter()
 const positionsStore = useSchedulePositionsStore()
@@ -141,6 +177,7 @@ const isFormOpen = ref(false)
 const editingPositionId = ref(null)
 const isSaving = ref(false)
 const positionToDelete = ref(null)
+const blockedPositionUsage = ref(null)
 const isColorPaletteOpen = ref(false)
 const form = ref({
   nazwa: '',
@@ -164,12 +201,11 @@ const getPositionListColor = position => (
   getSchedulePositionColorOption(position?.scheduleColor).value ||
   getSchedulePositionColorOption('#E5E7EB').value
 )
-const isPositionUsed = positionId => (
-  employeesStore.employees.some(employee => employee.positionAssignments?.some(assignment => assignment.positionId === positionId))
-  || demandModelsStore.models.some(model => Object.values(model.days || {}).some(vacancies => (
-    (Array.isArray(vacancies) ? vacancies : []).some(vacancy => vacancy?.positionId === positionId)
-  )))
-)
+const getPositionUsage = position => findPositionUsage({
+  position,
+  employees: employeesStore.employees,
+  demandModels: demandModelsStore.models
+})
 
 const handleBack = () => {
   if (isFormOpen.value) cancelForm()
@@ -233,17 +269,40 @@ const toggleActive = async position => {
 }
 
 const confirmDelete = position => {
-  if (!isPositionUsed(position.id)) positionToDelete.value = position
+  const usage = getPositionUsage(position)
+  if (usage.isUsed) {
+    blockedPositionUsage.value = usage
+    if (import.meta.env.DEV && useFirebaseTestProject) {
+      console.info(
+        '[dev:test][dictionary-usage]',
+        buildDictionaryUsageDiagnostic(usage)
+      )
+    }
+    return
+  }
+  positionToDelete.value = position
+}
+
+const openBlockingEmployee = employeeId => {
+  blockedPositionUsage.value = null
+  router.push({ path: '/zespol', query: { employeeId } })
 }
 
 const executeDelete = async () => {
   if (!positionToDelete.value || isSaving.value) return
   isSaving.value = true
   try {
-    await positionsStore.deletePosition(positionToDelete.value.id)
+    const usage = getPositionUsage(positionToDelete.value)
+    assertDictionaryCanBeDeleted(usage)
+    await positionsStore.deletePosition(positionToDelete.value.id, usage)
     positionToDelete.value = null
   } catch (error) {
-    alert('Nie udało się usunąć stanowiska.')
+    if (error?.code === 'dictionary/in-use' && error.usage) {
+      blockedPositionUsage.value = error.usage
+      positionToDelete.value = null
+    } else {
+      alert('Nie udało się usunąć stanowiska.')
+    }
   } finally {
     isSaving.value = false
   }
@@ -299,6 +358,16 @@ const executeDelete = async () => {
 .save-button:disabled { opacity: .45; }
 .confirm-card { max-width: 340px; }
 .confirm-card p { color: #6b7280; text-align: center; }
+.usage-dialog-card { width: min(410px, calc(100vw - 28px)); max-height: min(680px, calc(100vh - 40px)); overflow: auto; }
+.usage-dialog-card > p { color: #64748b; line-height: 1.5; }
+.usage-list { display: grid; gap: 9px; margin: 14px 0; }
+.usage-item { display: grid; gap: 3px; padding: 11px; border: 1px solid #e2e8f0; border-radius: 11px; background: #f8fafc; }
+.usage-item strong { color: #0f172a; }
+.usage-item small { color: #b45309; font-weight: 700; }
+.usage-item span { color: #64748b; font-size: 13px; }
+.usage-profile-button { justify-self: start; margin-top: 5px; border: 0; padding: 7px 10px; border-radius: 9px; background: #e0f2fe; color: #0369a1; font-weight: 700; }
+.usage-help { font-size: 13px; }
+.full-dialog-button { width: 100%; min-height: 46px; border-radius: 11px; font-weight: 700; }
 @media (max-width: 380px) { .schedule-color-palette { grid-template-columns: 1fr; } }
 @media (min-width: 700px) { .positions-scroll { max-width: 680px; margin: 0 auto; } }
 </style>

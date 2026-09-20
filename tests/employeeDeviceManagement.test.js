@@ -96,9 +96,10 @@ test('usunięcie z zespołu archiwizuje dokument pracownika', async () => {
 })
 
 test('archiwalny pracownik znika tylko z aktywnej listy zespołu', async () => {
-  const [viewSource, employeeSource] = await Promise.all([
+  const [viewSource, employeeSource, employeeDataSource] = await Promise.all([
     readSource('src/views/UstawieniaZespoluView.vue'),
-    readSource('src/stores/employeesStore.js')
+    readSource('src/stores/employeesStore.js'),
+    readSource('src/utils/employeeDictionaryReferences.js')
   ])
   const filtered = viewSource.slice(
     viewSource.indexOf('const filteredEmployees'),
@@ -106,7 +107,8 @@ test('archiwalny pracownik znika tylko z aktywnej listy zespołu', async () => {
   )
 
   assert.match(filtered, /employee\.archived !== true/)
-  assert.match(employeeSource, /archived:\s*employee\?\.archived === true/)
+  assert.match(employeeSource, /normalizeEmployeeData/)
+  assert.match(employeeDataSource, /archived:\s*employee\?\.archived === true/)
 })
 
 test('stare grafiki i dyspozycje nie są usuwane przy archiwizacji', async () => {
