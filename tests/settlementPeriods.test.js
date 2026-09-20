@@ -7,6 +7,7 @@ import {
   getSettlementPeriodContainingDate,
   isSettlementPeriodUnit,
   normalizeSettlementPeriodConfig,
+  normalizeSettlementPeriodStartInput,
   resolveEmployeeSettlementPeriods,
   splitDateRangeBySettlementPeriods,
   updateSettlementPeriodConfiguration
@@ -37,6 +38,39 @@ test('jednostka day nie należy do modelu i jest normalizowana do month', () => 
     unit: 'month',
     startDate: '2026-09-01'
   })
+})
+
+test('formularz miesiąca zapisuje pierwszy dzień wybranego miesiąca', () => {
+  assert.equal(normalizeSettlementPeriodStartInput({
+    unit: 'month',
+    value: '2027-02'
+  }), '2027-02-01')
+  assert.equal(normalizeSettlementPeriodStartInput({
+    unit: 'month',
+    value: ''
+  }), null)
+  assert.deepEqual(normalizeSettlementPeriodConfig({
+    applies: true,
+    amount: 2,
+    unit: 'month',
+    startDate: '2027-02'
+  }), {
+    applies: true,
+    amount: 2,
+    unit: 'month',
+    startDate: '2027-02-01'
+  })
+})
+
+test('formularz tygodni zachowuje dokładnie wybrany dzień', () => {
+  assert.equal(normalizeSettlementPeriodStartInput({
+    unit: 'week',
+    value: '2026-09-03'
+  }), '2026-09-03')
+  assert.equal(normalizeSettlementPeriodStartInput({
+    unit: 'week',
+    value: ''
+  }), null)
 })
 
 test('jeden miesiąc w styczniu obejmuje cały miesiąc kalendarzowy', () => {

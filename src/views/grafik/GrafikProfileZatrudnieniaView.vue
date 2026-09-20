@@ -193,17 +193,47 @@
               v-else-if="form.settlementPeriod.applies && form.settlementPeriod.unit === 'month'"
               class="employment-field full employment-settlement-start"
             >
-              <span>Pierwszy miesiąc cyklu</span>
-              <input v-model="settlementPeriodStartMonth" type="month">
-              <small>Wybierz miesiąc i rok rozpoczynające pierwszy cykl.</small>
+              <span>Miesiąc rozpoczęcia cyklu</span>
+              <div class="employment-native-picker">
+                <input
+                  ref="settlementPeriodStartMonthInput"
+                  v-model="settlementPeriodStartMonth"
+                  type="month"
+                >
+                <button
+                  type="button"
+                  aria-label="Otwórz wybór miesiąca rozpoczęcia cyklu"
+                  @click.prevent.stop="openSettlementPeriodStartMonthPicker"
+                >
+                  <svg viewBox="0 0 24 24" aria-hidden="true">
+                    <path d="M7 3v3m10-3v3M4 9h16M6 5h12a2 2 0 0 1 2 2v11a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2Z" />
+                  </svg>
+                </button>
+              </div>
+              <small>{{ settlementPeriodStartMonthDescription }}</small>
             </label>
             <label
               v-else-if="form.settlementPeriod.applies"
               class="employment-field full employment-settlement-start"
             >
-              <span>Początek pierwszego okresu</span>
-              <input v-model="form.settlementPeriod.startDate" type="date">
-              <small>Wybrana data rozpoczyna pierwszy wielotygodniowy cykl i nie jest przesuwana na poniedziałek.</small>
+              <span>Data rozpoczęcia cyklu tygodniowego</span>
+              <div class="employment-native-picker">
+                <input
+                  ref="settlementPeriodStartDateInput"
+                  v-model="settlementPeriodStartDate"
+                  type="date"
+                >
+                <button
+                  type="button"
+                  aria-label="Otwórz kalendarz daty rozpoczęcia cyklu"
+                  @click.prevent.stop="openSettlementPeriodStartDatePicker"
+                >
+                  <svg viewBox="0 0 24 24" aria-hidden="true">
+                    <path d="M7 3v3m10-3v3M4 9h16M6 5h12a2 2 0 0 1 2 2v11a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2Z" />
+                  </svg>
+                </button>
+              </div>
+              <small>{{ settlementPeriodStartDateDescription }}</small>
             </label>
           </article>
 
@@ -474,6 +504,7 @@ import {
 } from '../../utils/employmentRules.js'
 import {
   normalizeSettlementPeriodConfig,
+  normalizeSettlementPeriodStartInput,
   updateSettlementPeriodConfiguration
 } from '../../domain/scheduleGenerator/settlementPeriods.js'
 
@@ -485,6 +516,8 @@ const editorError = ref('')
 const form = reactive(createDefaultEmploymentProfile())
 const openSections = reactive({ basic: false, hours: false, rest: false, breaks: false })
 const feedback = reactive({ visible: false, type: 'success', title: '', message: '' })
+const settlementPeriodStartDateInput = ref(null)
+const settlementPeriodStartMonthInput = ref(null)
 
 const targetRequiresSettlementPeriod = computed(() => (
   form.targetHours.applies && form.targetHours.unit === 'settlementPeriod'
@@ -498,11 +531,63 @@ const settlementPeriodMaximum = computed(() => {
 const settlementPeriodStartMonth = computed({
   get: () => form.settlementPeriod.startDate?.slice(0, 7) || '',
   set: value => {
-    form.settlementPeriod.startDate = value
-      ? `${value}-01`
-      : null
+    form.settlementPeriod.startDate = normalizeSettlementPeriodStartInput({
+      unit: 'month',
+      value
+    })
   }
 })
+
+const settlementPeriodStartDate = computed({
+  get: () => form.settlementPeriod.startDate || '',
+  set: value => {
+    form.settlementPeriod.startDate = normalizeSettlementPeriodStartInput({
+      unit: 'week',
+      value
+    })
+  }
+})
+
+const formatSettlementPeriodLength = (amount, unit) => {
+  const value = Math.max(1, Math.trunc(Number(amount) || 1))
+  const lastTwoDigits = value % 100
+  const lastDigit = value % 10
+  const usesShortPlural = lastDigit >= 2 && lastDigit <= 4 &&
+    !(lastTwoDigits >= 12 && lastTwoDigits <= 14)
+
+  if (unit === 'week') {
+    if (value === 1) return '1 tydzień'
+    return `${value} ${usesShortPlural ? 'tygodnie' : 'tygodni'}`
+  }
+  if (value === 1) return '1 miesiąc'
+  return `${value} ${usesShortPlural ? 'miesiące' : 'miesięcy'}`
+}
+
+const settlementPeriodStartDateDescription = computed(() => (
+  `Wybierz dzień, od którego będą liczone kolejne okresy po ${formatSettlementPeriodLength(form.settlementPeriod.amount, 'week')}.`
+))
+
+const settlementPeriodStartMonthDescription = computed(() => (
+  `Wybierz miesiąc, od którego będą liczone kolejne okresy po ${formatSettlementPeriodLength(form.settlementPeriod.amount, 'month')}.`
+))
+
+const openNativePicker = input => {
+  if (!input) return
+  input.focus()
+  if (typeof input.showPicker === 'function') {
+    input.showPicker()
+    return
+  }
+  input.click()
+}
+
+const openSettlementPeriodStartDatePicker = () => {
+  openNativePicker(settlementPeriodStartDateInput.value)
+}
+
+const openSettlementPeriodStartMonthPicker = () => {
+  openNativePicker(settlementPeriodStartMonthInput.value)
+}
 
 const minimumWeeklyHours = computed(() => (
   getRequiredWeeklyMaximumHours(form) ?? 1
@@ -998,6 +1083,49 @@ onMounted(async () => {
   color: #64748b;
   font-size: 10px;
   line-height: 1.4;
+}
+.employment-native-picker {
+  position: relative;
+  display: flex;
+  width: 100%;
+  min-width: 0;
+}
+.employment-native-picker input {
+  min-width: 0;
+  padding-right: 52px;
+  color-scheme: light;
+}
+.employment-native-picker input::-webkit-calendar-picker-indicator {
+  opacity: 0;
+  pointer-events: none;
+}
+.employment-native-picker button {
+  position: absolute;
+  top: 4px;
+  right: 4px;
+  bottom: 4px;
+  display: grid;
+  width: 40px;
+  place-items: center;
+  padding: 0;
+  border: 1px solid #ddd6fe;
+  border-radius: 9px;
+  background: #f5f3ff;
+  color: #6d28d9;
+  cursor: pointer;
+}
+.employment-native-picker button:focus-visible {
+  outline: 3px solid #ddd6fe;
+  outline-offset: 2px;
+}
+.employment-native-picker svg {
+  width: 20px;
+  height: 20px;
+  fill: none;
+  stroke: currentColor;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  stroke-width: 1.8;
 }
 .employment-single-value {
   width: 150px;

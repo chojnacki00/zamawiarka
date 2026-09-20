@@ -36,6 +36,25 @@ export const settlementPeriodRequiresStart = config => (
   config?.applies === true && Number(config?.amount) > 1
 )
 
+export const normalizeSettlementPeriodStartInput = ({
+  unit,
+  value
+}) => {
+  const rawValue = String(value || '').trim()
+  if (!rawValue) return null
+
+  const candidate = unit === 'month' && /^\d{4}-\d{2}$/.test(rawValue)
+    ? `${rawValue}-01`
+    : rawValue
+  const parsed = parseDateKey(candidate)
+  if (!parsed) return null
+
+  const dateKey = toDateKey(parsed)
+  return unit === 'month'
+    ? `${dateKey.slice(0, 7)}-01`
+    : dateKey
+}
+
 export const normalizeSettlementPeriodConfig = value => {
   const source = value || {}
   const unit = isSettlementPeriodUnit(source.unit)
@@ -43,14 +62,12 @@ export const normalizeSettlementPeriodConfig = value => {
     : 'month'
   const amount = normalizeAmount(source.amount, unit)
   const applies = source.applies !== false
-  const parsedStart = parseDateKey(source.startDate)
-  let startDate = parsedStart ? toDateKey(parsedStart) : null
+  let startDate = normalizeSettlementPeriodStartInput({
+    unit,
+    value: source.startDate
+  })
 
   if (amount === 1 || !applies) startDate = null
-  if (startDate && unit === 'month') {
-    startDate = `${startDate.slice(0, 7)}-01`
-  }
-
   return {
     applies,
     amount,
