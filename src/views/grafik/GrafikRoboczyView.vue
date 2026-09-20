@@ -23,6 +23,13 @@
                 :class="publicationStatusClass"
               >{{ publicationStatusLabel }}</span>
               <button
+                v-if="canGenerateSchedule"
+                class="generate-schedule-button"
+                type="button"
+                :disabled="isGenerating"
+                @click="generatePreview"
+              >{{ isGenerating ? 'Przygotowywanie…' : 'Wygeneruj automatycznie' }}</button>
+              <button
                 v-if="canShowPublicationButton"
                 class="publish-schedule-button"
                 type="button"
@@ -182,6 +189,37 @@
 
       <div v-else class="editor-state error">Nie znaleziono tego grafiku.</div>
     </div>
+
+    <div v-if="isGenerating" class="app-dialog-overlay generator-loading-overlay">
+      <div class="app-dialog-card generator-loading-card" role="status" aria-live="polite">
+        <div class="generator-spinner" aria-hidden="true"></div>
+        <div class="app-dialog-title">Generator przygotowuje propozycję grafiku…</div>
+        <div class="app-dialog-message">Możesz anulować obliczenie bez zmiany grafiku.</div>
+        <div class="app-dialog-actions">
+          <button class="app-dialog-button app-dialog-cancel" type="button" @click="cancelGeneration">Anuluj</button>
+        </div>
+      </div>
+    </div>
+
+    <div v-if="generatorError" class="app-dialog-overlay generator-error-overlay" @click.self="generatorError = ''">
+      <div class="app-dialog-card generator-error-card">
+        <button class="modal-close-button" type="button" aria-label="Zamknij" @click="generatorError = ''">×</button>
+        <div class="app-dialog-icon generator-error-icon">!</div>
+        <div class="app-dialog-title">Nie udało się przygotować propozycji</div>
+        <div class="app-dialog-message">{{ generatorError }}</div>
+        <div class="app-dialog-actions">
+          <button class="app-dialog-button app-dialog-ok" type="button" @click="generatorError = ''">OK</button>
+        </div>
+      </div>
+    </div>
+
+    <ScheduleGeneratorPreview
+      v-if="generatorPreviewModel"
+      :model="generatorPreviewModel"
+      :published="schedule?.publicationStatus !== PUBLICATION_STATUSES.UNPUBLISHED"
+      @close="closeGeneratorPreview"
+      @retry="generatePreview"
+    />
 
     <div
       v-if="showPublicationModal && schedule"
@@ -625,8 +663,9 @@
 </template>
 
 <script setup>
-import { computed, onMounted, ref } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
+import ScheduleGeneratorPreview from '../../components/grafik/ScheduleGeneratorPreview.vue'
 import { useScheduleDraftsStore } from '../../stores/scheduleDraftsStore.js'
 import { useAuthorizationStore } from '../../stores/authorizationStore.js'
 import {
@@ -651,6 +690,14 @@ import {
   getPublicationDateKeys,
   getSchedulePublicationErrorMessage
 } from '../../utils/schedulePublication.js'
+import {
+  buildScheduleGeneratorPreviewInput,
+  buildScheduleGeneratorPreviewModel
+} from '../../utils/scheduleGeneratorPreview.js'
+import {
+  SCHEDULE_GENERATOR_CANCELLED,
+  createScheduleGeneratorWorkerRunner
+} from '../../utils/scheduleGeneratorWorkerRunner.js'
 
 const route = useRoute()
 const router = useRouter()
@@ -687,6 +734,11 @@ const showUnpublicationModal = ref(false)
 const unpublicationError = ref('')
 const isUnpublishing = ref(false)
 const showUnpublicationSuccess = ref(false)
+const isGenerating = ref(false)
+const generatorError = ref('')
+const generatorResult = ref(null)
+const generatorInput = ref(null)
+const generatorRunner = createScheduleGeneratorWorkerRunner()
 let saveStateTimer = null
 
 const hours = Array.from(
@@ -697,6 +749,18 @@ const minutes = ['00', '15', '30', '45']
 
 const schedule = computed(() => scheduleDraftsStore.currentSchedule)
 const days = computed(() => scheduleDraftsStore.currentDays)
+const canGenerateSchedule = computed(() => (
+  authorizationStore.hasPermission('can_manage_schedule') &&
+  Boolean(schedule.value)
+))
+const generatorPreviewModel = computed(() => (
+  generatorResult.value && generatorInput.value
+    ? buildScheduleGeneratorPreviewModel({
+        input: generatorInput.value,
+        result: generatorResult.value
+      })
+    : null
+))
 const publicationStatusLabel = computed(() => {
   if (
     schedule.value?.publicationStatus ===
@@ -907,6 +971,49 @@ onMounted(async () => {
     isLoading.value = false
   }
 })
+
+onBeforeUnmount(() => {
+  generatorRunner.cancel()
+  generatorResult.value = null
+  generatorInput.value = null
+})
+
+const cancelGeneration = () => {
+  generatorRunner.cancel()
+  isGenerating.value = false
+}
+
+const closeGeneratorPreview = () => {
+  generatorResult.value = null
+  generatorInput.value = null
+}
+
+const generatePreview = async () => {
+  if (!canGenerateSchedule.value || isGenerating.value) return
+
+  generatorError.value = ''
+  closeGeneratorPreview()
+  isGenerating.value = true
+
+  try {
+    const input = buildScheduleGeneratorPreviewInput({
+      schedule: schedule.value,
+      days: days.value,
+      planningContext: scheduleDraftsStore.currentPlanningContext
+    })
+    const result = await generatorRunner.run(input)
+    generatorInput.value = input
+    generatorResult.value = result
+  } catch (error) {
+    if (error?.code !== SCHEDULE_GENERATOR_CANCELLED) {
+      console.error('Błąd generatora grafiku:', error)
+      generatorError.value = error?.message ||
+        'Nie udało się przygotować propozycji grafiku.'
+    }
+  } finally {
+    isGenerating.value = false
+  }
+}
 
 const openPublicationModal = () => {
   if (!schedule.value || !canShowPublicationButton.value) return
@@ -1927,6 +2034,52 @@ const formatDayMonth = key => {
   font-weight: 850;
 }
 
+.generate-schedule-button {
+  min-height: 40px;
+  padding: 0 14px;
+  border: 0;
+  border-radius: 12px;
+  color: #ffffff;
+  background: #4f46e5;
+  box-shadow: 0 5px 14px rgba(79, 70, 229, 0.2);
+  font-size: 12px;
+  font-weight: 850;
+}
+
+.generate-schedule-button:disabled {
+  cursor: wait;
+  background: #a5b4fc;
+}
+
+.generator-loading-overlay,
+.generator-error-overlay {
+  z-index: 4550;
+}
+
+.generator-loading-card,
+.generator-error-card {
+  width: min(90vw, 420px);
+}
+
+.generator-spinner {
+  width: 38px;
+  height: 38px;
+  margin: 0 auto 14px;
+  border: 4px solid #e0e7ff;
+  border-top-color: #4f46e5;
+  border-radius: 50%;
+  animation: generator-spin 0.85s linear infinite;
+}
+
+.generator-error-icon {
+  color: #ffffff;
+  background: #dc2626;
+}
+
+@keyframes generator-spin {
+  to { transform: rotate(360deg); }
+}
+
 .unpublish-schedule-button {
   min-height: 40px;
   padding: 0 14px;
@@ -2050,6 +2203,7 @@ const formatDayMonth = key => {
 
   .header-actions,
   .publish-schedule-button,
+  .generate-schedule-button,
   .unpublish-schedule-button {
     width: 100%;
     max-width: none;
