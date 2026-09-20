@@ -147,6 +147,97 @@ export const getGeneratorMessage = item => (
   )
 )
 
+export const getWarningsLabel = count => {
+  const value = Math.max(0, Number(count) || 0)
+  const lastTwo = value % 100
+  const last = value % 10
+  if (value === 1) return '1 ostrzeżenie'
+  if (last >= 2 && last <= 4 && !(lastTwo >= 12 && lastTwo <= 14)) {
+    return `${value} ostrzeżenia`
+  }
+  return `${value} ostrzeżeń`
+}
+
+export const getScheduleVacancyStatus = shift => {
+  if (!shift?.employeeId) {
+    return {
+      className: 'vacancy-unfilled',
+      label: 'Brak obsady',
+      ariaLabel: 'Wakat bez obsady'
+    }
+  }
+
+  if ((shift.warnings || []).length > 0) {
+    return {
+      className: 'vacancy-warning',
+      label: 'Obsadzony z ostrzeżeniem',
+      ariaLabel: 'Wakat obsadzony z ostrzeżeniem'
+    }
+  }
+
+  return {
+    className: 'vacancy-filled',
+    label: 'Obsadzony',
+    ariaLabel: 'Wakat obsadzony prawidłowo'
+  }
+}
+
+export const getScheduleDayVacancySummary = day => (
+  (day?.workingShifts || [])
+    .filter(shift => (
+      shift.origin !== 'MANUAL_EXTRA' && shift.shiftType !== 'EXTRA'
+    ))
+    .reduce((summary, shift) => {
+      const status = getScheduleVacancyStatus(shift)
+      if (status.className === 'vacancy-unfilled') summary.unfilled += 1
+      if (status.className === 'vacancy-warning') summary.warning += 1
+      if (status.className === 'vacancy-filled') summary.filled += 1
+      return summary
+    }, { unfilled: 0, warning: 0, filled: 0 })
+)
+
+export const buildScheduleGeneratorWorkspaceDays = ({ input, result }) => {
+  const assignments = new Map((result.assignments || []).map(item => [
+    `${item.date}::${item.shiftId}`,
+    item
+  ]))
+
+  return clone(input.days).map(day => ({
+    ...day,
+    workingShifts: day.shifts.map(shift => {
+      if (shift.employeeId && shift.assignmentSource !== 'AUTO') return shift
+
+      const assignment = assignments.get(`${day.date}::${shift.id}`)
+      if (!assignment) {
+        return {
+          ...shift,
+          employeeId: null,
+          employeeNameSnapshot: null,
+          assignmentSource: null,
+          decision: null,
+          warnings: []
+        }
+      }
+
+      const availability =
+        input.availabilityByDate?.[day.date]?.[assignment.employeeId] || {}
+      return {
+        ...shift,
+        employeeId: assignment.employeeId,
+        employeeNameSnapshot: assignment.employeeNameSnapshot,
+        assignmentSource: 'AUTO',
+        decision: {
+          competency: assignment.competencyStars,
+          availabilityType: availability.type || 'full',
+          availabilitySource: availability.source || 'default',
+          generatedBy: result.engineVersion || 'global-solver'
+        },
+        warnings: (assignment.warnings || []).map(getGeneratorMessage)
+      }
+    })
+  }))
+}
+
 export const buildScheduleGeneratorPreviewModel = ({ input, result }) => {
   const employees = new Map(input.employees.map(employee => [
     employee.id,
@@ -189,25 +280,36 @@ export const buildScheduleGeneratorPreviewModel = ({ input, result }) => {
     assignmentsByDate.set(assignment.date, items)
   })
 
-  const combinedWarnings = [...(result.warnings || []), ...(result.limitations || [])]
+  const assignmentWarnings = [...manual, ...automatic].flatMap(assignment => (
+    assignment.warnings.map(message => ({ message }))
+  ))
+  const combinedWarnings = [
+    ...(result.warnings || []),
+    ...(result.limitations || []),
+    ...assignmentWarnings
+  ]
   const warnings = [...new Map(combinedWarnings.map(item => [
     `${item.code || ''}::${item.employeeId || ''}::${getGeneratorMessage(item)}`,
     { code: item.code || null, message: getGeneratorMessage(item) }
   ])).values()]
 
+  const requiredManualAssignments = result.protectedAssignments.filter(
+    item => item.origin !== 'MANUAL_EXTRA'
+  )
+
   return {
     summary: {
       vacancies: result.assignments.length + result.unfilled.length +
-        result.protectedAssignments.filter(item => (
-          item.origin !== 'MANUAL_EXTRA'
-        )).length,
-      assigned: result.assignments.length,
+        requiredManualAssignments.length,
+      assigned: result.assignments.length +
+        requiredManualAssignments.length,
       unfilled: result.unfilled.length,
-      manual: result.protectedAssignments.length,
+      manual: requiredManualAssignments.length,
       automatic: result.assignments.length,
       warnings: warnings.length,
       searchLimitReached: result.diagnostics?.searchLimitReached === true
     },
+    workspaceDays: buildScheduleGeneratorWorkspaceDays({ input, result }),
     days: input.days.map(day => ({
       date: day.date,
       assignments: (assignmentsByDate.get(day.date) || []).sort((first, second) => (

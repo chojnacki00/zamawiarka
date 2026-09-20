@@ -1,132 +1,81 @@
 <template>
-  <div class="app-dialog-overlay generator-preview-overlay" @click.self="$emit('close')">
-    <section class="app-dialog-card generator-preview" role="dialog" aria-modal="true" aria-labelledby="generator-preview-title">
-      <button class="modal-close-button" type="button" aria-label="Zamknij" @click="$emit('close')">×</button>
-      <div class="preview-kicker">GENERATOR AUTOMATYCZNY</div>
-      <h3 id="generator-preview-title">Propozycja automatycznego grafiku</h3>
-      <p class="preview-notice">To jest tylko podgląd. Żadne zmiany nie zostały jeszcze zapisane.</p>
-      <p v-if="published" class="preview-published-note">Analizowana jest wersja robocza. Podgląd nie wpływa na grafik widoczny dla pracowników.</p>
-      <p v-if="model.summary.searchLimitReached" class="preview-limit">Osiągnięto limit wyszukiwania. Pokazujemy najlepszy znaleziony wynik częściowy.</p>
-
-      <div class="preview-summary">
-        <div><strong>{{ model.summary.vacancies }}</strong><span>Wakaty</span></div>
-        <div><strong>{{ model.summary.assigned }}</strong><span>Obsadzone</span></div>
-        <div><strong>{{ model.summary.unfilled }}</strong><span>Nieobsadzone</span></div>
-        <div><strong>{{ model.summary.manual }}</strong><span>Ręczne</span></div>
-        <div><strong>{{ model.summary.automatic }}</strong><span>Automatyczne</span></div>
-        <div><strong>{{ model.summary.warnings }}</strong><span>Ostrzeżenia</span></div>
-      </div>
-
-      <div class="preview-scroll">
-        <section class="preview-section">
-          <h4>Grafik według dni</h4>
-          <div v-if="!model.days.length" class="preview-empty">Brak przydzielonych zmian.</div>
-          <article v-for="day in model.days" :key="day.date" class="preview-day">
-            <h5>{{ formatDate(day.date) }}</h5>
-            <div v-for="assignment in day.assignments" :key="`${day.date}-${assignment.shiftId}`" class="preview-assignment">
-              <div><strong>{{ assignment.from }}–{{ assignment.to }}</strong><span>{{ assignment.positionName }}</span></div>
-              <div><span>{{ assignment.employeeName }}</span><em :class="assignment.mode">{{ assignment.mode === 'manual' ? 'Ręcznie' : 'Automatycznie' }}</em></div>
-              <small v-for="warning in assignment.warnings" :key="warning">⚠ {{ warning }}</small>
-            </div>
-          </article>
-        </section>
-
-        <section v-if="model.unfilled.length" class="preview-section">
-          <h4>Nieobsadzone wakaty</h4>
-          <article v-for="vacancy in model.unfilled" :key="`${vacancy.date}-${vacancy.shiftId}`" class="preview-unfilled">
-            <strong>{{ formatDate(vacancy.date) }}, {{ vacancy.from }}–{{ vacancy.to }}</strong>
-            <span>{{ vacancy.positionName }}</span>
-            <p>{{ vacancy.explanation }}</p>
-            <details v-if="vacancy.reasonCode"><summary>Szczegóły techniczne</summary><code>{{ vacancy.reasonCode }}</code></details>
-          </article>
-        </section>
-
-        <section v-if="model.warnings.length" class="preview-section">
-          <h4>Ostrzeżenia</h4>
-          <div v-for="warning in model.warnings" :key="`${warning.code}-${warning.message}`" class="preview-warning">
-            <span>⚠</span><p>{{ warning.message }}</p>
-          </div>
-        </section>
-
-        <details class="preview-employees">
-          <summary>Podsumowanie pracowników</summary>
-          <article v-for="employee in model.employees" :key="employee.employeeId">
-            <strong>{{ employee.employeeName }}</strong>
-            <span>Zaplanowano: {{ employee.assignedHours }} godz.</span>
-            <span v-if="employee.targetHours">Cel: {{ employee.targetHours.amount }} godz. / {{ employee.targetHours.unit === 'week' ? 'tydzień' : employee.targetHours.unit }}</span>
-            <span>Okres: {{ employee.settlementLabel }}</span>
-            <span v-if="employee.suggestionPenalty">Ostrzeżenia: {{ employee.suggestionPenalty }} pkt</span>
-          </article>
-        </details>
-      </div>
-
-      <div class="app-dialog-actions preview-actions">
-        <button class="app-dialog-button app-dialog-cancel" type="button" @click="$emit('close')">Zamknij</button>
-        <button class="app-dialog-button preview-retry" type="button" @click="$emit('retry')">Generuj ponownie</button>
-      </div>
-    </section>
-  </div>
+  <aside class="generator-details-panel" aria-label="Szczegóły propozycji generatora">
+    <header>
+      <div><span>PROPONOWANY GRAFIK</span><strong>{{ sectionTitle }}</strong></div>
+      <button type="button" aria-label="Zamknij szczegóły" @click="$emit('close')">×</button>
+    </header>
+    <nav aria-label="Sekcje szczegółów">
+      <button
+        v-for="section in sections"
+        :key="section.id"
+        type="button"
+        :class="{ active: activeSection === section.id }"
+        @click="$emit('select', section.id)"
+      >{{ section.label }}</button>
+    </nav>
+    <div class="details-scroll">
+      <section v-if="activeSection === 'unfilled'">
+        <div v-if="!model.unfilled.length" class="details-empty">Wszystkie wymagane wakaty zostały obsadzone.</div>
+        <article v-for="vacancy in model.unfilled" :key="`${vacancy.date}-${vacancy.shiftId}`" class="detail-card missing">
+          <strong>{{ formatDate(vacancy.date) }}, {{ vacancy.from }}–{{ vacancy.to }}</strong>
+          <span>{{ vacancy.positionName }}</span>
+          <p>{{ vacancy.explanation }}</p>
+          <details v-if="vacancy.reasonCode"><summary>Szczegóły techniczne</summary><code>{{ vacancy.reasonCode }}</code></details>
+        </article>
+      </section>
+      <section v-else-if="activeSection === 'warnings'">
+        <div v-if="!model.warnings.length" class="details-empty">Propozycja nie zawiera ostrzeżeń.</div>
+        <article v-for="warning in model.warnings" :key="`${warning.code}-${warning.message}`" class="detail-card warning">
+          <span aria-hidden="true">⚠</span><p>{{ warning.message }}</p>
+        </article>
+      </section>
+      <section v-else>
+        <article v-for="employee in model.employees" :key="employee.employeeId" class="detail-card employee">
+          <strong>{{ employee.employeeName }}</strong>
+          <span>Zaplanowano: {{ employee.assignedHours }} godz.</span>
+          <span v-if="employee.targetHours">Cel: {{ employee.targetHours.amount }} godz. / {{ employee.targetHours.unit === 'week' ? 'tydzień' : employee.targetHours.unit }}</span>
+          <span>Okres: {{ employee.settlementLabel }}</span>
+          <span v-if="employee.suggestionPenalty">Istotne ostrzeżenia: {{ employee.suggestionPenalty }} pkt</span>
+        </article>
+      </section>
+    </div>
+  </aside>
 </template>
 
 <script setup>
-defineProps({
+import { computed } from 'vue'
+
+const props = defineProps({
   model: { type: Object, required: true },
-  published: { type: Boolean, default: false }
+  activeSection: { type: String, default: 'unfilled' }
 })
 
-defineEmits(['close', 'retry'])
+defineEmits(['close', 'select'])
+
+const sections = [
+  { id: 'unfilled', label: 'Braki' },
+  { id: 'warnings', label: 'Ostrzeżenia' },
+  { id: 'employees', label: 'Godziny pracowników' }
+]
+
+const sectionTitle = computed(() => (
+  sections.find(section => section.id === props.activeSection)?.label || 'Szczegóły'
+))
 
 const formatDate = value => {
   const date = new Date(`${value}T12:00:00`)
   return Number.isNaN(date.getTime())
     ? value
     : new Intl.DateTimeFormat('pl-PL', {
-        weekday: 'long', day: '2-digit', month: '2-digit', year: 'numeric'
+        day: '2-digit', month: '2-digit', year: 'numeric'
       }).format(date)
 }
 </script>
 
 <style scoped>
-.generator-preview-overlay { z-index: 4600; }
-.generator-preview { width: min(94vw, 760px); max-height: 92dvh; padding: 22px; text-align: left; }
-.generator-preview h3 { margin: 4px 36px 8px 0; color: #172554; font-size: 22px; }
-.preview-kicker { color: #4f46e5; font-size: 11px; font-weight: 900; letter-spacing: .08em; }
-.preview-notice, .preview-published-note, .preview-limit { margin: 8px 0 0; padding: 10px 12px; border-radius: 12px; font-size: 12px; font-weight: 700; line-height: 1.45; }
-.preview-notice { color: #166534; background: #ecfdf5; }
-.preview-published-note { color: #1e40af; background: #eff6ff; }
-.preview-limit { color: #92400e; background: #fffbeb; }
-.preview-summary { display: grid; margin: 14px 0; grid-template-columns: repeat(3, 1fr); gap: 7px; }
-.preview-summary div { display: flex; min-width: 0; padding: 9px 5px; border: 1px solid #e2e8f0; border-radius: 11px; align-items: center; flex-direction: column; background: #f8fafc; }
-.preview-summary strong { color: #172554; font-size: 18px; }
-.preview-summary span { color: #64748b; font-size: 9px; font-weight: 800; text-align: center; text-transform: uppercase; }
-.preview-scroll { max-height: 52dvh; padding-right: 3px; overflow-y: auto; }
-.preview-section { margin-top: 16px; }
-.preview-section h4 { margin: 0 0 8px; color: #334155; font-size: 13px; text-transform: uppercase; }
-.preview-day, .preview-unfilled, .preview-employees article { margin-bottom: 8px; padding: 10px; border: 1px solid #e2e8f0; border-radius: 12px; background: #fff; }
-.preview-day h5 { margin: 0 0 7px; color: #1e3a8a; font-size: 12px; text-transform: capitalize; }
-.preview-assignment { padding: 7px 0; border-top: 1px solid #f1f5f9; }
-.preview-assignment:first-of-type { border-top: 0; }
-.preview-assignment > div { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
-.preview-assignment span { color: #475569; font-size: 12px; }
-.preview-assignment em { padding: 2px 6px; border-radius: 999px; font-size: 9px; font-style: normal; font-weight: 900; }
-.preview-assignment em.manual { color: #1e40af; background: #dbeafe; }
-.preview-assignment em.automatic { color: #6b21a8; background: #f3e8ff; }
-.preview-assignment small { display: block; margin-top: 4px; color: #9a3412; font-size: 10px; }
-.preview-unfilled strong, .preview-unfilled span, .preview-employees span { display: block; }
-.preview-unfilled p { margin: 6px 0; color: #475569; font-size: 11px; }
-.preview-unfilled code { font-size: 10px; }
-.preview-warning { display: flex; margin-bottom: 6px; padding: 8px 10px; border-radius: 10px; gap: 7px; color: #92400e; background: #fffbeb; font-size: 11px; }
-.preview-warning p { margin: 0; }
-.preview-employees { margin-top: 16px; }
-.preview-employees summary { color: #334155; cursor: pointer; font-size: 13px; font-weight: 850; }
-.preview-employees article { margin-top: 8px; font-size: 11px; }
-.preview-employees span { margin-top: 3px; color: #64748b; }
-.preview-empty { color: #64748b; font-size: 12px; }
-.preview-actions { position: sticky; bottom: -22px; margin: 14px -22px -22px; padding: 12px 22px calc(12px + env(safe-area-inset-bottom)); background: rgba(255,255,255,.97); }
-.preview-retry { color: #fff; background: #4f46e5; }
-@media (max-width: 480px) {
-  .generator-preview { width: 100%; max-height: 94dvh; border-radius: 20px 20px 0 0; }
-  .preview-summary { grid-template-columns: repeat(2, 1fr); }
-  .preview-scroll { max-height: 55dvh; }
-}
+.generator-details-panel{position:fixed;z-index:4700;top:20px;right:20px;bottom:20px;display:flex;width:min(390px,calc(100vw - 40px));border:1px solid #cbd5e1;border-radius:18px;flex-direction:column;background:#fff;box-shadow:0 18px 55px rgba(15,23,42,.24);overflow:hidden}
+header{display:flex;padding:15px 16px 11px;align-items:flex-start;justify-content:space-between;gap:12px}header div{display:flex;flex-direction:column;gap:3px}header span{color:#4f46e5;font-size:9px;font-weight:900;letter-spacing:.08em}header strong{color:#172554;font-size:17px}header button{display:grid;width:38px;height:38px;padding:0;place-items:center;border:1px solid #fecaca;border-radius:50%;color:#dc2626;background:#fff1f2;font-size:25px}
+nav{display:flex;padding:0 12px 10px;gap:5px;overflow-x:auto}nav button{min-height:34px;padding:0 9px;border:1px solid #cbd5e1;border-radius:10px;color:#475569;background:#f8fafc;font-size:10px;font-weight:800;white-space:nowrap}nav button.active{border-color:#818cf8;color:#3730a3;background:#eef2ff}
+.details-scroll{min-height:0;padding:4px 12px 16px;flex:1;overflow-y:auto}.detail-card{margin-bottom:8px;padding:11px;border:1px solid #e2e8f0;border-radius:12px;background:#fff}.detail-card strong,.detail-card>span{display:block}.detail-card span{color:#64748b;font-size:11px}.detail-card p{margin:6px 0;color:#475569;font-size:11px;line-height:1.45}.detail-card code{font-size:10px}.detail-card.missing{border-color:#fecaca;background:#fff7f7}.detail-card.warning{display:flex;gap:8px;border-color:#fde68a;background:#fffbeb}.detail-card.warning>span{color:#d97706}.detail-card.employee{display:flex;flex-direction:column;gap:4px}.details-empty{padding:18px 12px;color:#64748b;font-size:12px;text-align:center}
+@media(max-width:540px){.generator-details-panel{top:0;right:0;bottom:0;left:0;width:100%;border:0;border-radius:0}}
 </style>

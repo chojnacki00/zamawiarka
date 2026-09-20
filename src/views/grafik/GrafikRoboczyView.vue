@@ -1,5 +1,8 @@
 <template>
-  <main class="screen-with-topbar">
+  <main
+    class="screen-with-topbar schedule-workspace-screen"
+    :class="{ 'preview-mode': isGeneratorPreview }"
+  >
     <div class="zamawiarka-menu-topbar">
       <button class="zamawiarka-menu-back" type="button" @click="router.push('/grafik/grafiki')">←</button>
       <h2 class="zamawiarka-menu-title">EDYCJA GRAFIKU</h2>
@@ -23,20 +26,20 @@
                 :class="publicationStatusClass"
               >{{ publicationStatusLabel }}</span>
               <button
-                v-if="canGenerateSchedule"
+                v-if="canGenerateSchedule && !isGeneratorPreview"
                 class="generate-schedule-button"
                 type="button"
                 :disabled="isGenerating"
                 @click="generatePreview"
               >{{ isGenerating ? 'Przygotowywanie…' : 'Wygeneruj automatycznie' }}</button>
               <button
-                v-if="canShowPublicationButton"
+                v-if="canShowPublicationButton && !isGeneratorPreview"
                 class="publish-schedule-button"
                 type="button"
                 @click="openPublicationModal"
               >{{ publicationButtonLabel }}</button>
               <button
-                v-if="canShowUnpublicationButton"
+                v-if="canShowUnpublicationButton && !isGeneratorPreview"
                 class="unpublish-schedule-button"
                 type="button"
                 @click="openUnpublicationModal"
@@ -58,18 +61,36 @@
             <div><strong>{{ schedule.unfilledCount || 0 }}</strong><span>Nieobsadzonych</span></div>
             <div><strong>{{ schedule.extraShiftsCount || 0 }}</strong><span>Dodatkowych</span></div>
           </div>
+
+          <div v-if="isGeneratorPreview" class="generator-preview-bar">
+            <div class="preview-bar-heading">
+              <strong>Podgląd propozycji — zmiany nie są zapisane</strong>
+              <span v-if="schedule.publicationStatus !== PUBLICATION_STATUSES.UNPUBLISHED">Analizujesz wersję roboczą. Grafik widoczny dla pracowników pozostaje bez zmian.</span>
+            </div>
+            <div class="preview-bar-stats">
+              <button type="button" @click="openPreviewDetails('unfilled')"><b>{{ generatorPreviewModel.summary.vacancies }}</b><span>Wakaty</span></button>
+              <button type="button" @click="openPreviewDetails('unfilled')"><b>{{ generatorPreviewModel.summary.assigned }}</b><span>Obsadzono</span></button>
+              <button type="button" @click="openPreviewDetails('unfilled')"><b>{{ generatorPreviewModel.summary.unfilled }}</b><span>Braki</span></button>
+              <button type="button" @click="openPreviewDetails('employees')"><b>{{ generatorPreviewModel.summary.manual }}</b><span>Ręczne</span></button>
+              <button type="button" @click="openPreviewDetails('employees')"><b>{{ generatorPreviewModel.summary.automatic }}</b><span>Automatyczne</span></button>
+              <button type="button" @click="openPreviewDetails('warnings')"><b>{{ warningsLabel }}</b></button>
+              <span v-if="generatorPreviewModel.summary.searchLimitReached" class="search-limit-label">Limit wyszukiwania</span>
+            </div>
+          </div>
         </section>
 
         <section class="matrix-card">
           <div class="matrix-toolbar">
             <div>
-              <strong>Tabela grafiku</strong>
-              <span>Kliknij zmianę, wakat albo neutralny „+”.</span>
+              <strong>{{ isGeneratorPreview ? 'Proponowany grafik' : 'Tabela grafiku' }}</strong>
+              <span>{{ isGeneratorPreview ? 'Tryb tylko do odczytu.' : 'Kliknij zmianę, wakat albo neutralny „+”.' }}</span>
             </div>
             <div class="toolbar-actions">
               <span v-if="saveState" class="save-state" :class="saveState">{{ saveStateLabel }}</span>
-              <button type="button" @click="scrollMatrix(-7)">‹ 7 dni</button>
-              <button type="button" @click="scrollMatrix(7)">7 dni ›</button>
+              <button type="button" class="vacancies-toggle" @click="vacanciesExpanded = !vacanciesExpanded">
+                {{ vacanciesExpanded ? 'Zwiń listę wakatów' : 'Rozwiń listę wakatów' }}
+              </button>
+              <button v-if="isGeneratorPreview" type="button" class="return-without-changes" @click="closeGeneratorPreview">Wróć bez zmian</button>
             </div>
           </div>
 
@@ -79,49 +100,57 @@
                 <tr>
                   <th class="person-cell corner">Pracownik</th>
                   <th
-                    v-for="day in days"
+                    v-for="day in workspaceDays"
                     :key="day.id"
                     class="day-head"
                     :class="{ 'day-incomplete': hasUnfilledShifts(day) }"
                   >
                     <span>{{ formatWeekday(day.date) }}</span>
                     <strong>{{ formatDayMonth(day.date) }}</strong>
+                    <small v-if="!vacanciesExpanded" :aria-label="getVacancySummaryLabel(day)">
+                      <i class="vacancy-dot unfilled">{{ getVacancySummary(day).unfilled }}</i>
+                      <i class="vacancy-dot warning">{{ getVacancySummary(day).warning }}</i>
+                      <i class="vacancy-dot filled">{{ getVacancySummary(day).filled }}</i>
+                    </small>
                   </th>
                 </tr>
               </thead>
               <tbody>
-                <tr class="unfilled-row">
-                  <th class="person-cell"><strong>Brak obsady</strong><span>{{ totalUnfilled }} wakatów</span></th>
+                <tr v-if="vacanciesExpanded" class="unfilled-row">
+                  <th class="person-cell"><strong>Lista wakatów</strong><span>{{ totalUnfilled }} bez obsady</span></th>
                   <td
-                    v-for="day in days"
+                    v-for="day in workspaceDays"
                     :key="day.id"
                     :class="{ 'day-incomplete-cell': hasUnfilledShifts(day) }"
                   >
                     <div class="matrix-cell-content">
                       <button
-                        v-for="shift in getUnfilledShifts(day)"
+                        v-for="shift in getRequiredShifts(day)"
                         :key="shift.id"
-                        class="shift-pill unfilled"
+                        class="shift-pill vacancy-pill"
+                        :class="getVacancyStatus(shift).className"
                         type="button"
                         :style="getShiftStyle(shift)"
-                        @click="openShift(day, shift)"
+                        :disabled="isGeneratorPreview"
+                        :aria-label="getVacancyStatus(shift).ariaLabel"
+                        @click="!isGeneratorPreview && openShift(day, shift)"
                       >
                         <strong>{{ shift.from }}–{{ shift.to }}</strong>
                         <span>{{ getPositionName(shift) }}</span>
-                        <em>Brak obsady</em>
+                        <em>{{ getVacancyStatus(shift).label }}</em>
                       </button>
-                      <span v-if="getUnfilledShifts(day).length === 0" class="empty-mark">—</span>
+                      <span v-if="getRequiredShifts(day).length === 0" class="empty-mark">—</span>
                     </div>
                   </td>
                 </tr>
 
-                <tr v-for="employee in displayEmployees" :key="employee.id">
+                <tr v-for="employee in workspaceEmployees" :key="employee.id">
                   <th class="person-cell">
                     <strong>{{ getEmployeeName(employee) }}</strong>
                     <span>{{ formatMinutes(getEmployeeMinutes(employee.id)) }}</span>
                   </th>
                   <td
-                    v-for="day in days"
+                    v-for="day in workspaceDays"
                     :key="day.id"
                     :class="{ 'day-incomplete-cell': hasUnfilledShifts(day) }"
                   >
@@ -139,11 +168,13 @@
                         ]"
                         type="button"
                         :style="getShiftStyle(shift)"
-                        @click="openShift(day, shift)"
+                        :disabled="isGeneratorPreview"
+                        @click="!isGeneratorPreview && openShift(day, shift)"
                       >
                         <strong>{{ shift.from }}–{{ shift.to }}</strong>
                         <span>{{ getPositionName(shift) }}</span>
                         <em v-if="isExtraShift(shift)">Dodatkowa</em>
+                        <em v-else-if="isAutomaticAssignment(shift)" class="automatic-label">Automatyczna</em>
                         <em v-if="shouldShowGeneralOverride(shift)" class="override-message"><span class="override-icon" aria-hidden="true">⚠</span> Z pominięciem ograniczeń</em>
                         <span
                           v-if="getAvailabilityMarkers(shift).length"
@@ -160,7 +191,7 @@
                         </span>
                       </button>
                       <div
-                        v-if="shouldShowQuickAdd(employee, day)"
+                        v-if="!isGeneratorPreview && shouldShowQuickAdd(employee, day)"
                         class="cell-add-actions"
                       >
                         <button
@@ -214,11 +245,11 @@
     </div>
 
     <ScheduleGeneratorPreview
-      v-if="generatorPreviewModel"
+      v-if="generatorPreviewModel && previewDetailsSection"
       :model="generatorPreviewModel"
-      :published="schedule?.publicationStatus !== PUBLICATION_STATUSES.UNPUBLISHED"
-      @close="closeGeneratorPreview"
-      @retry="generatePreview"
+      :active-section="previewDetailsSection"
+      @close="previewDetailsSection = ''"
+      @select="previewDetailsSection = $event"
     />
 
     <div
@@ -663,7 +694,7 @@
 </template>
 
 <script setup>
-import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import ScheduleGeneratorPreview from '../../components/grafik/ScheduleGeneratorPreview.vue'
 import { useScheduleDraftsStore } from '../../stores/scheduleDraftsStore.js'
@@ -692,7 +723,10 @@ import {
 } from '../../utils/schedulePublication.js'
 import {
   buildScheduleGeneratorPreviewInput,
-  buildScheduleGeneratorPreviewModel
+  buildScheduleGeneratorPreviewModel,
+  getScheduleDayVacancySummary,
+  getScheduleVacancyStatus,
+  getWarningsLabel
 } from '../../utils/scheduleGeneratorPreview.js'
 import {
   SCHEDULE_GENERATOR_CANCELLED,
@@ -738,6 +772,9 @@ const isGenerating = ref(false)
 const generatorError = ref('')
 const generatorResult = ref(null)
 const generatorInput = ref(null)
+const vacanciesExpanded = ref(false)
+const previewDetailsSection = ref('')
+const previewScrollPosition = ref({ left: 0, top: 0 })
 const generatorRunner = createScheduleGeneratorWorkerRunner()
 let saveStateTimer = null
 
@@ -760,6 +797,13 @@ const generatorPreviewModel = computed(() => (
         result: generatorResult.value
       })
     : null
+))
+const isGeneratorPreview = computed(() => Boolean(generatorPreviewModel.value))
+const workspaceDays = computed(() => (
+  generatorPreviewModel.value?.workspaceDays || days.value
+))
+const warningsLabel = computed(() => getWarningsLabel(
+  generatorPreviewModel.value?.summary?.warnings || 0
 ))
 const publicationStatusLabel = computed(() => {
   if (
@@ -850,12 +894,12 @@ const activeEmployees = computed(() => [...(
 const employeesById = computed(() => new Map((
   scheduleDraftsStore.planningEmployees || []
 ).map(e => [e.id, e])))
-const displayEmployees = computed(() => {
+const workspaceEmployees = computed(() => {
   const employees = new Map(
     activeEmployees.value.map(employee => [employee.id, employee])
   )
 
-  days.value.forEach(day => {
+  workspaceDays.value.forEach(day => {
     const workingShifts = day.workingShifts || []
 
     workingShifts.forEach(shift => {
@@ -906,7 +950,10 @@ const availabilityByDateEmployee = computed(() => {
   })
   return map
 })
-const totalUnfilled = computed(() => days.value.reduce((sum, day) => sum + getUnfilledShifts(day).length, 0))
+const totalUnfilled = computed(() => workspaceDays.value.reduce(
+  (sum, day) => sum + getUnfilledShifts(day).length,
+  0
+))
 const candidateList = computed(() => {
   if (!selectedDay.value || !selectedShift.value) return []
   return activeEmployees.value
@@ -983,16 +1030,38 @@ const cancelGeneration = () => {
   isGenerating.value = false
 }
 
-const closeGeneratorPreview = () => {
+const restorePreviewScrollPosition = async () => {
+  await nextTick()
+  matrixScroll.value?.scrollTo({
+    left: previewScrollPosition.value.left,
+    top: previewScrollPosition.value.top
+  })
+}
+
+const closeGeneratorPreview = async () => {
   generatorResult.value = null
   generatorInput.value = null
+  previewDetailsSection.value = ''
+  await restorePreviewScrollPosition()
+}
+
+const openPreviewDetails = section => {
+  previewDetailsSection.value = section
 }
 
 const generatePreview = async () => {
   if (!canGenerateSchedule.value || isGenerating.value) return
 
   generatorError.value = ''
-  closeGeneratorPreview()
+  if (!isGeneratorPreview.value) {
+    previewScrollPosition.value = {
+      left: matrixScroll.value?.scrollLeft || 0,
+      top: matrixScroll.value?.scrollTop || 0
+    }
+  }
+  generatorResult.value = null
+  generatorInput.value = null
+  previewDetailsSection.value = ''
   isGenerating.value = true
 
   try {
@@ -1004,6 +1073,7 @@ const generatePreview = async () => {
     const result = await generatorRunner.run(input)
     generatorInput.value = input
     generatorResult.value = result
+    await restorePreviewScrollPosition()
   } catch (error) {
     if (error?.code !== SCHEDULE_GENERATOR_CANCELLED) {
       console.error('Błąd generatora grafiku:', error)
@@ -1153,8 +1223,19 @@ const getPositionColor = id => {
   return position?.kolor || position?.color || '#64748b'
 }
 const getShiftStyle = shift => ({ '--position-color': getPositionColor(shift.positionId) })
-const getUnfilledShifts = day => (day?.workingShifts || []).filter(shift => !shift.employeeId)
+const getRequiredShifts = day => (day?.workingShifts || []).filter(
+  shift => !isExtraShift(shift)
+)
+const getUnfilledShifts = day => getRequiredShifts(day).filter(
+  shift => !shift.employeeId
+)
 const hasUnfilledShifts = day => getUnfilledShifts(day).length > 0
+const getVacancyStatus = shift => getScheduleVacancyStatus(shift)
+const getVacancySummary = day => getScheduleDayVacancySummary(day)
+const getVacancySummaryLabel = day => {
+  const summary = getVacancySummary(day)
+  return `Brak obsady: ${summary.unfilled}. Obsadzono z ostrzeżeniem: ${summary.warning}. Obsadzono prawidłowo: ${summary.filled}.`
+}
 const getEmployeeShifts = (day, employeeId) => (day?.workingShifts || []).filter(shift => shift.employeeId === employeeId)
 const hasAssignableUnfilledShift = (employee, day) => (
   getUnfilledShifts(day).some(shift => (
@@ -1183,6 +1264,7 @@ const getShiftClasses = shift => {
   const availabilityType = shift?.decision?.availabilityType
 
   return {
+    automatic: isAutomaticAssignment(shift),
     'availability-unavailable': availabilityType === 'unavailable',
     'availability-preferred-off': availabilityType === 'preferred_off',
     'availability-partial': availabilityType === 'partial',
@@ -1249,7 +1331,7 @@ const getShiftMinutes = shift => {
   const range = getTimeRange(shift?.from, shift?.to)
   return range ? range.end - range.start : 0
 }
-const getEmployeeMinutes = id => days.value.reduce((total, day) => total + getEmployeeShifts(day, id).reduce((sum, shift) => sum + getShiftMinutes(shift), 0), 0)
+const getEmployeeMinutes = id => workspaceDays.value.reduce((total, day) => total + getEmployeeShifts(day, id).reduce((sum, shift) => sum + getShiftMinutes(shift), 0), 0)
 const formatMinutes = minutes => `${String(Math.round((minutes / 60) * 10) / 10).replace('.', ',')} h`
 const rangesOverlap = (a, b) => {
   const first = getTimeRange(a?.from, a?.to)
@@ -1640,7 +1722,6 @@ const setSaveState = state => {
   if (saveStateTimer) clearTimeout(saveStateTimer)
   if (state !== 'saving') saveStateTimer = setTimeout(() => { saveState.value = '' }, 2600)
 }
-const scrollMatrix = offset => matrixScroll.value?.scrollBy({ left: offset * 132, behavior: 'smooth' })
 const getAssignmentSourceLabel = shift => {
   if (isAutomaticAssignment(shift)) {
     return 'Przydział generatora'
@@ -2219,6 +2300,348 @@ const formatDayMonth = key => {
 
   .modal-employee-action-row {
     align-items: flex-start;
+  }
+}
+
+/* Obszar roboczy grafiku: jeden natywny kontener przewijania. */
+.schedule-workspace-screen > .zamawiarka-menu-topbar {
+  min-height: 38px;
+  margin-bottom: 6px;
+  padding-bottom: 6px;
+}
+
+.schedule-workspace-screen .zamawiarka-menu-title {
+  font-size: 16px;
+}
+
+.schedule-workspace-screen .editor-page {
+  display: flex;
+  min-height: 0;
+  padding: 2px 3px 0;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+.schedule-workspace-screen .editor-header,
+.schedule-workspace-screen .matrix-card,
+.schedule-workspace-screen .editor-state {
+  width: 100%;
+  max-width: none;
+  margin-right: 0;
+  margin-left: 0;
+}
+
+.schedule-workspace-screen .editor-header {
+  flex: 0 0 auto;
+  padding: 8px 10px;
+  border-radius: 12px;
+}
+
+.schedule-workspace-screen .heading-row {
+  align-items: center;
+}
+
+.schedule-workspace-screen .kicker {
+  margin-bottom: 2px;
+  font-size: 9px;
+}
+
+.schedule-workspace-screen .heading-row h3 {
+  margin-bottom: 1px;
+  font-size: 17px;
+}
+
+.schedule-workspace-screen .heading-row p {
+  font-size: 11px;
+}
+
+.schedule-workspace-screen .header-actions {
+  max-width: none;
+  align-items: center;
+  flex-direction: row;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 6px;
+}
+
+.schedule-workspace-screen .status-badge,
+.schedule-workspace-screen .publish-schedule-button,
+.schedule-workspace-screen .generate-schedule-button,
+.schedule-workspace-screen .unpublish-schedule-button {
+  min-height: 30px;
+  padding: 5px 9px;
+  border-radius: 9px;
+  font-size: 10px;
+}
+
+.schedule-workspace-screen .summary-grid {
+  display: flex;
+  margin-top: 7px;
+  padding: 4px 6px;
+  border-radius: 9px;
+  background: #f8fafc;
+  flex-wrap: wrap;
+  gap: 4px 18px;
+}
+
+.schedule-workspace-screen .summary-grid div {
+  display: inline-flex;
+  padding: 0;
+  flex-direction: row;
+  gap: 4px;
+  background: transparent;
+}
+
+.schedule-workspace-screen .summary-grid strong {
+  font-size: 12px;
+}
+
+.schedule-workspace-screen .summary-grid span {
+  margin: 0;
+  font-size: 10px;
+}
+
+.generator-preview-bar {
+  display: flex;
+  margin-top: 7px;
+  padding: 6px 8px;
+  border: 1px solid #c7d2fe;
+  border-radius: 10px;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  background: #eef2ff;
+}
+
+.preview-bar-heading {
+  display: flex;
+  min-width: 190px;
+  flex-direction: column;
+  gap: 1px;
+}
+
+.preview-bar-heading strong {
+  color: #312e81;
+  font-size: 11px;
+}
+
+.preview-bar-heading span {
+  color: #6366f1;
+  font-size: 9px;
+}
+
+.preview-bar-stats {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 4px 10px;
+  color: #475569;
+  font-size: 10px;
+  font-weight: 750;
+}
+
+.preview-bar-stats button,
+.preview-bar-stats > span {
+  min-height: 26px;
+  padding: 3px 7px;
+  border: 1px solid #c7d2fe;
+  border-radius: 8px;
+  color: #3730a3;
+  background: #fff;
+  font: inherit;
+}
+
+.preview-bar-stats button {
+  cursor: pointer;
+}
+
+.preview-bar-stats button span {
+  margin-left: 3px;
+}
+
+.schedule-workspace-screen .matrix-card {
+  display: flex;
+  min-height: 0;
+  margin-top: 6px;
+  border-radius: 12px;
+  flex: 1 1 auto;
+  flex-direction: column;
+}
+
+.schedule-workspace-screen .matrix-toolbar {
+  flex: 0 0 auto;
+  padding: 6px 10px;
+  gap: 8px;
+}
+
+.schedule-workspace-screen .matrix-toolbar strong {
+  font-size: 12px;
+}
+
+.schedule-workspace-screen .matrix-toolbar span {
+  font-size: 10px;
+}
+
+.schedule-workspace-screen .toolbar-actions button {
+  min-height: 30px;
+  padding: 0 9px;
+  border-radius: 8px;
+  font-size: 10px;
+}
+
+.return-without-changes {
+  border-color: #fecaca !important;
+  color: #b91c1c !important;
+  background: #fff1f2 !important;
+}
+
+.schedule-workspace-screen .matrix-scroll {
+  min-height: 0;
+  max-height: none;
+  flex: 1 1 auto;
+  overflow: auto;
+  overscroll-behavior: contain;
+  scrollbar-color: auto;
+  scrollbar-width: auto;
+}
+
+.schedule-workspace-screen .matrix-table thead th {
+  top: 0;
+  z-index: 5;
+  height: 56px;
+  background: #f8fafc;
+}
+
+.schedule-workspace-screen .person-cell {
+  z-index: 4;
+  width: 150px;
+  min-width: 150px;
+  max-width: 150px;
+  background: #fff;
+}
+
+.schedule-workspace-screen .corner {
+  z-index: 7 !important;
+  background: #f8fafc !important;
+}
+
+.schedule-workspace-screen .day-head,
+.schedule-workspace-screen .matrix-table td {
+  width: 136px;
+  min-width: 136px;
+}
+
+.day-head small {
+  display: flex;
+  margin-top: 3px;
+  justify-content: center;
+  gap: 3px;
+}
+
+.vacancy-dot {
+  display: inline-flex;
+  min-width: 16px;
+  height: 14px;
+  padding: 0 3px;
+  align-items: center;
+  justify-content: center;
+  border-radius: 7px;
+  color: #fff;
+  font-size: 8px;
+  font-style: normal;
+  font-weight: 900;
+  line-height: 1;
+}
+
+.vacancy-dot.unfilled,
+.vacancy-pill.vacancy-unfilled {
+  border-color: #fca5a5;
+  color: #991b1b;
+  background: #fee2e2;
+}
+
+.vacancy-dot.unfilled {
+  color: #fff;
+  background: #dc2626;
+}
+
+.vacancy-dot.warning,
+.vacancy-pill.vacancy-warning {
+  border-color: #fcd34d;
+  color: #854d0e;
+  background: #fef3c7;
+}
+
+.vacancy-dot.warning {
+  color: #fff;
+  background: #d97706;
+}
+
+.vacancy-dot.filled,
+.vacancy-pill.vacancy-filled {
+  border-color: #86efac;
+  color: #166534;
+  background: #dcfce7;
+}
+
+.vacancy-dot.filled {
+  color: #fff;
+  background: #16a34a;
+}
+
+.vacancy-pill {
+  border-top-width: 1px;
+  border-right-width: 1px;
+  border-bottom-width: 1px;
+  border-style: solid;
+}
+
+.vacancy-pill em {
+  color: inherit;
+}
+
+.shift-pill.automatic {
+  outline: 1px dashed color-mix(in srgb, var(--position-color) 72%, #111827);
+  outline-offset: -2px;
+}
+
+.shift-pill .automatic-label {
+  color: #3730a3;
+}
+
+.preview-mode .shift-pill:disabled,
+.preview-mode .vacancy-pill:disabled {
+  cursor: default;
+  opacity: 1;
+}
+
+@media (max-width: 760px) {
+  .schedule-workspace-screen .editor-header {
+    padding: 7px;
+  }
+
+  .schedule-workspace-screen .heading-row,
+  .generator-preview-bar {
+    align-items: stretch;
+    flex-direction: column;
+  }
+
+  .schedule-workspace-screen .header-actions,
+  .preview-bar-stats {
+    justify-content: flex-start;
+  }
+
+  .schedule-workspace-screen .person-cell {
+    width: 124px;
+    min-width: 124px;
+    max-width: 124px;
+  }
+
+  .schedule-workspace-screen .day-head,
+  .schedule-workspace-screen .matrix-table td {
+    width: 126px;
+    min-width: 126px;
   }
 }
 </style>
