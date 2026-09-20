@@ -7,9 +7,11 @@ import { isRestaurantContextCurrent } from '../utils/restaurantDataContext.js'
 import {
   getWeeklyMaximumValidationMessage
 } from '../utils/employmentRules.js'
+import {
+  normalizeSettlementPeriodConfig
+} from '../domain/scheduleGenerator/settlementPeriods.js'
 
 const TARGET_UNITS = ['week', 'month', 'settlementPeriod']
-const SETTLEMENT_PERIOD_UNITS = ['day', 'week', 'month']
 
 const createId = prefix => {
   if (globalThis.crypto?.randomUUID) return `${prefix}_${globalThis.crypto.randomUUID()}`
@@ -48,7 +50,12 @@ export const createDefaultEmploymentProfile = () => ({
   profileVersionNumber: 0,
   profileVersionId: null,
   targetHours: { applies: true, amount: 40, unit: 'week' },
-  settlementPeriod: { applies: true, amount: 1, unit: 'month' },
+  settlementPeriod: {
+    applies: true,
+    amount: 1,
+    unit: 'month',
+    startDate: null
+  },
   targetTolerance: { applies: true, minusHours: 4, plusHours: 4 },
   maximumDailyHours: { applies: true, hours: 12 },
   maximumWeeklyHours: { applies: true, hours: 48 },
@@ -92,21 +99,9 @@ const normalizeProfile = profile => {
     applies: legacyRuleApplies(legacyRules.maximumConsecutiveDays),
     days: legacyRules.maximumConsecutiveDays?.days ?? 6
   }
-  const nestedSettlementPeriod = source.settlementPeriod || {}
-  const settlementPeriodSource = {
-    applies: source.settlementPeriodApplies ?? nestedSettlementPeriod.applies,
-    amount: source.settlementPeriodAmount
-      ?? nestedSettlementPeriod.amount
-      ?? nestedSettlementPeriod.months
-      ?? source.settlementPeriodMonths,
-    unit: source.settlementPeriodUnit ?? nestedSettlementPeriod.unit
-  }
-  const settlementPeriodUnit = SETTLEMENT_PERIOD_UNITS.includes(settlementPeriodSource.unit)
-    ? settlementPeriodSource.unit
-    : 'month'
-  const settlementPeriodMaximum = settlementPeriodUnit === 'day'
-    ? 365
-    : settlementPeriodUnit === 'week' ? 52 : 12
+  const settlementPeriod = normalizeSettlementPeriodConfig(
+    source.settlementPeriod
+  )
 
   return {
     id: source.id || null,
@@ -125,17 +120,7 @@ const normalizeProfile = profile => {
       amount: normalizeNumber(targetHours.amount, 40, 0, 744),
       unit: TARGET_UNITS.includes(targetHours.unit) ? targetHours.unit : 'week'
     },
-    settlementPeriod: {
-      applies: normalizeApplies(settlementPeriodSource.applies),
-      amount: normalizeNumber(
-        settlementPeriodSource.amount,
-        1,
-        1,
-        settlementPeriodMaximum,
-        true
-      ),
-      unit: settlementPeriodUnit
-    },
+    settlementPeriod,
     targetTolerance: {
       applies: normalizeApplies(source.targetTolerance?.applies) && normalizeApplies(targetHours.applies),
       minusHours: normalizeNumber(source.targetTolerance?.minusHours, 4, 0, 168),
@@ -306,10 +291,7 @@ export const useScheduleEmploymentProfilesStore = defineStore('scheduleEmploymen
           id: profileRef.id,
           profileVersionNumber: nextVersionNumber,
           profileVersionId: nextVersionId,
-          schemaVersion: 4,
-          settlementPeriodApplies: normalizedProfile.settlementPeriod.applies,
-          settlementPeriodAmount: normalizedProfile.settlementPeriod.amount,
-          settlementPeriodUnit: normalizedProfile.settlementPeriod.unit,
+          schemaVersion: 5,
           updatedAt: serverTimestamp(),
           updatedBy: authorizationStore.employeeId || auth.currentUser?.uid || null,
           createdAt: currentCreatedAt
@@ -328,6 +310,7 @@ export const useScheduleEmploymentProfilesStore = defineStore('scheduleEmploymen
           localProfile.settlementPeriod.applies !== normalizedProfile.settlementPeriod.applies
           || localProfile.settlementPeriod.amount !== normalizedProfile.settlementPeriod.amount
           || localProfile.settlementPeriod.unit !== normalizedProfile.settlementPeriod.unit
+          || localProfile.settlementPeriod.startDate !== normalizedProfile.settlementPeriod.startDate
         ) {
           throw new Error('Nie udało się potwierdzić zapisu okresu rozliczeniowego.')
         }

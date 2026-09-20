@@ -4,8 +4,11 @@ import { createEmptyRegularVacancy } from './scheduleAssignments.js'
 import {
   normalizeSchedulePositionColor
 } from './schedulePositionColors.js'
+import {
+  normalizeSettlementPeriodConfig
+} from '../domain/scheduleGenerator/settlementPeriods.js'
 
-export const PLANNING_CONTEXT_VERSION = 2
+export const PLANNING_CONTEXT_VERSION = 3
 export const PLANNING_CONTEXT_RECORD_TYPE = 'planning_context'
 export const PLANNING_CONTEXT_COLLECTION = 'grafik_aktualizacje'
 export const MAX_PLANNING_CONTEXT_DOCUMENT_BYTES = 900 * 1024
@@ -79,6 +82,14 @@ const buildEmployeeSnapshot = (employee, profilesById) => {
   const profile = employmentProfileId
     ? profilesById.get(employmentProfileId) || null
     : null
+  const normalizedProfile = profile
+    ? {
+        ...profile,
+        settlementPeriod: normalizeSettlementPeriodConfig(
+          profile.settlementPeriod
+        )
+      }
+    : null
   const positionAssignments = (
     Array.isArray(employee?.positionAssignments)
       ? employee.positionAssignments
@@ -111,7 +122,7 @@ const buildEmployeeSnapshot = (employee, profilesById) => {
       employee?.scheduleSettings || {}
     ),
     effectiveEmploymentRules: clone(
-      getScaledEmploymentProfile(employee, profile)
+      getScaledEmploymentProfile(employee, normalizedProfile)
     )
   }
 }
@@ -140,7 +151,9 @@ const buildProfileSnapshot = profile => ({
   profileVersionNumber: Number(profile?.profileVersionNumber) || 0,
   profileVersionId: profile?.profileVersionId || null,
   targetHours: clone(profile?.targetHours || {}),
-  settlementPeriod: clone(profile?.settlementPeriod || {}),
+  settlementPeriod: normalizeSettlementPeriodConfig(
+    profile?.settlementPeriod
+  ),
   targetTolerance: clone(profile?.targetTolerance || {}),
   maximumDailyHours: clone(profile?.maximumDailyHours || {}),
   maximumWeeklyHours: clone(profile?.maximumWeeklyHours || {}),

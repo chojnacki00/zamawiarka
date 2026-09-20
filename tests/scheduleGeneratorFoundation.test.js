@@ -352,15 +352,20 @@ test('profil pracy weekendowej z wyłączoną rotacją nie tworzy ograniczenia',
   )), false)
 })
 
-test('normalizuje okres rozliczeniowy w dniach, tygodniach i miesiącach', () => {
-  for (const unit of ['day', 'week', 'month']) {
+test('normalizuje okres rozliczeniowy wyłącznie w tygodniach i miesiącach', () => {
+  for (const unit of ['week', 'month']) {
     const descriptor = describeSettlementPeriod({
-      settlementPeriod: { applies: true, amount: 2, unit }
+      settlementPeriod: {
+        applies: true,
+        amount: 2,
+        unit,
+        startDate: '2026-09-03'
+      }
     })
     assert.equal(descriptor.unit, unit)
     assert.equal(descriptor.amount, 2)
-    assert.equal(descriptor.canResolveBoundary, false)
-    assert.equal(descriptor.missingDecision, 'settlement_period_start')
+    assert.equal(descriptor.canResolveBoundary, true)
+    assert.equal(descriptor.missingDecision, null)
   }
 })
 
@@ -369,12 +374,14 @@ test('jawnie zgłasza brak początku okresu zamiast wymyślać jego granice', ()
     employees: [createGeneratorEmployeeFixture({
       effectiveEmploymentRules: {
         ...rulesWithoutRest(),
+        id: 'profile-1',
+        name: 'Dwumiesięczny',
         targetHours: {
           applies: true,
           amount: 160,
           unit: 'settlementPeriod'
         },
-        settlementPeriod: { applies: true, amount: 1, unit: 'month' }
+        settlementPeriod: { applies: true, amount: 2, unit: 'month' }
       }
     })]
   })
@@ -386,8 +393,117 @@ test('jawnie zgłasza brak początku okresu zamiast wymyślać jego granice', ()
     item.code === LIMITATION_CODES.SETTLEMENT_PERIOD_START_MISSING
   )))
   assert.ok(result.limitations.some(item => (
+    item.code === LIMITATION_CODES.SETTLEMENT_PERIOD_START_MISSING &&
+    item.profileId === 'profile-1' &&
+    item.message.includes('Dwumiesięczny')
+  )))
+  assert.ok(result.limitations.some(item => (
     item.code === LIMITATION_CODES.PERIOD_TARGET_BOUNDARY_UNRESOLVED
   )))
+})
+
+test('jawnie zgłasza zakres grafiku wcześniejszy niż pierwszy cykl profilu', () => {
+  const input = createGeneratorInputFixture({
+    schedule: {
+      id: 'schedule-before-cycle',
+      dateFrom: '2026-09-01',
+      dateTo: '2026-09-30',
+      workingRevision: 1
+    },
+    employees: [createGeneratorEmployeeFixture({
+      employmentProfileId: 'future-cycle',
+      effectiveEmploymentRules: {
+        ...rulesWithoutRest(),
+        id: 'future-cycle',
+        name: 'Cykl od października',
+        settlementPeriod: {
+          applies: true,
+          amount: 2,
+          unit: 'week',
+          startDate: '2026-10-01'
+        }
+      }
+    })]
+  })
+
+  const result = evaluateVacancyCandidates(input, {
+    dayId: input.days[0].id,
+    shiftId: input.days[0].shifts[0].id
+  })
+  const limitation = result.limitations.find(item => (
+    item.code === LIMITATION_CODES.SETTLEMENT_PERIOD_RANGE_BEFORE_START
+  ))
+
+  assert.equal(limitation.profileId, 'future-cycle')
+  assert.equal(limitation.details.scheduleDateFrom, '2026-09-01')
+  assert.equal(
+    limitation.details.settlementPeriodStartDate,
+    '2026-10-01'
+  )
+  assert.match(limitation.message, /Cykl od października/)
+})
+
+test('adapter dzieli ten sam grafik według okresu każdego profilu', () => {
+  const input = createGeneratorInputFixture({
+    schedule: {
+      id: 'schedule-periods',
+      dateFrom: '2026-09-20',
+      dateTo: '2026-10-15',
+      workingRevision: 1
+    },
+    employees: [{
+      ...createGeneratorEmployeeFixture(),
+      id: 'julia',
+      employmentProfileId: 'monthly',
+      effectiveEmploymentRules: {
+        ...rulesWithoutRest(),
+        id: 'monthly',
+        name: 'Miesięczny',
+        settlementPeriod: { applies: true, amount: 1, unit: 'month' }
+      }
+    }, {
+      ...createGeneratorEmployeeFixture(),
+      id: 'pawel',
+      employmentProfileId: 'two-weeks',
+      effectiveEmploymentRules: {
+        ...rulesWithoutRest(),
+        id: 'two-weeks',
+        name: 'Dwa tygodnie',
+        settlementPeriod: {
+          applies: true,
+          amount: 2,
+          unit: 'week',
+          startDate: '2026-09-10'
+        }
+      }
+    }, {
+      ...createGeneratorEmployeeFixture(),
+      id: 'roman',
+      employmentProfileId: 'quarter',
+      effectiveEmploymentRules: {
+        ...rulesWithoutRest(),
+        id: 'quarter',
+        name: 'Trzy miesiące',
+        settlementPeriod: {
+          applies: true,
+          amount: 3,
+          unit: 'month',
+          startDate: '2026-09-01'
+        }
+      }
+    }]
+  })
+
+  const normalized = normalizeScheduleGeneratorInput(input)
+  assert.deepEqual(
+    normalized.settlementPeriods.map(item => ({
+      employeeId: item.employeeId,
+      fragments: item.periods.length
+    })),
+    [{ employeeId: 'julia', fragments: 2 },
+      { employeeId: 'pawel', fragments: 3 },
+      { employeeId: 'roman', fragments: 1 }]
+  )
 })
 
 test('brak ciągłości daje jedno zbiorcze ostrzeżenie bez założenia wolnych dni', () => {

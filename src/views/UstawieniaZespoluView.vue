@@ -320,7 +320,6 @@ const canUseAccountAccess = computed(() => Boolean(
 ))
 const formatSettlementPeriodUnit = period => {
   const amount = Number(period?.amount) || 1
-  if (period?.unit === 'day') return `${amount} dni`
   if (period?.unit === 'week') return `${amount} tyg.`
   return `${amount} mies.`
 }

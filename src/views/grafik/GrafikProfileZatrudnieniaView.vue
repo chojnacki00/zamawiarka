@@ -149,7 +149,7 @@
               <button
                 type="button"
                 :disabled="targetRequiresSettlementPeriod"
-                @click="form.settlementPeriod.applies = !form.settlementPeriod.applies"
+                @click="toggleSettlementPeriod"
               >
                 {{ targetRequiresSettlementPeriod ? 'Wymagane' : form.settlementPeriod.applies ? 'Aktywne' : 'Nie dotyczy' }}
               </button>
@@ -158,22 +158,83 @@
               <label>
                 <span>Długość okresu</span>
                 <input
-                  v-model.number="form.settlementPeriod.amount"
+                  :value="form.settlementPeriod.amount"
                   type="number"
                   min="1"
                   :max="settlementPeriodMaximum"
                   inputmode="numeric"
+                  @change="handleSettlementPeriodAmountChange($event.target.value)"
                 >
               </label>
               <label>
                 <span>Jednostka okresu</span>
-                <select v-model="form.settlementPeriod.unit" @change="normalizeSettlementPeriodAmount">
-                  <option value="day">Dni</option>
+                <select
+                  :value="form.settlementPeriod.unit"
+                  @change="handleSettlementPeriodUnitChange($event.target.value)"
+                >
                   <option value="week">Tygodnie</option>
                   <option value="month">Miesiące</option>
                 </select>
               </label>
             </div>
+            <p
+              v-if="form.settlementPeriod.applies && form.settlementPeriod.amount === 1 && form.settlementPeriod.unit === 'month'"
+              class="employment-settlement-note"
+            >
+              Okresem jest miesiąc kalendarzowy — od pierwszego do ostatniego dnia miesiąca.
+            </p>
+            <p
+              v-else-if="form.settlementPeriod.applies && form.settlementPeriod.amount === 1 && form.settlementPeriod.unit === 'week'"
+              class="employment-settlement-note"
+            >
+              Poniedziałek–niedziela. Tydzień jest wyznaczany automatycznie.
+            </p>
+            <div
+              v-else-if="form.settlementPeriod.applies && form.settlementPeriod.unit === 'month'"
+              class="employment-field full employment-settlement-start"
+            >
+              <span>Miesiąc rozpoczęcia cyklu</span>
+              <button
+                ref="settlementPeriodStartMonthTrigger"
+                class="employment-month-picker-trigger"
+                type="button"
+                :aria-label="`Miesiąc rozpoczęcia cyklu: ${settlementPeriodStartMonthLabel}`"
+                aria-haspopup="dialog"
+                :aria-expanded="showMonthPicker"
+                @click.prevent.stop="openSettlementPeriodStartMonthPicker"
+              >
+                <span :class="{ placeholder: !form.settlementPeriod.startDate }">
+                  {{ settlementPeriodStartMonthLabel }}
+                </span>
+                <svg viewBox="0 0 24 24" aria-hidden="true">
+                  <path d="M7 3v3m10-3v3M4 9h16M6 5h12a2 2 0 0 1 2 2v11a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2Z" />
+                </svg>
+              </button>
+              <small>{{ settlementPeriodStartMonthDescription }}</small>
+            </div>
+            <label
+              v-else-if="form.settlementPeriod.applies"
+              class="employment-field full employment-settlement-start"
+            >
+              <span>Data rozpoczęcia cyklu tygodniowego</span>
+              <div class="employment-native-picker">
+                <input
+                  ref="settlementPeriodStartDateInput"
+                  v-model="settlementPeriodStartDate"
+                  type="date"
+                >
+                <button
+                  type="button"
+                  aria-label="Otwórz kalendarz daty rozpoczęcia cyklu"
+                  @click.prevent.stop="openSettlementPeriodStartDatePicker"
+                >
+                  <svg viewBox="0 0 24 24" aria-hidden="true">
+                    <path d="M7 3v3m10-3v3M4 9h16M6 5h12a2 2 0 0 1 2 2v11a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2Z" />
+                  </svg>
+                </button>
+              </div>
+              <small>{{ settlementPeriodStartDateDescription }}</small>
+            </label>
           </article>
 
           <article class="employment-parameter-card" :class="{ inactive: !form.targetHours.applies || !form.targetTolerance.applies }">
@@ -382,11 +443,146 @@
               aria-label="Zapisz profil"
               title="Zapisz profil"
               :disabled="profilesStore.isSaving || weeklyHoursConflict"
-              @click="saveProfile"
+              @click="saveProfile()"
             >
               {{ profilesStore.isSaving ? '…' : '✓' }}
             </button>
           </div>
+        </div>
+      </div>
+    </div>
+
+    <div
+      v-if="showMonthPicker"
+      class="app-dialog-overlay employment-month-picker-overlay"
+      @click.self="closeMonthPicker"
+      @keydown.esc.prevent.stop="closeMonthPicker"
+    >
+      <section
+        ref="monthPickerDialog"
+        class="app-dialog-card employment-month-picker-dialog"
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="employment-month-picker-title"
+        tabindex="-1"
+      >
+        <div class="employment-month-picker-heading">
+          <div>
+            <div class="employment-editor-kicker">OKRES ROZLICZENIOWY</div>
+            <h2 id="employment-month-picker-title">Wybierz miesiąc</h2>
+          </div>
+          <button
+            class="employment-month-picker-close"
+            type="button"
+            aria-label="Zamknij wybór miesiąca"
+            @click="closeMonthPicker"
+          >
+            ×
+          </button>
+        </div>
+
+        <div class="employment-month-picker-year-row">
+          <button
+            type="button"
+            aria-label="Poprzedni rok"
+            :disabled="monthPickerYear <= monthPickerMinimumYear"
+            @click="changeMonthPickerYear(-1)"
+          >
+            ‹
+          </button>
+          <button
+            v-if="!monthPickerYearEditing"
+            class="employment-month-picker-year"
+            type="button"
+            :aria-label="`Zmień rok, obecnie ${monthPickerYear}`"
+            @click="startMonthPickerYearEditing"
+          >
+            {{ monthPickerYear }}
+          </button>
+          <label v-else class="employment-month-picker-year-editor">
+            <span class="sr-only">Rok</span>
+            <input
+              ref="monthPickerYearInput"
+              v-model="monthPickerYearDraft"
+              type="number"
+              :min="monthPickerMinimumYear"
+              :max="monthPickerMaximumYear"
+              inputmode="numeric"
+              aria-label="Rok"
+              @keydown.enter.prevent="commitMonthPickerYear"
+              @blur="commitMonthPickerYear"
+            >
+          </label>
+          <button
+            type="button"
+            aria-label="Następny rok"
+            :disabled="monthPickerYear >= monthPickerMaximumYear"
+            @click="changeMonthPickerYear(1)"
+          >
+            ›
+          </button>
+        </div>
+        <p v-if="monthPickerYearError" class="employment-month-picker-error">
+          {{ monthPickerYearError }}
+        </p>
+
+        <div class="employment-month-picker-grid" role="grid" aria-label="Miesiące roku">
+          <button
+            v-for="(month, index) in polishMonthNames"
+            :key="month"
+            type="button"
+            role="gridcell"
+            :data-month-index="index"
+            :aria-selected="isMonthSelected(index)"
+            :class="{
+              selected: isMonthSelected(index),
+              current: isCurrentMonth(index)
+            }"
+            @click="selectSettlementPeriodMonth(index)"
+            @keydown="handleMonthPickerGridKeydown($event, index)"
+          >
+            {{ month }}
+          </button>
+        </div>
+      </section>
+    </div>
+
+    <div
+      v-if="showFutureStartConfirm"
+      class="app-dialog-overlay employment-future-start-overlay"
+      @click.self="showFutureStartConfirm = false"
+      @keydown.esc.stop="showFutureStartConfirm = false"
+    >
+      <div
+        class="app-dialog-card employment-future-start-dialog"
+        role="alertdialog"
+        aria-modal="true"
+        aria-labelledby="employment-future-start-title"
+      >
+        <div class="app-dialog-icon employment-future-start-icon">!</div>
+        <div id="employment-future-start-title" class="app-dialog-title">
+          Początek cyklu w przyszłości
+        </div>
+        <div class="app-dialog-message">
+          Początek cyklu rozliczeniowego przypada w przyszłości. Automatyczny generator nie będzie mógł rozliczać grafików obejmujących wcześniejsze daty. Czy zapisać profil?
+        </div>
+        <div class="app-dialog-actions">
+          <button
+            class="app-dialog-button app-dialog-cancel"
+            type="button"
+            :disabled="profilesStore.isSaving"
+            @click="showFutureStartConfirm = false"
+          >
+            Anuluj
+          </button>
+          <button
+            class="app-dialog-button app-dialog-ok"
+            type="button"
+            :disabled="profilesStore.isSaving"
+            @click="saveProfile({ confirmFutureStart: true })"
+          >
+            {{ profilesStore.isSaving ? 'Zapisywanie…' : 'Zapisz profil' }}
+          </button>
         </div>
       </div>
     </div>
@@ -431,7 +627,7 @@
 </template>
 
 <script setup>
-import { computed, onMounted, reactive, ref } from 'vue'
+import { computed, nextTick, onMounted, reactive, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import {
   createDefaultEmploymentProfile,
@@ -441,25 +637,236 @@ import {
   getRequiredWeeklyMaximumHours,
   getWeeklyMaximumValidationMessage
 } from '../../utils/employmentRules.js'
+import {
+  isSettlementPeriodStartInFuture,
+  normalizeSettlementPeriodConfig,
+  normalizeSettlementPeriodStartInput,
+  updateSettlementPeriodConfiguration
+} from '../../domain/scheduleGenerator/settlementPeriods.js'
 
 const router = useRouter()
 const profilesStore = useScheduleEmploymentProfilesStore()
 const showEditor = ref(false)
 const showDeleteConfirm = ref(false)
+const showFutureStartConfirm = ref(false)
+const showMonthPicker = ref(false)
 const editorError = ref('')
 const form = reactive(createDefaultEmploymentProfile())
 const openSections = reactive({ basic: false, hours: false, rest: false, breaks: false })
 const feedback = reactive({ visible: false, type: 'success', title: '', message: '' })
+const settlementPeriodStartDateInput = ref(null)
+const settlementPeriodStartMonthTrigger = ref(null)
+const monthPickerDialog = ref(null)
+const monthPickerYearInput = ref(null)
+const monthPickerYear = ref(new Date().getFullYear())
+const monthPickerYearDraft = ref('')
+const monthPickerYearEditing = ref(false)
+const monthPickerYearError = ref('')
+const monthPickerMinimumYear = 1000
+const monthPickerMaximumYear = 9999
+const polishMonthNames = Object.freeze([
+  'Styczeń',
+  'Luty',
+  'Marzec',
+  'Kwiecień',
+  'Maj',
+  'Czerwiec',
+  'Lipiec',
+  'Sierpień',
+  'Wrzesień',
+  'Październik',
+  'Listopad',
+  'Grudzień'
+])
 
 const targetRequiresSettlementPeriod = computed(() => (
   form.targetHours.applies && form.targetHours.unit === 'settlementPeriod'
 ))
 
 const settlementPeriodMaximum = computed(() => {
-  if (form.settlementPeriod.unit === 'day') return 365
   if (form.settlementPeriod.unit === 'week') return 52
   return 12
 })
+
+const settlementPeriodStartMonthLabel = computed(() => {
+  const match = String(form.settlementPeriod.startDate || '').match(
+    /^(\d{4})-(\d{2})-\d{2}$/
+  )
+  if (!match) return 'Wybierz miesiąc'
+  const monthIndex = Number(match[2]) - 1
+  if (!polishMonthNames[monthIndex]) return 'Wybierz miesiąc'
+  return `${polishMonthNames[monthIndex]} ${match[1]}`
+})
+
+const settlementPeriodStartDate = computed({
+  get: () => form.settlementPeriod.startDate || '',
+  set: value => {
+    form.settlementPeriod.startDate = normalizeSettlementPeriodStartInput({
+      unit: 'week',
+      value
+    })
+  }
+})
+
+const formatSettlementPeriodLength = (amount, unit) => {
+  const value = Math.max(1, Math.trunc(Number(amount) || 1))
+  const lastTwoDigits = value % 100
+  const lastDigit = value % 10
+  const usesShortPlural = lastDigit >= 2 && lastDigit <= 4 &&
+    !(lastTwoDigits >= 12 && lastTwoDigits <= 14)
+
+  if (unit === 'week') {
+    if (value === 1) return '1 tydzień'
+    return `${value} ${usesShortPlural ? 'tygodnie' : 'tygodni'}`
+  }
+  if (value === 1) return '1 miesiąc'
+  return `${value} ${usesShortPlural ? 'miesiące' : 'miesięcy'}`
+}
+
+const settlementPeriodStartDateDescription = computed(() => (
+  `Wybierz dzień, od którego będą liczone kolejne okresy po ${formatSettlementPeriodLength(form.settlementPeriod.amount, 'week')}.`
+))
+
+const settlementPeriodStartMonthDescription = computed(() => (
+  `Wybierz miesiąc, od którego będą liczone kolejne okresy po ${formatSettlementPeriodLength(form.settlementPeriod.amount, 'month')}.`
+))
+
+const openNativePicker = input => {
+  if (!input) return
+  input.focus()
+  if (typeof input.showPicker === 'function') {
+    input.showPicker()
+    return
+  }
+  input.click()
+}
+
+const openSettlementPeriodStartDatePicker = () => {
+  openNativePicker(settlementPeriodStartDateInput.value)
+}
+
+const getSelectedSettlementPeriodMonth = () => {
+  const match = String(form.settlementPeriod.startDate || '').match(
+    /^(\d{4})-(\d{2})-01$/
+  )
+  if (!match) return null
+  return {
+    year: Number(match[1]),
+    monthIndex: Number(match[2]) - 1
+  }
+}
+
+const focusMonthPickerButton = monthIndex => {
+  nextTick(() => {
+    monthPickerDialog.value
+      ?.querySelector(`[data-month-index="${monthIndex}"]`)
+      ?.focus()
+  })
+}
+
+const openSettlementPeriodStartMonthPicker = async () => {
+  const now = new Date()
+  const selected = getSelectedSettlementPeriodMonth()
+  monthPickerYear.value = selected?.year || now.getFullYear()
+  monthPickerYearDraft.value = String(monthPickerYear.value)
+  monthPickerYearEditing.value = false
+  monthPickerYearError.value = ''
+  showMonthPicker.value = true
+  await nextTick()
+  focusMonthPickerButton(selected?.monthIndex ?? now.getMonth())
+}
+
+const closeMonthPicker = () => {
+  const shouldRestoreFocus = showMonthPicker.value
+  showMonthPicker.value = false
+  monthPickerYearEditing.value = false
+  monthPickerYearError.value = ''
+  if (shouldRestoreFocus) {
+    nextTick(() => settlementPeriodStartMonthTrigger.value?.focus())
+  }
+}
+
+const changeMonthPickerYear = offset => {
+  monthPickerYear.value = Math.min(
+    monthPickerMaximumYear,
+    Math.max(monthPickerMinimumYear, monthPickerYear.value + offset)
+  )
+  monthPickerYearDraft.value = String(monthPickerYear.value)
+  monthPickerYearError.value = ''
+}
+
+const startMonthPickerYearEditing = async () => {
+  monthPickerYearDraft.value = String(monthPickerYear.value)
+  monthPickerYearEditing.value = true
+  monthPickerYearError.value = ''
+  await nextTick()
+  monthPickerYearInput.value?.select()
+}
+
+const commitMonthPickerYear = () => {
+  const year = Number(monthPickerYearDraft.value)
+  if (
+    !/^\d{4}$/.test(monthPickerYearDraft.value) ||
+    !Number.isInteger(year) ||
+    year < monthPickerMinimumYear ||
+    year > monthPickerMaximumYear
+  ) {
+    monthPickerYearError.value = 'Wpisz prawidłowy rok od 1000 do 9999.'
+    return false
+  }
+  monthPickerYear.value = year
+  monthPickerYearDraft.value = String(year)
+  monthPickerYearEditing.value = false
+  monthPickerYearError.value = ''
+  return true
+}
+
+const isMonthSelected = monthIndex => {
+  const selected = getSelectedSettlementPeriodMonth()
+  return Boolean(
+    selected &&
+    selected.year === monthPickerYear.value &&
+    selected.monthIndex === monthIndex
+  )
+}
+
+const isCurrentMonth = monthIndex => {
+  const now = new Date()
+  return now.getFullYear() === monthPickerYear.value &&
+    now.getMonth() === monthIndex
+}
+
+const selectSettlementPeriodMonth = monthIndex => {
+  form.settlementPeriod.startDate = normalizeSettlementPeriodStartInput({
+    unit: 'month',
+    value: `${monthPickerYear.value}-${String(monthIndex + 1).padStart(2, '0')}`
+  })
+  closeMonthPicker()
+}
+
+const handleMonthPickerGridKeydown = (event, monthIndex) => {
+  const offsets = {
+    ArrowLeft: -1,
+    ArrowRight: 1,
+    ArrowUp: -3,
+    ArrowDown: 3
+  }
+  const offset = offsets[event.key]
+  if (!offset) return
+  event.preventDefault()
+
+  let nextMonthIndex = monthIndex + offset
+  if (nextMonthIndex < 0) {
+    if (monthPickerYear.value <= monthPickerMinimumYear) return
+    changeMonthPickerYear(-1)
+    nextMonthIndex += 12
+  } else if (nextMonthIndex > 11) {
+    if (monthPickerYear.value >= monthPickerMaximumYear) return
+    changeMonthPickerYear(1)
+    nextMonthIndex -= 12
+  }
+  focusMonthPickerButton(nextMonthIndex)
+}
 
 const minimumWeeklyHours = computed(() => (
   getRequiredWeeklyMaximumHours(form) ?? 1
@@ -527,25 +934,16 @@ const clone = value => JSON.parse(JSON.stringify(value))
 const replaceForm = source => {
   const defaults = createDefaultEmploymentProfile()
   const incoming = clone(source || {})
-  const incomingSettlementPeriod = incoming.settlementPeriod || {}
+  const incomingSettlementPeriod = normalizeSettlementPeriodConfig(
+    incoming.settlementPeriod
+  )
   const nextForm = {
     ...defaults,
     ...incoming,
     targetHours: { ...defaults.targetHours, ...(incoming.targetHours || {}) },
     settlementPeriod: {
       ...defaults.settlementPeriod,
-      ...incomingSettlementPeriod,
-      applies: incomingSettlementPeriod.applies
-        ?? incoming.settlementPeriodApplies
-        ?? defaults.settlementPeriod.applies,
-      amount: incomingSettlementPeriod.amount
-        ?? incomingSettlementPeriod.months
-        ?? incoming.settlementPeriodAmount
-        ?? incoming.settlementPeriodMonths
-        ?? defaults.settlementPeriod.amount,
-      unit: incomingSettlementPeriod.unit
-        ?? incoming.settlementPeriodUnit
-        ?? defaults.settlementPeriod.unit
+      ...incomingSettlementPeriod
     },
     targetTolerance: { ...defaults.targetTolerance, ...(incoming.targetTolerance || {}) },
     maximumDailyHours: { ...defaults.maximumDailyHours, ...(incoming.maximumDailyHours || {}) },
@@ -588,6 +986,8 @@ const closeEditor = () => {
   if (profilesStore.isSaving || profilesStore.isDeleting) return
   showEditor.value = false
   showDeleteConfirm.value = false
+  showFutureStartConfirm.value = false
+  closeMonthPicker()
   editorError.value = ''
 }
 
@@ -609,13 +1009,38 @@ const handleTargetUnitChange = () => {
   if (targetRequiresSettlementPeriod.value) form.settlementPeriod.applies = true
 }
 
-const normalizeSettlementPeriodAmount = () => {
-  const amount = Number(form.settlementPeriod.amount)
-  if (!Number.isFinite(amount) || amount < 1) {
-    form.settlementPeriod.amount = 1
-    return
+const toggleSettlementPeriod = () => {
+  form.settlementPeriod.applies = !form.settlementPeriod.applies
+  if (!form.settlementPeriod.applies) {
+    form.settlementPeriod.startDate = null
   }
-  form.settlementPeriod.amount = Math.min(Math.round(amount), settlementPeriodMaximum.value)
+}
+
+const normalizeSettlementPeriodAmount = () => {
+  Object.assign(
+    form.settlementPeriod,
+    normalizeSettlementPeriodConfig(form.settlementPeriod)
+  )
+}
+
+const handleSettlementPeriodAmountChange = amount => {
+  Object.assign(
+    form.settlementPeriod,
+    updateSettlementPeriodConfiguration(
+      form.settlementPeriod,
+      { amount }
+    )
+  )
+}
+
+const handleSettlementPeriodUnitChange = unit => {
+  Object.assign(
+    form.settlementPeriod,
+    updateSettlementPeriodConfiguration(
+      form.settlementPeriod,
+      { unit }
+    )
+  )
 }
 
 const getHourRuleMinimum = rule => {
@@ -659,7 +1084,16 @@ const showFeedback = (type, title, message) => {
   feedback.visible = true
 }
 
-const saveProfile = async () => {
+const getLocalTodayDateKey = () => {
+  const today = new Date()
+  return [
+    today.getFullYear(),
+    String(today.getMonth() + 1).padStart(2, '0'),
+    String(today.getDate()).padStart(2, '0')
+  ].join('-')
+}
+
+const saveProfile = async ({ confirmFutureStart = false } = {}) => {
   editorError.value = ''
   try {
     normalizeSettlementPeriodAmount()
@@ -667,6 +1101,17 @@ const saveProfile = async () => {
       form
     )
     if (validationMessage) throw new Error(validationMessage)
+    if (
+      !confirmFutureStart &&
+      isSettlementPeriodStartInFuture(
+        form.settlementPeriod,
+        getLocalTodayDateKey()
+      )
+    ) {
+      showFutureStartConfirm.value = true
+      return
+    }
+    showFutureStartConfirm.value = false
     await profilesStore.saveProfile(form)
     showEditor.value = false
     showFeedback(
@@ -924,6 +1369,222 @@ onMounted(async () => {
   gap: 9px;
 }
 .employment-value-grid label { display: grid; gap: 5px; }
+.employment-settlement-note {
+  margin: 11px 0 0;
+  padding: 10px 11px;
+  border-radius: 11px;
+  background: #f5f3ff;
+  color: #5b21b6;
+  font-size: 11px;
+  font-weight: 700;
+  line-height: 1.45;
+}
+.employment-settlement-start { margin-top: 11px; }
+.employment-settlement-start small {
+  color: #64748b;
+  font-size: 10px;
+  line-height: 1.4;
+}
+.employment-month-picker-trigger {
+  width: 100%;
+  min-height: 46px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 9px 11px 9px 14px;
+  border: 1px solid #dbe4ef;
+  border-radius: 12px;
+  background: #fff;
+  color: #111827;
+  font: inherit;
+  text-align: left;
+}
+.employment-month-picker-trigger .placeholder { color: #94a3b8; }
+.employment-month-picker-trigger svg {
+  width: 21px;
+  height: 21px;
+  flex: 0 0 21px;
+  fill: none;
+  stroke: #6d28d9;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  stroke-width: 1.8;
+}
+.employment-month-picker-trigger:focus-visible {
+  outline: 3px solid #ddd6fe;
+  outline-offset: 2px;
+}
+.employment-native-picker {
+  position: relative;
+  display: flex;
+  width: 100%;
+  min-width: 0;
+}
+.employment-native-picker input {
+  min-width: 0;
+  padding-right: 52px;
+  color-scheme: light;
+}
+.employment-native-picker input::-webkit-calendar-picker-indicator {
+  opacity: 0;
+  pointer-events: none;
+}
+.employment-native-picker button {
+  position: absolute;
+  top: 4px;
+  right: 4px;
+  bottom: 4px;
+  display: grid;
+  width: 40px;
+  place-items: center;
+  padding: 0;
+  border: 1px solid #ddd6fe;
+  border-radius: 9px;
+  background: #f5f3ff;
+  color: #6d28d9;
+  cursor: pointer;
+}
+.employment-native-picker button:focus-visible {
+  outline: 3px solid #ddd6fe;
+  outline-offset: 2px;
+}
+.employment-native-picker svg {
+  width: 20px;
+  height: 20px;
+  fill: none;
+  stroke: currentColor;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  stroke-width: 1.8;
+}
+.employment-month-picker-overlay,
+.employment-future-start-overlay { z-index: 10000; }
+.employment-month-picker-dialog {
+  width: min(430px, calc(100% - 20px));
+  padding: 20px;
+  text-align: left;
+}
+.employment-month-picker-heading {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+}
+.employment-month-picker-heading h2 {
+  margin: 0;
+  color: #111827;
+  font-size: 20px;
+}
+.employment-month-picker-close {
+  display: grid;
+  width: 38px;
+  height: 38px;
+  flex: 0 0 38px;
+  place-items: center;
+  padding: 0;
+  border: 1px solid #e2e8f0;
+  border-radius: 50%;
+  background: #f8fafc;
+  color: #64748b;
+  font-size: 25px;
+}
+.employment-month-picker-year-row {
+  margin-top: 18px;
+  display: grid;
+  grid-template-columns: 46px minmax(0, 1fr) 46px;
+  align-items: center;
+  gap: 9px;
+}
+.employment-month-picker-year-row > button {
+  min-height: 44px;
+  padding: 0;
+  border: 1px solid #ddd6fe;
+  border-radius: 12px;
+  background: #f5f3ff;
+  color: #6d28d9;
+  font-size: 25px;
+  font-weight: 800;
+}
+.employment-month-picker-year-row > button:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+.employment-month-picker-year-row .employment-month-picker-year {
+  padding: 8px 12px;
+  color: #4c1d95;
+  font-size: 19px;
+}
+.employment-month-picker-year-editor { display: block; }
+.employment-month-picker-year-editor input {
+  width: 100%;
+  min-height: 44px;
+  padding: 8px 10px;
+  box-sizing: border-box;
+  border: 1px solid #a78bfa;
+  border-radius: 12px;
+  outline: none;
+  color: #4c1d95;
+  background: #fff;
+  font-size: 18px;
+  font-weight: 800;
+  text-align: center;
+}
+.employment-month-picker-error {
+  margin: 8px 0 0;
+  color: #b91c1c;
+  font-size: 11px;
+  font-weight: 750;
+  text-align: center;
+}
+.employment-month-picker-grid {
+  margin-top: 15px;
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+}
+.employment-month-picker-grid button {
+  min-height: 44px;
+  padding: 8px 6px;
+  border: 1px solid #e2e8f0;
+  border-radius: 11px;
+  background: #fff;
+  color: #334155;
+  font-size: 12px;
+  font-weight: 750;
+}
+.employment-month-picker-grid button.current {
+  border-color: #c4b5fd;
+  background: #faf5ff;
+}
+.employment-month-picker-grid button.selected {
+  border-color: #7c3aed;
+  background: #7c3aed;
+  color: #fff;
+}
+.employment-month-picker-grid button:focus-visible,
+.employment-month-picker-year-row button:focus-visible,
+.employment-month-picker-close:focus-visible {
+  outline: 3px solid #ddd6fe;
+  outline-offset: 2px;
+}
+.employment-future-start-dialog {
+  width: min(430px, calc(100% - 28px));
+}
+.employment-future-start-icon {
+  background: #fef3c7;
+  color: #d97706;
+}
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border: 0;
+}
 .employment-single-value {
   width: 150px;
   margin-top: 11px;
