@@ -1,0 +1,81 @@
+<template>
+  <aside class="generator-details-panel" aria-label="Szczegóły propozycji generatora">
+    <header>
+      <div><span>PROPONOWANY GRAFIK</span><strong>{{ sectionTitle }}</strong></div>
+      <button type="button" aria-label="Zamknij szczegóły" @click="$emit('close')">×</button>
+    </header>
+    <nav aria-label="Sekcje szczegółów">
+      <button
+        v-for="section in sections"
+        :key="section.id"
+        type="button"
+        :class="{ active: activeSection === section.id }"
+        @click="$emit('select', section.id)"
+      >{{ section.label }}</button>
+    </nav>
+    <div class="details-scroll">
+      <section v-if="activeSection === 'unfilled'">
+        <div v-if="!model.unfilled.length" class="details-empty">Wszystkie wymagane wakaty zostały obsadzone.</div>
+        <article v-for="vacancy in model.unfilled" :key="`${vacancy.date}-${vacancy.shiftId}`" class="detail-card missing">
+          <strong>{{ formatDate(vacancy.date) }}, {{ vacancy.from }}–{{ vacancy.to }}</strong>
+          <span>{{ vacancy.positionName }}</span>
+          <p>{{ vacancy.explanation }}</p>
+          <details v-if="vacancy.reasonCode"><summary>Szczegóły techniczne</summary><code>{{ vacancy.reasonCode }}</code></details>
+        </article>
+      </section>
+      <section v-else-if="activeSection === 'warnings'">
+        <div v-if="!model.warnings.length" class="details-empty">Propozycja nie zawiera ostrzeżeń.</div>
+        <article v-for="warning in model.warnings" :key="`${warning.code}-${warning.message}`" class="detail-card warning">
+          <span aria-hidden="true">⚠</span><p>{{ warning.message }}</p>
+        </article>
+      </section>
+      <section v-else>
+        <article v-for="employee in model.employees" :key="employee.employeeId" class="detail-card employee">
+          <strong>{{ employee.employeeName }}</strong>
+          <span>Zaplanowano: {{ employee.assignedHours }} godz.</span>
+          <span v-if="employee.targetHours">Cel: {{ employee.targetHours.amount }} godz. / {{ employee.targetHours.unit === 'week' ? 'tydzień' : employee.targetHours.unit }}</span>
+          <span>Okres: {{ employee.settlementLabel }}</span>
+          <span v-if="employee.suggestionPenalty">Istotne ostrzeżenia: {{ employee.suggestionPenalty }} pkt</span>
+        </article>
+      </section>
+    </div>
+  </aside>
+</template>
+
+<script setup>
+import { computed } from 'vue'
+
+const props = defineProps({
+  model: { type: Object, required: true },
+  activeSection: { type: String, default: 'unfilled' }
+})
+
+defineEmits(['close', 'select'])
+
+const sections = [
+  { id: 'unfilled', label: 'Braki' },
+  { id: 'warnings', label: 'Ostrzeżenia' },
+  { id: 'employees', label: 'Godziny pracowników' }
+]
+
+const sectionTitle = computed(() => (
+  sections.find(section => section.id === props.activeSection)?.label || 'Szczegóły'
+))
+
+const formatDate = value => {
+  const date = new Date(`${value}T12:00:00`)
+  return Number.isNaN(date.getTime())
+    ? value
+    : new Intl.DateTimeFormat('pl-PL', {
+        day: '2-digit', month: '2-digit', year: 'numeric'
+      }).format(date)
+}
+</script>
+
+<style scoped>
+.generator-details-panel{position:fixed;z-index:4700;top:20px;right:20px;bottom:20px;display:flex;width:min(390px,calc(100vw - 40px));border:1px solid #cbd5e1;border-radius:18px;flex-direction:column;background:#fff;box-shadow:0 18px 55px rgba(15,23,42,.24);overflow:hidden}
+header{display:flex;padding:15px 16px 11px;align-items:flex-start;justify-content:space-between;gap:12px}header div{display:flex;flex-direction:column;gap:3px}header span{color:#4f46e5;font-size:9px;font-weight:900;letter-spacing:.08em}header strong{color:#172554;font-size:17px}header button{display:grid;width:38px;height:38px;padding:0;place-items:center;border:1px solid #fecaca;border-radius:50%;color:#dc2626;background:#fff1f2;font-size:25px}
+nav{display:flex;padding:0 12px 10px;gap:5px;overflow-x:auto}nav button{min-height:34px;padding:0 9px;border:1px solid #cbd5e1;border-radius:10px;color:#475569;background:#f8fafc;font-size:10px;font-weight:800;white-space:nowrap}nav button.active{border-color:#818cf8;color:#3730a3;background:#eef2ff}
+.details-scroll{min-height:0;padding:4px 12px 16px;flex:1;overflow-y:auto}.detail-card{margin-bottom:8px;padding:11px;border:1px solid #e2e8f0;border-radius:12px;background:#fff}.detail-card strong,.detail-card>span{display:block}.detail-card span{color:#64748b;font-size:11px}.detail-card p{margin:6px 0;color:#475569;font-size:11px;line-height:1.45}.detail-card code{font-size:10px}.detail-card.missing{border-color:#fecaca;background:#fff7f7}.detail-card.warning{display:flex;gap:8px;border-color:#fde68a;background:#fffbeb}.detail-card.warning>span{color:#d97706}.detail-card.employee{display:flex;flex-direction:column;gap:4px}.details-empty{padding:18px 12px;color:#64748b;font-size:12px;text-align:center}
+@media(max-width:540px){.generator-details-panel{top:0;right:0;bottom:0;left:0;width:100%;border:0;border-radius:0}}
+</style>
