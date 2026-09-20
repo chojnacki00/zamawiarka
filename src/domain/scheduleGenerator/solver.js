@@ -356,6 +356,7 @@ const stateTieKey = state => [
 
 const compareStates = (first, second) => (
   second.filledCount - first.filledCount ||
+  first.reserveAssignments - second.reserveAssignments ||
   first.preferencePenalty - second.preferencePenalty ||
   first.scarcityPenalty - second.scarcityPenalty ||
   second.competencyTotal - first.competencyTotal ||
@@ -482,6 +483,7 @@ export const generateScheduleProposal = rawInput => {
     assignments: [],
     unfilled: [],
     filledCount: 0,
+    reserveAssignments: 0,
     preferencePenalty: 0,
     profilePenalty: 0,
     scarcityPenalty: 0,
@@ -531,6 +533,9 @@ export const generateScheduleProposal = rawInput => {
           ...state,
           assignments,
           filledCount: state.filledCount + 1,
+          reserveAssignments: state.reserveAssignments + (
+            candidate.competencyStars === 1 ? 1 : 0
+          ),
           preferencePenalty: state.preferencePenalty +
             warningMetrics.preferencePenalty,
           profilePenalty: state.profilePenalty + warningMetrics.profilePenalty,
@@ -590,6 +595,7 @@ export const generateScheduleProposal = rawInput => {
       assignments: [],
       unfilled: [],
       filledCount: 0,
+      reserveAssignments: 0,
       preferencePenalty: 0,
       profilePenalty: 0,
       scarcityPenalty: 0,
@@ -644,6 +650,7 @@ export const generateScheduleProposal = rawInput => {
   )
   diagnostics.tieBreakTrace = [{
     filledVacancies: best.filledCount,
+    reserveAssignments: best.reserveAssignments,
     preferencePenalty: best.preferencePenalty,
     rareCompetencyPenalty: best.scarcityPenalty,
     competencyTotal: best.competencyTotal,

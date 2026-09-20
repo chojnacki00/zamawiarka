@@ -524,14 +524,15 @@ stanie.
 Porównanie stanów jest leksykograficzne:
 
 1. większa liczba obsadzonych wakatów;
-2. mniejsza kara za prośby o wolne i pozostałe preferencje;
-3. mniejsze wykorzystanie rzadkiej kompetencji w miejscu, w którym istnieją
+2. mniejsza liczba użytych pracowników rezerwowych z kompetencją `1★`;
+3. mniejsza kara za prośby o wolne i pozostałe preferencje;
+4. mniejsze wykorzystanie rzadkiej kompetencji w miejscu, w którym istnieją
    bezpieczniejsze alternatywy;
-4. większa kompetencja na konkretnym stanowisku;
-5. mniejsze odchylenie od celu godzinowego, ale tylko przy kompletnych danych
+5. większa kompetencja na konkretnym stanowisku;
+6. mniejsze odchylenie od celu godzinowego, ale tylko przy kompletnych danych
    obejmujących całą granicę celu;
-6. mniejsza kara za profilowe sugestie obciążenia i weekendów;
-7. stabilny klucz z daty, ID zmiany i ID pracownika.
+7. mniejsza kara za profilowe sugestie obciążenia i weekendów;
+8. stabilny klucz z daty, ID zmiany i ID pracownika.
 
 `engine.maxNodes` i `engine.beamWidth` pozwalają ograniczyć wyszukiwanie.
 Domyślne wartości to odpowiednio 25 000 rozwiniętych stanów i wiązka 128

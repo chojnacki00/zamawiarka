@@ -163,6 +163,27 @@ test('dostępny kandydat 3★ wygrywa z kandydatem 5★ proszącym o wolne', () 
   )
 })
 
+test('kandydat 5★ proszący o wolne wygrywa z dostępnym rezerwowym 1★', () => {
+  const input = solverInput({
+    employees: [
+      employee('available-reserve-1', [positionAssignment('cook', 1)]),
+      employee('off-5', [positionAssignment('cook', 5)])
+    ],
+    availabilityByDate: {
+      '2026-09-07': {
+        'off-5': { type: 'preferred_off', source: 'employee' }
+      }
+    }
+  })
+
+  const result = generateScheduleProposal(input)
+  assert.equal(result.assignments[0].employeeId, 'off-5')
+  assert.ok(result.assignments[0].warnings.some(item => (
+    item.code === REASON_CODES.AVAILABILITY_PREFERRED_OFF
+  )))
+  assert.equal(result.diagnostics.tieBreakTrace[0].reserveAssignments, 0)
+})
+
 test('kandydat 5★ proszący o wolne może wygrać z rezerwowym 1★ globalnie', () => {
   const input = solverInput({
     days: [day('2026-09-07', [
