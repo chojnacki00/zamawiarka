@@ -5,10 +5,12 @@ import {
   getNextSettlementPeriod,
   getPreviousSettlementPeriod,
   getSettlementPeriodContainingDate,
+  isSettlementPeriodStartInFuture,
   isSettlementPeriodUnit,
   normalizeSettlementPeriodConfig,
   normalizeSettlementPeriodStartInput,
   resolveEmployeeSettlementPeriods,
+  settlementPeriodRangeStartsBeforeFirstCycle,
   splitDateRangeBySettlementPeriods,
   updateSettlementPeriodConfiguration
 } from '../src/domain/scheduleGenerator/settlementPeriods.js'
@@ -60,6 +62,10 @@ test('formularz miesiąca zapisuje pierwszy dzień wybranego miesiąca', () => {
     unit: 'month',
     startDate: '2027-02-01'
   })
+  assert.equal(normalizeSettlementPeriodStartInput({
+    unit: 'month',
+    value: '2012-04'
+  }), '2012-04-01')
 })
 
 test('formularz tygodni zachowuje dokładnie wybrany dzień', () => {
@@ -71,6 +77,79 @@ test('formularz tygodni zachowuje dokładnie wybrany dzień', () => {
     unit: 'week',
     value: ''
   }), null)
+})
+
+test('przyszły początek cyklu wymaga potwierdzenia zapisu', () => {
+  const weekly = {
+    applies: true,
+    amount: 2,
+    unit: 'week',
+    startDate: '2026-10-01'
+  }
+  assert.equal(
+    isSettlementPeriodStartInFuture(weekly, '2026-09-30'),
+    true
+  )
+  assert.equal(
+    isSettlementPeriodStartInFuture(weekly, '2026-10-01'),
+    false
+  )
+  assert.equal(
+    isSettlementPeriodStartInFuture(weekly, '2026-10-02'),
+    false
+  )
+
+  const monthly = {
+    applies: true,
+    amount: 2,
+    unit: 'month',
+    startDate: '2027-02-01'
+  }
+  assert.equal(
+    isSettlementPeriodStartInFuture(monthly, '2027-01-31'),
+    true
+  )
+  assert.equal(
+    isSettlementPeriodStartInFuture(monthly, '2027-02-01'),
+    false
+  )
+})
+
+test('pojedynczy tydzień i miesiąc nie wymagają potwierdzenia przyszłego początku', () => {
+  assert.equal(isSettlementPeriodStartInFuture({
+    applies: true,
+    amount: 1,
+    unit: 'week',
+    startDate: '2099-01-01'
+  }, '2026-09-20'), false)
+  assert.equal(isSettlementPeriodStartInFuture({
+    applies: true,
+    amount: 1,
+    unit: 'month',
+    startDate: '2099-01-01'
+  }, '2026-09-20'), false)
+})
+
+test('generator nie wylicza cykli wstecz przed zadeklarowanym początkiem', () => {
+  const config = {
+    applies: true,
+    amount: 2,
+    unit: 'week',
+    startDate: '2026-10-01'
+  }
+  assert.equal(settlementPeriodRangeStartsBeforeFirstCycle({
+    config,
+    dateFrom: '2026-09-30'
+  }), true)
+  assert.equal(
+    getSettlementPeriodContainingDate(config, '2026-09-30'),
+    null
+  )
+  assert.deepEqual(splitDateRangeBySettlementPeriods({
+    config,
+    dateFrom: '2026-09-30',
+    dateTo: '2026-10-10'
+  }), [])
 })
 
 test('jeden miesiąc w styczniu obejmuje cały miesiąc kalendarzowy', () => {

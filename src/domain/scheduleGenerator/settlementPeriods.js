@@ -36,6 +36,32 @@ export const settlementPeriodRequiresStart = config => (
   config?.applies === true && Number(config?.amount) > 1
 )
 
+export const isSettlementPeriodStartInFuture = (
+  rawConfig,
+  todayDateKey
+) => {
+  const config = normalizeSettlementPeriodConfig(rawConfig)
+  return Boolean(
+    settlementPeriodRequiresStart(config) &&
+    parseDateKey(todayDateKey) &&
+    config.startDate &&
+    config.startDate > todayDateKey
+  )
+}
+
+export const settlementPeriodRangeStartsBeforeFirstCycle = ({
+  config: rawConfig,
+  dateFrom
+}) => {
+  const config = normalizeSettlementPeriodConfig(rawConfig)
+  return Boolean(
+    settlementPeriodRequiresStart(config) &&
+    config.startDate &&
+    parseDateKey(dateFrom) &&
+    dateFrom < config.startDate
+  )
+}
+
 export const normalizeSettlementPeriodStartInput = ({
   unit,
   value
@@ -186,6 +212,10 @@ export const getSettlementPeriodContainingDate = (
   if (settlementPeriodRequiresStart(config) && !config.startDate) {
     return null
   }
+  if (settlementPeriodRangeStartsBeforeFirstCycle({
+    config,
+    dateFrom: dateKey
+  })) return null
 
   const boundaries = config.unit === 'month'
     ? config.amount === 1
@@ -256,6 +286,10 @@ export const resolveEmployeeSettlementPeriods = ({
 }) => (Array.isArray(employees) ? employees : []).map(employee => {
   const rules = employee?.effectiveEmploymentRules || {}
   const descriptor = describeSettlementPeriod(rules)
+  const rangeBeforeStart = settlementPeriodRangeStartsBeforeFirstCycle({
+    config: descriptor,
+    dateFrom
+  })
 
   return {
     employeeId: String(employee?.id || employee?.employeeId || ''),
@@ -264,7 +298,9 @@ export const resolveEmployeeSettlementPeriods = ({
     ) || null,
     profileName: String(rules?.name || '').trim() || null,
     ...descriptor,
-    periods: descriptor.canResolveBoundary && descriptor.applies
+    rangeBeforeStart,
+    periods: descriptor.canResolveBoundary && descriptor.applies &&
+      !rangeBeforeStart
       ? splitDateRangeBySettlementPeriods({
           config: descriptor,
           dateFrom,

@@ -402,6 +402,47 @@ test('jawnie zgłasza brak początku okresu zamiast wymyślać jego granice', ()
   )))
 })
 
+test('jawnie zgłasza zakres grafiku wcześniejszy niż pierwszy cykl profilu', () => {
+  const input = createGeneratorInputFixture({
+    schedule: {
+      id: 'schedule-before-cycle',
+      dateFrom: '2026-09-01',
+      dateTo: '2026-09-30',
+      workingRevision: 1
+    },
+    employees: [createGeneratorEmployeeFixture({
+      employmentProfileId: 'future-cycle',
+      effectiveEmploymentRules: {
+        ...rulesWithoutRest(),
+        id: 'future-cycle',
+        name: 'Cykl od października',
+        settlementPeriod: {
+          applies: true,
+          amount: 2,
+          unit: 'week',
+          startDate: '2026-10-01'
+        }
+      }
+    })]
+  })
+
+  const result = evaluateVacancyCandidates(input, {
+    dayId: input.days[0].id,
+    shiftId: input.days[0].shifts[0].id
+  })
+  const limitation = result.limitations.find(item => (
+    item.code === LIMITATION_CODES.SETTLEMENT_PERIOD_RANGE_BEFORE_START
+  ))
+
+  assert.equal(limitation.profileId, 'future-cycle')
+  assert.equal(limitation.details.scheduleDateFrom, '2026-09-01')
+  assert.equal(
+    limitation.details.settlementPeriodStartDate,
+    '2026-10-01'
+  )
+  assert.match(limitation.message, /Cykl od października/)
+})
+
 test('adapter dzieli ten sam grafik według okresu każdego profilu', () => {
   const input = createGeneratorInputFixture({
     schedule: {

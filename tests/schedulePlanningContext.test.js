@@ -272,6 +272,28 @@ test('snapshot ręcznego grafiku zachowuje brak początku wielotygodniowego cykl
   )
 })
 
+test('snapshot ręcznego grafiku zachowuje przyszły początek cyklu', () => {
+  const context = buildContext({
+    employmentProfiles: [profile({
+      settlementPeriod: {
+        applies: true,
+        amount: 2,
+        unit: 'month',
+        startDate: '2099-04-01'
+      }
+    })]
+  })
+
+  assert.equal(
+    context.employmentProfiles[0].settlementPeriod.startDate,
+    '2099-04-01'
+  )
+  assert.equal(
+    context.employees[0].effectiveEmploymentRules.settlementPeriod.startDate,
+    '2099-04-01'
+  )
+})
+
 test('efektywne reguły są przeliczone przez wymiar pracy', () => {
   const rules = buildContext().employees[0].effectiveEmploymentRules
   assert.equal(rules.targetHours.amount, 52)

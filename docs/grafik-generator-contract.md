@@ -251,6 +251,9 @@ profil korzysta z `1 month`. Granice są wyznaczane następująco:
 Dla kilku miesięcy jest kanonicznym pierwszym dniem wybranego miesiąca.
 Brak wymaganego początku nie blokuje ręcznego grafiku, ale generator zwraca
 `SETTLEMENT_PERIOD_START_MISSING` z identyfikatorem i nazwą profilu.
+Generator nie wylicza cykli wstecz przed zadeklarowanym początkiem. Jeżeli
+zakres grafiku zaczyna się wcześniej, zwraca
+`SETTLEMENT_PERIOD_RANGE_BEFORE_START` ze wskazaniem profilu oraz obu dat.
 Konfiguracja jest kopiowana zarówno do snapshotu profilu, jak i do
 `effectiveEmploymentRules` pracownika, dlatego późniejsza edycja profilu nie
 zmienia istniejącego grafiku.

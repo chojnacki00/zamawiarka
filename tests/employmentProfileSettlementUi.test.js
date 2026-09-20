@@ -20,18 +20,43 @@ test('formularz okresu rozliczeniowego pokazuje cztery docelowe warianty', async
   assert.match(source, /Data rozpoczęcia cyklu tygodniowego/)
   assert.match(source, /Poniedziałek–niedziela/)
   assert.match(source, /od pierwszego do ostatniego dnia miesiąca/)
-  assert.match(source, /type="month"/)
+  assert.doesNotMatch(source, /type="month"/)
   assert.match(source, /type="date"/)
-  assert.match(source, /Otwórz wybór miesiąca rozpoczęcia cyklu/)
+  assert.match(source, /Wybierz miesiąc/)
+  assert.match(source, /Styczeń/)
+  assert.match(source, /Grudzień/)
+  assert.match(source, /aria-haspopup="dialog"/)
+  assert.match(source, /aria-label="Poprzedni rok"/)
+  assert.match(source, /aria-label="Następny rok"/)
+  assert.match(source, /startMonthPickerYearEditing/)
+  assert.match(source, /selected\?\.year \|\| now\.getFullYear\(\)/)
+  assert.match(source, /type="number"/)
+  assert.match(source, /monthPickerMinimumYear/)
+  assert.match(source, /monthPickerMaximumYear/)
+  assert.match(source, /@keydown\.esc\.prevent\.stop="closeMonthPicker"/)
+  assert.match(source, /@click\.self="closeMonthPicker"/)
+  assert.match(source, /settlementPeriodStartMonthTrigger\.value\?\.focus\(\)/)
+  assert.match(source, /:aria-selected="isMonthSelected\(index\)"/)
   assert.match(source, /Otwórz kalendarz daty rozpoczęcia cyklu/)
-  assert.match(source, /@click\.prevent\.stop="openSettlementPeriodStartMonthPicker"/)
   assert.match(source, /@click\.prevent\.stop="openSettlementPeriodStartDatePicker"/)
   assert.match(source, /input\.showPicker\(\)/)
+  assert.match(source, /return `\$\{polishMonthNames\[monthIndex\]\} \$\{match\[1\]\}`/)
   assert.match(source, /kolejne okresy po \$\{formatSettlementPeriodLength/)
   assert.doesNotMatch(
     source,
     /nie jest przesuwana na poniedziałek/
   )
+})
+
+test('formularz potwierdza zapis początku cyklu w przyszłości', async () => {
+  const source = await readView()
+
+  assert.match(
+    source,
+    /Początek cyklu rozliczeniowego przypada w przyszłości\. Automatyczny generator nie będzie mógł rozliczać grafików obejmujących wcześniejsze daty\. Czy zapisać profil\?/
+  )
+  assert.match(source, /isSettlementPeriodStartInFuture/)
+  assert.match(source, /saveProfile\(\{ confirmFutureStart: true \}\)/)
 })
 
 test('formularz czyści początek po zmianie jednostki albo długości', async () => {

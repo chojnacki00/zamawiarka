@@ -441,6 +441,23 @@ const getEvaluationLimitations = input => {
         }
       })
     }
+    if (settlementPeriod?.rangeBeforeStart) {
+      const profileLabel = settlementPeriod.profileName ||
+        settlementPeriod.profileId ||
+        'bez nazwy'
+      limitations.push({
+        code: LIMITATION_CODES.SETTLEMENT_PERIOD_RANGE_BEFORE_START,
+        employeeId: employee.id,
+        profileId: settlementPeriod.profileId,
+        message: `Grafik rozpoczyna się przed pierwszym cyklem okresu rozliczeniowego profilu „${profileLabel}”.`,
+        details: {
+          scheduleDateFrom: input.schedule.dateFrom || input.days[0]?.date || null,
+          settlementPeriodStartDate: settlementPeriod.startDate,
+          profileId: settlementPeriod.profileId,
+          profileName: settlementPeriod.profileName
+        }
+      })
+    }
     if (
       rules.targetHours?.applies &&
       ['month', 'settlementPeriod'].includes(rules.targetHours.unit) &&
