@@ -1,0 +1,681 @@
+import { getShiftHours, roundHours } from '../../utils/employmentRules.js'
+import {
+  ASSIGNMENT_SOURCES,
+  canGeneratorModifyShift,
+  isAutomaticAssignment
+} from '../../utils/scheduleAssignments.js'
+import {
+  LIMITATION_CODES,
+  REASON_CODES,
+  SOLVER_ENGINE_VERSION,
+  SOLVER_REASON_CODES,
+  SOLVER_STATUSES
+} from './constants.js'
+import {
+  evaluateVacancyCandidates,
+  getGeneratorContinuityWarnings,
+  getGeneratorEvaluationLimitations
+} from './evaluateCandidates.js'
+import { normalizeScheduleGeneratorInput } from './normalizeInput.js'
+import { getShiftInterval, intervalsOverlap, shiftDateKey } from './time.js'
+
+const DEFAULT_MAX_NODES = 25000
+const DEFAULT_BEAM_WIDTH = 128
+const PROFILE_BALANCE_RULES = new Set([
+  'targetHours',
+  'maximumDailyHours',
+  'maximumWeeklyHours',
+  'minimumRest',
+  'minimumWeeklyRest',
+  'maximumConsecutiveDays',
+  'weekendRotation',
+  'breaks'
+])
+
+const clonePlain = value => {
+  if (value === undefined) return null
+  if (value === null || typeof value !== 'object') return value
+  if (Array.isArray(value)) return value.map(clonePlain)
+  return Object.fromEntries(
+    Object.entries(value)
+      .filter(([, nested]) => nested !== undefined)
+      .map(([key, nested]) => [key, clonePlain(nested)])
+  )
+}
+
+const compareText = (first, second) => String(first || '').localeCompare(
+  String(second || ''),
+  'pl'
+)
+
+const shiftKey = ({ date, shiftId }) => `${date}::${shiftId}`
+
+const shiftReference = (day, shift) => ({
+  dayId: day.id,
+  date: day.date,
+  shiftId: shift.id,
+  positionId: shift.positionId,
+  from: shift.from,
+  to: shift.to
+})
+
+const compareReferences = (first, second) => (
+  compareText(first.date, second.date) ||
+  compareText(first.from, second.from) ||
+  compareText(first.to, second.to) ||
+  compareText(first.positionId, second.positionId) ||
+  compareText(first.shiftId, second.shiftId)
+)
+
+const clearAutomaticAssignments = input => ({
+  ...input,
+  days: input.days.map(day => ({
+    ...day,
+    shifts: day.shifts.map(shift => (
+      isAutomaticAssignment(shift)
+        ? {
+            ...shift,
+            employeeId: null,
+            employeeNameSnapshot: null,
+            assignmentSource: null,
+            decision: null,
+            warnings: []
+          }
+        : shift
+    ))
+  }))
+})
+
+const getDecisionReferences = originalInput => originalInput.days
+  .flatMap(day => day.shifts
+    .filter(canGeneratorModifyShift)
+    .map(shift => shiftReference(day, shift)))
+  .sort(compareReferences)
+
+const getProtectedAssignments = input => input.days.flatMap(day => (
+  day.shifts
+    .filter(shift => (
+      Boolean(shift.employeeId) && !isAutomaticAssignment(shift)
+    ))
+    .map(shift => ({
+      dayId: day.id,
+      date: day.date,
+      shiftId: shift.id,
+      employeeId: shift.employeeId,
+      employeeNameSnapshot: shift.employeeNameSnapshot || '',
+      assignmentSource: shift.assignmentSource,
+      origin: shift.origin || null
+    }))
+)).sort((first, second) => (
+  compareText(first.date, second.date) ||
+  compareText(first.shiftId, second.shiftId)
+))
+
+const materializeDays = (baseInput, assignments) => {
+  const byShift = new Map(assignments.map(item => [shiftKey(item), item]))
+  return baseInput.days.map(day => ({
+    ...day,
+    shifts: day.shifts.map(shift => {
+      const assignment = byShift.get(shiftKey({
+        date: day.date,
+        shiftId: shift.id
+      }))
+      if (!assignment) return shift
+      return {
+        ...shift,
+        employeeId: assignment.employeeId,
+        employeeNameSnapshot: assignment.employeeNameSnapshot,
+        assignmentSource: ASSIGNMENT_SOURCES.AUTO,
+        decision: {
+          competency: assignment.competencyStars,
+          generatedBy: SOLVER_ENGINE_VERSION
+        },
+        warnings: assignment.warnings.map(item => item.code)
+      }
+    })
+  }))
+}
+
+const inputForState = (baseInput, state) => ({
+  ...baseInput,
+  days: materializeDays(baseInput, state.assignments)
+})
+
+const getWarningMetrics = warnings => (warnings || []).reduce(
+  (result, warning) => {
+    if (warning.code === REASON_CODES.LOW_COMPETENCY_RESERVE) return result
+    const penalty = Number(warning.penalty || 1)
+    if (PROFILE_BALANCE_RULES.has(warning.rule)) {
+      result.profilePenalty += penalty
+    } else {
+      result.preferencePenalty += penalty
+    }
+    return result
+  },
+  { preferencePenalty: 0, profilePenalty: 0 }
+)
+
+const getEmployeeCompetency = (employee, positionId) => Number(
+  employee.positionAssignments.find(item => (
+    item.positionId === positionId
+  ))?.competencyStars || 0
+)
+
+const getOpportunityCost = ({
+  candidate,
+  vacancy,
+  remainingVacancies,
+  initialEligibleByVacancy,
+  employeesById
+}) => {
+  const employee = employeesById.get(candidate.employeeId)
+  if (!employee) return 0
+  const currentInterval = getShiftInterval(vacancy)
+
+  return roundHours(remainingVacancies.reduce((sum, other) => {
+    if (other.shiftId === vacancy.shiftId && other.date === vacancy.date) {
+      return sum
+    }
+    if (!intervalsOverlap(currentInterval, getShiftInterval(other))) return sum
+    const stars = getEmployeeCompetency(employee, other.positionId)
+    if (stars < 1) return sum
+    const alternatives = (initialEligibleByVacancy.get(shiftKey(other)) || [])
+      .filter(employeeId => employeeId !== candidate.employeeId).length
+    return sum + stars / Math.max(1, alternatives)
+  }, 0))
+}
+
+const getCoverageBounds = input => ({
+  dateFrom: input.history.isContinuous && input.history.dateFrom
+    ? input.history.dateFrom
+    : input.schedule.dateFrom,
+  dateTo: input.schedule.dateTo
+})
+
+const isBoundaryCovered = (input, dateFrom, dateTo) => {
+  const coverage = getCoverageBounds(input)
+  return Boolean(
+    coverage.dateFrom && coverage.dateTo &&
+    dateFrom >= coverage.dateFrom && dateTo <= coverage.dateTo
+  )
+}
+
+const getCalendarMonthBoundary = date => {
+  const [year, month] = String(date).split('-').map(Number)
+  if (!year || !month) return null
+  const nextMonth = month === 12
+    ? `${year + 1}-01-01`
+    : `${year}-${String(month + 1).padStart(2, '0')}-01`
+  return {
+    dateFrom: `${year}-${String(month).padStart(2, '0')}-01`,
+    dateTo: shiftDateKey(nextMonth, -1)
+  }
+}
+
+const getWeekBoundary = date => {
+  const parsed = new Date(`${date}T00:00:00.000Z`)
+  if (Number.isNaN(parsed.getTime())) return null
+  const weekday = parsed.getUTCDay() || 7
+  const dateFrom = shiftDateKey(date, 1 - weekday)
+  return { dateFrom, dateTo: shiftDateKey(dateFrom, 6) }
+}
+
+const uniqueBoundaries = boundaries => [...new Map(
+  boundaries.filter(Boolean).map(item => [
+    `${item.dateFrom}::${item.dateTo}`,
+    item
+  ])
+).values()].sort((first, second) => compareText(
+  first.dateFrom,
+  second.dateFrom
+))
+
+const getTargetBoundaries = (input, employee) => {
+  const target = employee.effectiveEmploymentRules?.targetHours
+  if (!target?.applies) return []
+  if (target.unit === 'week') {
+    return uniqueBoundaries(input.days.map(day => getWeekBoundary(day.date)))
+  }
+  if (target.unit === 'month') {
+    return uniqueBoundaries(input.days.map(day => (
+      getCalendarMonthBoundary(day.date)
+    )))
+  }
+  if (target.unit === 'settlementPeriod') {
+    const descriptor = input.settlementPeriods.find(item => (
+      item.employeeId === employee.id
+    ))
+    return uniqueBoundaries((descriptor?.periods || []).map(item => ({
+      dateFrom: item.periodDateFrom,
+      dateTo: item.periodDateTo
+    })))
+  }
+  return []
+}
+
+const getAllAssignedShifts = input => [
+  ...input.history.days,
+  ...input.days
+].flatMap(day => day.shifts
+  .filter(shift => Boolean(shift.employeeId))
+  .map(shift => ({ ...shift, date: day.date })))
+
+const buildEmployeeSummaries = input => {
+  const shifts = getAllAssignedShifts(input)
+  return [...input.employees]
+    .sort((first, second) => compareText(first.id, second.id))
+    .map(employee => {
+      const employeeShifts = shifts.filter(item => (
+        item.employeeId === employee.id
+      ))
+      const target = employee.effectiveEmploymentRules?.targetHours
+      const targetBoundaries = getTargetBoundaries(input, employee)
+      const completeTargetBoundaries = targetBoundaries.filter(item => (
+        isBoundaryCovered(input, item.dateFrom, item.dateTo)
+      ))
+      const targetPeriods = completeTargetBoundaries.map(boundary => {
+        const assignedHours = roundHours(employeeShifts
+          .filter(item => (
+            item.date >= boundary.dateFrom && item.date <= boundary.dateTo
+          ))
+          .reduce((sum, item) => sum + getShiftHours(item), 0))
+        const targetHours = Number(target?.amount) || 0
+        return {
+          ...boundary,
+          assignedHours,
+          targetHours,
+          deviationHours: roundHours(Math.abs(targetHours - assignedHours))
+        }
+      })
+      const settlement = input.settlementPeriods.find(item => (
+        item.employeeId === employee.id
+      ))
+      const settlementPeriodHours = (settlement?.periods || []).map(period => ({
+        ...period,
+        assignedHours: roundHours(employeeShifts
+          .filter(item => (
+            item.date >= period.periodDateFrom &&
+            item.date <= period.periodDateTo
+          ))
+          .reduce((sum, item) => sum + getShiftHours(item), 0))
+      }))
+      const workedWeekendDates = new Set(employeeShifts
+        .filter(item => {
+          const weekday = new Date(`${item.date}T00:00:00.000Z`).getUTCDay()
+          return weekday === 0 || weekday === 6
+        })
+        .map(item => item.date))
+
+      return {
+        employeeId: employee.id,
+        profileId: employee.employmentProfileId || settlement?.profileId || null,
+        assignedHours: roundHours(employeeShifts.reduce(
+          (sum, item) => sum + getShiftHours(item),
+          0
+        )),
+        targetHours: target?.applies
+          ? { amount: Number(target.amount), unit: target.unit }
+          : null,
+        targetDeviationHours: target?.applies && targetPeriods.length > 0
+          ? roundHours(targetPeriods.reduce(
+              (sum, item) => sum + item.deviationHours,
+              0
+            ))
+          : null,
+        targetPeriods,
+        settlementPeriods: settlementPeriodHours,
+        weekends: workedWeekendDates.size
+      }
+    })
+}
+
+const getTargetDeviation = input => {
+  if (input.generatorSettings.profileRules?.targetHours?.mode === 'off') {
+    return 0
+  }
+  return roundHours(buildEmployeeSummaries(input).reduce(
+    (sum, employee) => sum + employee.targetPeriods.reduce(
+      (periodSum, period) => {
+        const target = Number(period.targetHours)
+        if (!(target > 0)) return periodSum
+        const relativeDeviation = period.deviationHours / target
+        return periodSum + relativeDeviation * relativeDeviation
+      },
+      0
+    ),
+    0
+  ))
+}
+
+const stateTieKey = state => [
+  ...state.assignments.map(item => (
+    `${item.date}:${item.shiftId}:${item.employeeId}`
+  )),
+  ...state.unfilled.map(item => `${item.date}:${item.shiftId}:~`)
+].sort().join('|')
+
+const compareStates = (first, second) => (
+  second.filledCount - first.filledCount ||
+  first.reserveAssignments - second.reserveAssignments ||
+  first.preferencePenalty - second.preferencePenalty ||
+  first.scarcityPenalty - second.scarcityPenalty ||
+  second.competencyTotal - first.competencyTotal ||
+  first.targetDeviation - second.targetDeviation ||
+  first.profilePenalty - second.profilePenalty ||
+  compareText(stateTieKey(first), stateTieKey(second))
+)
+
+const makeUnfilled = ({ reference, evaluation, reasonCode }) => ({
+  ...reference,
+  reasonCode,
+  explanation: reasonCode === SOLVER_REASON_CODES.SEARCH_LIMIT_REACHED
+    ? 'Limit wyszukiwania został osiągnięty przed oceną tego wakatu.'
+    : evaluation?.candidates.some(item => item.eligible)
+      ? 'Wakat pozostał nieobsadzony, ponieważ inny przydział daje lepszy wynik całego grafiku.'
+      : 'Żaden pracownik nie spełnia twardych warunków tego wakatu.',
+  hardRuleFailures: (evaluation?.candidates || []).flatMap(candidate => (
+    candidate.reasons.map(reason => ({
+      code: reason.code,
+      employeeId: candidate.employeeId,
+      message: reason.message
+    }))
+  ))
+})
+
+const getIncompleteTargetLimitations = input => input.employees.flatMap(
+  employee => {
+    const target = employee.effectiveEmploymentRules?.targetHours
+    if (!target?.applies || input.generatorSettings.profileRules
+      ?.targetHours?.mode === 'off') return []
+    const boundaries = getTargetBoundaries(input, employee)
+    if (boundaries.length > 0 && boundaries.some(item => (
+      isBoundaryCovered(input, item.dateFrom, item.dateTo)
+    ))) return []
+    return [{
+      code: LIMITATION_CODES.TARGET_HOURS_DATA_INCOMPLETE,
+      employeeId: employee.id,
+      profileId: employee.employmentProfileId || null,
+      message: 'Brakuje pełnego zakresu danych potrzebnego do oceny celu godzinowego pracownika.',
+      details: { targetUnit: target.unit }
+    }]
+  }
+)
+
+const uniqueLimitations = limitations => [...new Map(limitations.map(item => [
+  `${item.code}::${item.employeeId || ''}::${item.profileId || ''}`,
+  item
+])).values()]
+
+const normalizeLimit = (value, fallback, minimum, maximum) => {
+  const numeric = Number(value)
+  if (!Number.isFinite(numeric)) return fallback
+  return Math.min(maximum, Math.max(minimum, Math.floor(numeric)))
+}
+
+const finalizeState = ({ state, remainingReferences }) => ({
+  ...state,
+  unfilled: [
+    ...state.unfilled,
+    ...remainingReferences.map(reference => makeUnfilled({
+      reference,
+      evaluation: null,
+      reasonCode: SOLVER_REASON_CODES.SEARCH_LIMIT_REACHED
+    }))
+  ]
+})
+
+export const generateScheduleProposal = rawInput => {
+  const normalizedInput = normalizeScheduleGeneratorInput(rawInput)
+  const originalDecisionReferences = getDecisionReferences(normalizedInput)
+  const baseInput = clearAutomaticAssignments(normalizedInput)
+  const employeesById = new Map(baseInput.employees.map(employee => [
+    employee.id,
+    employee
+  ]))
+  const diagnostics = {
+    strategy: 'deterministic_beam_search',
+    evaluatedCandidates: 0,
+    rejectedCandidates: 0,
+    exploredNodes: 0,
+    prunedStates: 0,
+    hardViolations: 0,
+    searchLimitReached: false,
+    tieBreakTrace: []
+  }
+  const maxNodes = normalizeLimit(
+    baseInput.engine?.maxNodes,
+    DEFAULT_MAX_NODES,
+    1,
+    1000000
+  )
+  const beamWidth = normalizeLimit(
+    baseInput.engine?.beamWidth,
+    DEFAULT_BEAM_WIDTH,
+    1,
+    2048
+  )
+  diagnostics.maxNodes = maxNodes
+  diagnostics.beamWidth = beamWidth
+
+  const initialEligibleByVacancy = new Map()
+  originalDecisionReferences.forEach(reference => {
+    const evaluation = evaluateVacancyCandidates(baseInput, reference)
+    const eligible = evaluation.candidates
+      .filter(candidate => candidate.eligible)
+      .map(candidate => candidate.employeeId)
+      .sort(compareText)
+    initialEligibleByVacancy.set(shiftKey(reference), eligible)
+    diagnostics.evaluatedCandidates += evaluation.candidates.length
+    diagnostics.rejectedCandidates += evaluation.candidates.filter(
+      candidate => !candidate.eligible
+    ).length
+  })
+
+  const orderedReferences = [...originalDecisionReferences].sort(
+    (first, second) => (
+      (initialEligibleByVacancy.get(shiftKey(first))?.length || 0) -
+        (initialEligibleByVacancy.get(shiftKey(second))?.length || 0) ||
+      compareReferences(first, second)
+    )
+  )
+
+  let beam = [{
+    assignments: [],
+    unfilled: [],
+    filledCount: 0,
+    reserveAssignments: 0,
+    preferencePenalty: 0,
+    profilePenalty: 0,
+    scarcityPenalty: 0,
+    competencyTotal: 0,
+    targetDeviation: getTargetDeviation(baseInput)
+  }]
+  let processedCount = 0
+
+  for (const reference of orderedReferences) {
+    const nextBeam = []
+    for (const state of beam) {
+      const stateInput = inputForState(baseInput, state)
+      const evaluation = evaluateVacancyCandidates(stateInput, reference)
+      diagnostics.evaluatedCandidates += evaluation.candidates.length
+      diagnostics.rejectedCandidates += evaluation.candidates.filter(
+        candidate => !candidate.eligible
+      ).length
+      const eligibleCandidates = evaluation.candidates
+        .filter(candidate => candidate.eligible)
+        .sort((first, second) => compareText(
+          first.employeeId,
+          second.employeeId
+        ))
+
+      for (const candidate of eligibleCandidates) {
+        if (diagnostics.exploredNodes >= maxNodes) break
+        const warningMetrics = getWarningMetrics(candidate.warnings)
+        const assignment = {
+          ...reference,
+          employeeId: candidate.employeeId,
+          employeeNameSnapshot: candidate.employeeNameSnapshot,
+          assignmentSource: ASSIGNMENT_SOURCES.AUTO,
+          competencyStars: candidate.competencyStars,
+          warnings: clonePlain(candidate.warnings),
+          reasons: clonePlain(candidate.warnings),
+          score: {
+            suggestionPenalty: candidate.suggestionPenalty,
+            competencyStars: candidate.competencyStars
+          }
+        }
+        const assignments = [...state.assignments, assignment]
+        const childInput = {
+          ...baseInput,
+          days: materializeDays(baseInput, assignments)
+        }
+        nextBeam.push({
+          ...state,
+          assignments,
+          filledCount: state.filledCount + 1,
+          reserveAssignments: state.reserveAssignments + (
+            candidate.competencyStars === 1 ? 1 : 0
+          ),
+          preferencePenalty: state.preferencePenalty +
+            warningMetrics.preferencePenalty,
+          profilePenalty: state.profilePenalty + warningMetrics.profilePenalty,
+          scarcityPenalty: state.scarcityPenalty + getOpportunityCost({
+            candidate,
+            vacancy: reference,
+            remainingVacancies: orderedReferences.slice(processedCount + 1),
+            initialEligibleByVacancy,
+            employeesById
+          }),
+          competencyTotal: state.competencyTotal + candidate.competencyStars,
+          targetDeviation: getTargetDeviation(childInput)
+        })
+        diagnostics.exploredNodes += 1
+      }
+
+      if (diagnostics.exploredNodes < maxNodes) {
+        nextBeam.push({
+          ...state,
+          unfilled: [...state.unfilled, makeUnfilled({
+            reference,
+            evaluation,
+            reasonCode: eligibleCandidates.length > 0
+              ? SOLVER_REASON_CODES.GLOBAL_OPTIMUM
+              : SOLVER_REASON_CODES.NO_ELIGIBLE_CANDIDATE
+          })]
+        })
+        diagnostics.exploredNodes += 1
+      }
+      if (diagnostics.exploredNodes >= maxNodes) break
+    }
+
+    if (nextBeam.length === 0) {
+      diagnostics.searchLimitReached = true
+      break
+    }
+    nextBeam.sort(compareStates)
+    diagnostics.prunedStates += Math.max(0, nextBeam.length - beamWidth)
+    beam = nextBeam.slice(0, beamWidth)
+    processedCount += 1
+    if (
+      diagnostics.exploredNodes >= maxNodes &&
+      processedCount < orderedReferences.length
+    ) {
+      diagnostics.searchLimitReached = true
+      break
+    }
+  }
+
+  const remainingReferences = orderedReferences.slice(processedCount)
+  const completeStates = beam.map(state => finalizeState({
+    state,
+    remainingReferences
+  })).sort(compareStates)
+  const best = completeStates[0] || finalizeState({
+    state: {
+      assignments: [],
+      unfilled: [],
+      filledCount: 0,
+      reserveAssignments: 0,
+      preferencePenalty: 0,
+      profilePenalty: 0,
+      scarcityPenalty: 0,
+      competencyTotal: 0,
+      targetDeviation: 0
+    },
+    remainingReferences: orderedReferences
+  })
+  const finalInput = inputForState(baseInput, best)
+  const resolvedUnfilled = best.unfilled.map(item => {
+    if (item.reasonCode === SOLVER_REASON_CODES.SEARCH_LIMIT_REACHED) {
+      return item
+    }
+    const evaluation = evaluateVacancyCandidates(finalInput, item)
+    const hasEligibleCandidate = evaluation.candidates.some(candidate => (
+      candidate.eligible
+    ))
+    return makeUnfilled({
+      reference: item,
+      evaluation,
+      reasonCode: hasEligibleCandidate
+        ? SOLVER_REASON_CODES.GLOBAL_OPTIMUM
+        : SOLVER_REASON_CODES.NO_ELIGIBLE_CANDIDATE
+    })
+  })
+  const contextWarnings = getGeneratorContinuityWarnings(finalInput)
+  const limitations = uniqueLimitations([
+    ...getGeneratorEvaluationLimitations(finalInput),
+    ...getIncompleteTargetLimitations(finalInput)
+  ]).sort((first, second) => (
+    compareText(first.code, second.code) ||
+    compareText(first.employeeId, second.employeeId) ||
+    compareText(first.profileId, second.profileId)
+  ))
+  const employeeSummaries = buildEmployeeSummaries(finalInput).map(summary => ({
+    ...summary,
+    suggestionPenalty: roundHours(best.assignments
+      .filter(item => item.employeeId === summary.employeeId)
+      .flatMap(item => item.warnings)
+      .reduce((sum, warning) => sum + Number(warning.penalty || 0), 0))
+  }))
+  const unfilledCount = resolvedUnfilled.length
+  const status = unfilledCount === 0 && !diagnostics.searchLimitReached
+    ? SOLVER_STATUSES.COMPLETE
+    : !diagnostics.searchLimitReached &&
+      best.assignments.length === 0 && orderedReferences.length > 0
+      ? SOLVER_STATUSES.INFEASIBLE
+      : SOLVER_STATUSES.PARTIAL
+
+  diagnostics.suggestionPenalty = roundHours(
+    best.preferencePenalty + best.profilePenalty
+  )
+  diagnostics.tieBreakTrace = [{
+    filledVacancies: best.filledCount,
+    reserveAssignments: best.reserveAssignments,
+    preferencePenalty: best.preferencePenalty,
+    rareCompetencyPenalty: best.scarcityPenalty,
+    competencyTotal: best.competencyTotal,
+    targetDeviationHours: best.targetDeviation,
+    profilePenalty: best.profilePenalty,
+    stableKey: stateTieKey(best)
+  }]
+
+  return {
+    contractVersion: normalizedInput.contractVersion,
+    engineVersion: SOLVER_ENGINE_VERSION,
+    sourceScheduleId: normalizedInput.schedule.id || null,
+    sourceWorkingRevision: normalizedInput.schedule.workingRevision ?? null,
+    status,
+    assignments: clonePlain(best.assignments).sort((first, second) => (
+      compareReferences(first, second)
+    )),
+    protectedAssignments: getProtectedAssignments(normalizedInput),
+    unfilled: clonePlain(resolvedUnfilled).sort(compareReferences),
+    warnings: [
+      ...clonePlain(contextWarnings),
+      ...best.assignments.flatMap(item => clonePlain(item.warnings))
+    ],
+    limitations: clonePlain(limitations),
+    employeeSummaries: clonePlain(employeeSummaries),
+    diagnostics: clonePlain(diagnostics)
+  }
+}
