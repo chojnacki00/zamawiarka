@@ -156,9 +156,8 @@ Po ręcznym obsadzeniu `employeeId` i `employeeNameSnapshot` są wypełnione,
 tworzy jeszcze automatycznych przypisań. Ręczna zmiana dodatkowa ma
 `origin: "MANUAL_EXTRA"` i `assignmentSource: "MANUAL"`.
 
-**Rozbieżność.** `canGeneratorModifyShift()` dopuszcza obecnie wyłącznie
-pusty zwykły wakat. Nie dopuszcza istniejącego `AUTO`, choć przyjęty model
-wymaga jego przeliczania.
+**Fakt.** `canGeneratorModifyShift()` dopuszcza pusty zwykły wakat oraz
+istniejący przydział `AUTO`. Nadal chroni `MANUAL` oraz `MANUAL_EXTRA`.
 
 ### Model zapotrzebowania
 
@@ -465,7 +464,7 @@ Zasady walidacji adaptera:
 - puste wakaty oraz istniejące `AUTO` tworzą przestrzeń decyzyjną;
 - brak ciągłej historii musi być jawny i nie może być zastąpiony zerami.
 
-## Proponowany kontrakt wyniku
+## Kontrakt wyniku globalnego solvera
 
 ```js
 {
@@ -507,6 +506,56 @@ Zasady walidacji adaptera:
   }
 }
 ```
+
+**Fakt.** Publicznym punktem wejścia jest
+`generateScheduleProposal(input)`. Zwraca również chronione przydziały
+`protectedAssignments`, zbiorcze `warnings`, jawne `limitations` oraz
+diagnostykę ograniczonego wyszukiwania. Nie modyfikuje przekazanego wejścia.
+
+## Zaimplementowane wyszukiwanie globalne
+
+**Fakt.** Pierwsza wersja używa deterministycznego beam search z
+alternatywnymi stanami wcześniejszych decyzji. Wakaty są najpierw porządkowane
+według liczby dopuszczalnych kandydatów, a następnie stabilnie według daty,
+godzin, stanowiska i ID. Kandydat jest przy każdej decyzji ponownie oceniany
+przez wspólny evaluator z uwzględnieniem przydziałów już obecnych w badanym
+stanie.
+
+Porównanie stanów jest leksykograficzne:
+
+1. większa liczba obsadzonych wakatów;
+2. mniejsza kara za prośby o wolne i pozostałe preferencje;
+3. mniejsze wykorzystanie rzadkiej kompetencji w miejscu, w którym istnieją
+   bezpieczniejsze alternatywy;
+4. większa kompetencja na konkretnym stanowisku;
+5. mniejsze odchylenie od celu godzinowego, ale tylko przy kompletnych danych
+   obejmujących całą granicę celu;
+6. mniejsza kara za profilowe sugestie obciążenia i weekendów;
+7. stabilny klucz z daty, ID zmiany i ID pracownika.
+
+`engine.maxNodes` i `engine.beamWidth` pozwalają ograniczyć wyszukiwanie.
+Domyślne wartości to odpowiednio 25 000 rozwiniętych stanów i wiązka 128
+stanów. Po osiągnięciu limitu solver zwraca najlepszy znaleziony poprawny
+wariant, oznacza pozostałe wakaty kodem `SEARCH_LIMIT_REACHED` i ustawia
+`diagnostics.searchLimitReached`.
+
+Godziny są podsumowywane osobno dla każdego pracownika i jego granic okresu
+rozliczeniowego. Jeżeli wejście nie pokrywa pełnej granicy potrzebnej do oceny
+celu, solver nie dopowiada brakujących godzin i zwraca ograniczenie
+`TARGET_HOURS_DATA_INCOMPLETE`.
+
+### Ograniczenia pierwszej wersji
+
+- beam search jest algorytmem ograniczonym, więc po osiągnięciu limitu nie
+  deklaruje matematycznego optimum;
+- solver nie optymalizuje kosztów finansowych;
+- nie rozmieszcza przerw wewnątrz zmiany i zwraca istniejące ograniczenie,
+  gdy taka reguła wymaga danych, których zmiana nie zawiera;
+- jakość kryteriów zależnych od historii jest ograniczona do historii
+  przekazanej w wejściu; brak ciągłości pozostaje jednym zbiorczym
+  ostrzeżeniem;
+- wynik istnieje wyłącznie w pamięci; zapis, kontrola rewizji, publikowanie i
+  akceptacja propozycji nie należą do tego etapu.
 
 Silnik nie zwraca Firestore Timestamp ani instrukcji publikacji. Adapter
 zapisu powinien przed zastosowaniem sprawdzić `sourceWorkingRevision`, aby

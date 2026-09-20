@@ -49,7 +49,9 @@ export const isEmptyRegularVacancy = shift => (
 )
 
 export const canGeneratorModifyShift = shift => (
-  isEmptyRegularVacancy(shift)
+  isEmptyRegularVacancy(shift) || (
+    !isExtraShift(shift) && isAutomaticAssignment(shift)
+  )
 )
 
 export const createEmptyRegularVacancy = shift => ({

@@ -149,7 +149,7 @@ test('generator może obsadzić wyłącznie pusty zwykły wakat', () => {
   assert.equal(canGeneratorModifyShift(extra), false)
 })
 
-test('przypisanie AUTO jest rozpoznawane bez uruchamiania generatora', () => {
+test('przypisanie AUTO jest rozpoznawane i może zostać przeliczone', () => {
   const shift = {
     ...vacancy(),
     employeeId: 'employee-1',
@@ -158,7 +158,7 @@ test('przypisanie AUTO jest rozpoznawane bez uruchamiania generatora', () => {
   }
   assert.equal(isAutomaticAssignment(shift), true)
   assert.equal(isManualAssignment(shift), false)
-  assert.equal(canGeneratorModifyShift(shift), false)
+  assert.equal(canGeneratorModifyShift(shift), true)
 })
 
 test('ręczne, automatyczne i dodatkowe zmiany wchodzą do sumy godzin', () => {

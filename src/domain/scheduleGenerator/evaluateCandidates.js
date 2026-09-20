@@ -396,7 +396,7 @@ const evaluateCandidate = ({ input, employee, shift }) => {
   }
 }
 
-const getContinuityWarning = input => {
+export const getGeneratorContinuityWarnings = input => {
   if (input.history.isContinuous) return []
   const sampleRules = input.employees
     .map(employee => employee.effectiveEmploymentRules)
@@ -416,7 +416,7 @@ const getContinuityWarning = input => {
   })]
 }
 
-const getEvaluationLimitations = input => {
+export const getGeneratorEvaluationLimitations = input => {
   const limitations = []
   input.employees.forEach(employee => {
     const rules = employee.effectiveEmploymentRules
@@ -461,7 +461,8 @@ const getEvaluationLimitations = input => {
     if (
       rules.targetHours?.applies &&
       ['month', 'settlementPeriod'].includes(rules.targetHours.unit) &&
-      input.generatorSettings.profileRules.targetHours.mode !== 'off'
+      input.generatorSettings.profileRules.targetHours.mode !== 'off' &&
+      (!settlementPeriod || settlementPeriod.periods.length === 0)
     ) {
       limitations.push({
         code: LIMITATION_CODES.PERIOD_TARGET_BOUNDARY_UNRESOLVED,
@@ -504,8 +505,8 @@ export const evaluateVacancyCandidates = (rawInput, vacancyReference) => {
         employeeId: shift.employeeId,
         assignmentSource: shift.assignmentSource
       },
-      contextWarnings: getContinuityWarning(input),
-      limitations: getEvaluationLimitations(input),
+      contextWarnings: getGeneratorContinuityWarnings(input),
+      limitations: getGeneratorEvaluationLimitations(input),
       candidates: []
     }
   }
@@ -513,8 +514,8 @@ export const evaluateVacancyCandidates = (rawInput, vacancyReference) => {
   return {
     status: VACANCY_STATUSES.EVALUATED,
     vacancy: { dayId: day.id, date: day.date, shiftId: shift.id },
-    contextWarnings: getContinuityWarning(input),
-    limitations: getEvaluationLimitations(input),
+    contextWarnings: getGeneratorContinuityWarnings(input),
+    limitations: getGeneratorEvaluationLimitations(input),
     candidates: input.employees.map(employee => evaluateCandidate({
       input,
       employee,
