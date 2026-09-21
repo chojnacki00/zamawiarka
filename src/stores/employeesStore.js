@@ -5,32 +5,9 @@ import { db } from '../firebase.js'
 import { useAuthorizationStore } from './authorizationStore.js'
 import { isRestaurantContextCurrent } from '../utils/restaurantDataContext.js'
 import {
-  normalizeCompensation,
-  normalizePositionAssignments
-} from '../utils/employeeAssignments.js'
-
-const normalizeEmployee = (employee, id = null) => ({
-  id: id || employee?.id || null,
-  imie: String(employee?.imie || '').trim(),
-  nazwisko: String(employee?.nazwisko || '').trim(),
-  telefon: String(employee?.telefon || '').trim(),
-  email: String(employee?.email || '').trim(),
-  pin: String(employee?.pin || '').trim(),
-  aktywny: employee?.aktywny !== false,
-  archived: employee?.archived === true,
-  archivedAt: employee?.archivedAt || null,
-  employmentProfileId: employee?.employmentProfileId || null,
-  employmentPercentage: Math.min(200, Math.max(5, Number(employee?.employmentPercentage) || 100)),
-  employeeGroupIds: [...new Set(
-    (Array.isArray(employee?.employeeGroupIds) ? employee.employeeGroupIds : [])
-      .map(groupId => String(groupId || '').trim())
-      .filter(Boolean)
-  )],
-  compensation: normalizeCompensation(employee),
-  positionAssignments: normalizePositionAssignments(employee?.positionAssignments),
-  permissionProfileId: employee?.permissionProfileId || null,
-  schemaVersion: 3
-})
+  normalizeEmployeeData,
+  replaceEmployeeInList
+} from '../utils/employeeDictionaryReferences.js'
 
 export const useEmployeesStore = defineStore('employees', () => {
   const employees = ref([])
@@ -64,9 +41,10 @@ export const useEmployeesStore = defineStore('employees', () => {
             }
             return
           }
-          employees.value = snapshot.docs.map(employeeSnapshot => normalizeEmployee(
+          employees.value = snapshot.docs.map(employeeSnapshot => normalizeEmployeeData(
             employeeSnapshot.data(),
-            employeeSnapshot.id
+            employeeSnapshot.id,
+            { includeDictionaryReferences: true }
           ))
           if (firstSnapshot) {
             firstSnapshot = false
@@ -95,7 +73,7 @@ export const useEmployeesStore = defineStore('employees', () => {
     if (!uid) return null
     try {
       const employeeRef = doc(collection(db, 'users', uid, 'employees'))
-      const normalizedEmployee = normalizeEmployee(employeeData, employeeRef.id)
+      const normalizedEmployee = normalizeEmployeeData(employeeData, employeeRef.id)
       const storedEmployee = {
         ...normalizedEmployee,
         id: employeeRef.id,
@@ -103,8 +81,12 @@ export const useEmployeesStore = defineStore('employees', () => {
         updatedAt: serverTimestamp()
       }
       await setDoc(employeeRef, storedEmployee)
-      const newEmployee = { ...normalizedEmployee, id: employeeRef.id }
-      if (!unsubscribeEmployees && !employees.value.some(employee => employee.id === newEmployee.id)) employees.value.push(newEmployee)
+      const newEmployee = normalizeEmployeeData(
+        normalizedEmployee,
+        employeeRef.id,
+        { includeDictionaryReferences: true }
+      )
+      employees.value = replaceEmployeeInList(employees.value, newEmployee)
       return newEmployee
     } catch (error) { throw error }
   }
@@ -116,7 +98,7 @@ export const useEmployeesStore = defineStore('employees', () => {
     try {
       const employeeRef = doc(db, 'users', uid, 'employees', empId)
       const currentSnapshot = await getDoc(employeeRef)
-      const normalizedEmployee = normalizeEmployee(updatedData, empId)
+      const normalizedEmployee = normalizeEmployeeData(updatedData, empId)
       const wasActive = currentSnapshot.data()?.aktywny !== false
       if (wasActive !== normalizedEmployee.aktywny) {
         const { useAccountSessionStore } = await import('./accountSessionStore.js')
@@ -131,10 +113,14 @@ export const useEmployeesStore = defineStore('employees', () => {
         createdAt: currentSnapshot.data()?.createdAt || serverTimestamp(),
         updatedAt: serverTimestamp()
       }, { merge: false })
-      if (!unsubscribeEmployees) {
-        const index = employees.value.findIndex(e => e.id === empId)
-        if (index !== -1) employees.value[index] = normalizedEmployee
-      }
+      employees.value = replaceEmployeeInList(
+        employees.value,
+        normalizeEmployeeData(
+          normalizedEmployee,
+          empId,
+          { includeDictionaryReferences: true }
+        )
+      )
     } catch (error) { throw error }
   }
 

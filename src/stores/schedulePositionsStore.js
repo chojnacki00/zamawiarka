@@ -7,6 +7,9 @@ import { isRestaurantContextCurrent } from '../utils/restaurantDataContext.js'
 import {
   normalizeSchedulePositionColor
 } from '../utils/schedulePositionColors.js'
+import {
+  assertDictionaryCanBeDeleted
+} from '../utils/employeeDictionaryReferences.js'
 
 export const useSchedulePositionsStore = defineStore('schedulePositions', () => {
   const positions = ref([])
@@ -121,8 +124,9 @@ export const useSchedulePositionsStore = defineStore('schedulePositions', () => 
     } catch (error) { throw error }
   }
 
-  const deletePosition = async (positionId) => {
+  const deletePosition = async (positionId, verifiedUsage = null) => {
     useAuthorizationStore().requirePermission('can_manage_roles')
+    assertDictionaryCanBeDeleted(verifiedUsage)
     const uid = await getUid()
     if (!uid) return
     try {

@@ -205,7 +205,7 @@
 
 <script setup>
 import { computed, nextTick, onMounted, onUnmounted, ref } from 'vue'
-import { useRouter } from 'vue-router'
+import { useRoute, useRouter } from 'vue-router'
 import { doc, serverTimestamp, setDoc } from 'firebase/firestore'
 import QRCode from 'qrcode'
 import { db } from '../firebase.js'
@@ -227,11 +227,16 @@ import {
   normalizeMoneyValue
 } from '../utils/employeeAssignments.js'
 import {
+  getEmployeeDictionaryFormValues,
+  isRemovedEmployeeRecord
+} from '../utils/employeeDictionaryReferences.js'
+import {
   getScaledEmploymentProfile,
   roundHours
 } from '../utils/employmentRules.js'
 
 const router = useRouter()
+const route = useRoute()
 const accountSessionStore = useAccountSessionStore()
 const employeeAuthStore = useEmployeeAuthStore()
 const authorizationStore = useAuthorizationStore()
@@ -377,6 +382,17 @@ const scaledEmploymentSummary = computed(() => {
 
 onMounted(async () => {
   await Promise.all([employeesStore.fetchEmployees(), positionsStore.fetchPositions(), groupsStore.fetchGroups(), permissionProfilesStore.fetchProfiles(), employmentProfilesStore.fetchProfiles()])
+  const requestedEmployeeId = typeof route.query.employeeId === 'string'
+    ? route.query.employeeId.trim()
+    : ''
+  if (requestedEmployeeId) {
+    const requestedEmployee = employeesStore.employees.find(
+      employee => employee.id === requestedEmployeeId
+    )
+    if (requestedEmployee && !isRemovedEmployeeRecord(requestedEmployee)) {
+      openForm(requestedEmployee)
+    }
+  }
   void accountSessionStore.cleanupCurrentRestaurantTemporaryData()
     .then(result => {
       const failures = getCleanupFailureDetails(result)
@@ -475,6 +491,13 @@ const openForm = (employee = null) => {
   stopEmployeeDevicesSubscription()
   clearActionFeedback()
   editingEmployeeId.value = employee?.id || null
+  const dictionaryValues = employee
+    ? getEmployeeDictionaryFormValues({
+        employee,
+        positions: positionsStore.positions,
+        groups: groupsStore.groups
+      })
+    : null
   form.value = employee
     ? {
         ...createEmptyForm(),
@@ -483,8 +506,8 @@ const openForm = (employee = null) => {
           ...createEmptyForm().compensation,
           ...employee.compensation
         },
-        employeeGroupIds: [...employee.employeeGroupIds],
-        positionAssignments: employee.positionAssignments.map(
+        employeeGroupIds: dictionaryValues.employeeGroupIds,
+        positionAssignments: dictionaryValues.positionAssignments.map(
           assignment => ({ ...assignment })
         )
       }
