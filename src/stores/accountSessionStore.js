@@ -3,6 +3,7 @@ import { defineStore } from 'pinia'
 import {
   collection,
   collectionGroup,
+  deleteField,
   deleteDoc,
   doc,
   getDoc,
@@ -71,6 +72,9 @@ import {
   createDeviceRemovalCoordinator,
   runDeviceRemovalReaction
 } from '../utils/deviceRemovalReaction.js'
+import {
+  buildRemovedEmployeeDictionaryCleanup
+} from '../utils/employeeDictionaryReferences.js'
 const ACTIVE_RESTAURANT_KEY = 'gm_active_restaurant_id'
 const INVITATION_LIFETIME_DAYS = 7
 
@@ -1761,6 +1765,10 @@ export const useAccountSessionStore = defineStore(
       if (archive) {
         employeeUpdate.archived = true
         employeeUpdate.archivedAt = serverTimestamp()
+        Object.assign(
+          employeeUpdate,
+          buildRemovedEmployeeDictionaryCleanup(deleteField())
+        )
       } else if (active === true) {
         employeeUpdate.archived = false
         employeeUpdate.archivedAt = null

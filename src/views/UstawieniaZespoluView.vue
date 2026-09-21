@@ -227,7 +227,8 @@ import {
   normalizeMoneyValue
 } from '../utils/employeeAssignments.js'
 import {
-  getEmployeeDictionaryFormValues
+  getEmployeeDictionaryFormValues,
+  isRemovedEmployeeRecord
 } from '../utils/employeeDictionaryReferences.js'
 import {
   getScaledEmploymentProfile,
@@ -388,7 +389,9 @@ onMounted(async () => {
     const requestedEmployee = employeesStore.employees.find(
       employee => employee.id === requestedEmployeeId
     )
-    if (requestedEmployee) openForm(requestedEmployee)
+    if (requestedEmployee && !isRemovedEmployeeRecord(requestedEmployee)) {
+      openForm(requestedEmployee)
+    }
   }
   void accountSessionStore.cleanupCurrentRestaurantTemporaryData()
     .then(result => {

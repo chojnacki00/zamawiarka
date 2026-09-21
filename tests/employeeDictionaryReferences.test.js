@@ -3,6 +3,7 @@ import assert from 'node:assert/strict'
 import { readFile } from 'node:fs/promises'
 import {
   assertDictionaryCanBeDeleted,
+  buildRemovedEmployeeDictionaryCleanup,
   findGroupUsage,
   findPositionUsage,
   getEmployeeDictionaryFormValues,
@@ -37,7 +38,7 @@ test('starsze główne stanowisko blokuje usunięcie', () => {
   assert.match(usage.employees[0].dependencyLabels[0], /stanowiska głównego/i)
 })
 
-test('aktualna dodatkowa kompetencja blokuje usunięcie', () => {
+test('aktywny pracownik z aktualną kompetencją blokuje usunięcie stanowiska', () => {
   const usage = findPositionUsage({
     position: pizzer,
     employees: [employee({
@@ -60,24 +61,41 @@ test('starszy obiekt kompetencje jest wykrywany', () => {
   assert.match(usage.employees[0].dependencyLabels.join(' '), /Starsza kompetencja 5★/)
 })
 
-test('nieaktywny i archiwalny pracownik pozostają widoczną zależnością', () => {
-  const inactiveUsage = findPositionUsage({
+test('nieaktywny pracownik pozostaje bieżącą zależnością stanowiska', () => {
+  const usage = findPositionUsage({
     position: pizzer,
     employees: [employee({
       aktywny: false,
       positionAssignments: [{ positionId: pizzer.id, competencyStars: 3 }]
     })]
   })
-  const archivedUsage = findPositionUsage({
+  assert.equal(usage.employeeCount, 1)
+  assert.equal(usage.employees[0].statusLabel, 'Nieaktywny')
+  assert.equal(usage.employees[0].visibleInTeam, true)
+})
+
+test('usunięty pracownik z positionAssignments nie blokuje stanowiska', () => {
+  const usage = findPositionUsage({
     position: pizzer,
     employees: [employee({
       archived: true,
       positionAssignments: [{ positionId: pizzer.id, competencyStars: 3 }]
     })]
   })
-  assert.equal(inactiveUsage.employees[0].statusLabel, 'Nieaktywny')
-  assert.equal(archivedUsage.employees[0].visibleInTeam, false)
-  assert.match(archivedUsage.employees[0].statusLabel, /Archiwalny/)
+  assert.equal(usage.isUsed, false)
+  assert.equal(usage.employeeCount, 0)
+})
+
+test('usunięty pracownik ze starszą kompetencją 5★ nie blokuje stanowiska', () => {
+  const usage = findPositionUsage({
+    position: pizzer,
+    employees: [employee({
+      archived: true,
+      kompetencje: { [pizzer.id]: 5 }
+    })]
+  })
+  assert.equal(usage.isUsed, false)
+  assert.deepEqual(usage.employees, [])
 })
 
 test('nieużywaną grupę można usunąć', () => {
@@ -95,6 +113,30 @@ test('aktualne przypisanie grupy blokuje usunięcie', () => {
   assert.deepEqual(usage.employees[0].dependencyLabels, [
     'Przypisanie do grupy'
   ])
+})
+
+test('nieaktywny pracownik blokuje używaną grupę', () => {
+  const usage = findGroupUsage({
+    group: kitchen,
+    employees: [employee({
+      aktywny: false,
+      employeeGroupIds: [kitchen.id]
+    })]
+  })
+  assert.equal(usage.isUsed, true)
+  assert.equal(usage.employees[0].statusLabel, 'Nieaktywny')
+})
+
+test('usunięty pracownik ze starym employeeGroupIds nie blokuje grupy', () => {
+  const usage = findGroupUsage({
+    group: kitchen,
+    employees: [employee({
+      archived: true,
+      employeeGroupIds: [kitchen.id]
+    })]
+  })
+  assert.equal(usage.isUsed, false)
+  assert.equal(usage.employeeCount, 0)
 })
 
 test('starsze pole grupy jako obiekt albo nazwa jest wykrywane', () => {
@@ -164,6 +206,41 @@ test('zapis po świadomym usunięciu przypisań nie odtwarza pól starszego sche
   assert.equal('dictionaryReferences' in normalized, false)
 })
 
+test('przyszłe usunięcie pracownika czyści bieżące i starsze przypisania słowników', () => {
+  const deletedField = Symbol('delete-field')
+  const cleanup = buildRemovedEmployeeDictionaryCleanup(deletedField)
+  const legacyFields = [
+    'kompetencje',
+    'positionId',
+    'primaryPositionId',
+    'stanowiskoId',
+    'stanowisko',
+    'roleId',
+    'positionIds',
+    'additionalPositionIds',
+    'additionalRoles',
+    'positions',
+    'stanowiska',
+    'employeeGroupId',
+    'groupId',
+    'grupaId',
+    'group',
+    'grupa',
+    'groupIds',
+    'groups',
+    'employeeGroups',
+    'grupy'
+  ]
+
+  assert.deepEqual(cleanup.positionAssignments, [])
+  assert.deepEqual(cleanup.employeeGroupIds, [])
+  legacyFields.forEach(field => assert.equal(cleanup[field], deletedField))
+  assert.deepEqual(
+    Object.keys(cleanup).sort(),
+    ['positionAssignments', 'employeeGroupIds', ...legacyFields].sort()
+  )
+})
+
 test('lokalny store może natychmiast zastąpić pracownika po zapisie', () => {
   const before = [employee({ employeeGroupIds: [kitchen.id] })]
   const after = replaceEmployeeInList(before, employee({ employeeGroupIds: [] }))
@@ -224,6 +301,9 @@ test('widoki i store używają wspólnej analizy oraz wymagają zweryfikowanego 
   assert.match(groupView, /openBlockingEmployee\(employee\.employeeId\)/)
   assert.match(teamView, /route\.query\.employeeId/)
   assert.match(teamView, /openForm\(requestedEmployee\)/)
+  assert.match(teamView, /!isRemovedEmployeeRecord\(requestedEmployee\)/)
+  assert.doesNotMatch(positionView, /Archiwalny|ukryty na liście zespołu/i)
+  assert.doesNotMatch(groupView, /Archiwalny|ukryty na liście zespołu/i)
   assert.match(positionStore, /deletePosition = async \(positionId, verifiedUsage = null\)/)
   assert.match(groupStore, /deleteGroup = async \(groupId, verifiedUsage = null\)/)
   assert.match(positionStore, /assertDictionaryCanBeDeleted\(verifiedUsage\)/)

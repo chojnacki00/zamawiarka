@@ -75,7 +75,7 @@ test('ponowne włączenie nie przywraca urządzeń ani zaproszeń', async () => 
   assert.doesNotMatch(activeBranch, /createInvitation|deviceSessions|status:\s*'active'/)
 })
 
-test('usunięcie z zespołu archiwizuje dokument pracownika', async () => {
+test('usunięcie z zespołu pozostawia techniczny rekord i czyści przypisania słowników', async () => {
   const [accountSource, employeeSource] = await Promise.all([
     readSource('src/stores/accountSessionStore.js'),
     readSource('src/stores/employeesStore.js')
@@ -91,11 +91,12 @@ test('usunięcie z zespołu archiwizuje dokument pracownika', async () => {
 
   assert.match(archive, /active:\s*false/)
   assert.match(archive, /archive:\s*true/)
+  assert.match(accountSource, /buildRemovedEmployeeDictionaryCleanup\(deleteField\(\)\)/)
   assert.match(removal, /archiveEmployeeFromTeam/)
   assert.doesNotMatch(removal, /cleanupEmployeeReferences|deleteDoc/)
 })
 
-test('archiwalny pracownik znika tylko z aktywnej listy zespołu', async () => {
+test('usunięty pracownik znika z listy, a nieaktywny pozostaje wyszarzony', async () => {
   const [viewSource, employeeSource, employeeDataSource] = await Promise.all([
     readSource('src/views/UstawieniaZespoluView.vue'),
     readSource('src/stores/employeesStore.js'),
@@ -109,6 +110,8 @@ test('archiwalny pracownik znika tylko z aktywnej listy zespołu', async () => {
   assert.match(filtered, /employee\.archived !== true/)
   assert.match(employeeSource, /normalizeEmployeeData/)
   assert.match(employeeDataSource, /archived:\s*employee\?\.archived === true/)
+  assert.match(viewSource, /inactive:\s*employee\.aktywny === false/)
+  assert.match(viewSource, /employee\.aktywny === false \? 'Nieaktywny' : 'Aktywny'/)
 })
 
 test('stare grafiki i dyspozycje nie są usuwane przy archiwizacji', async () => {

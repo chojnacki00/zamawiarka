@@ -8,6 +8,45 @@ const normalizeText = value => String(value ?? '').trim()
 const normalizeComparableText = value => normalizeText(value)
   .toLocaleLowerCase('pl')
 
+const LEGACY_POSITION_FIELDS = [
+  'kompetencje',
+  'positionId',
+  'primaryPositionId',
+  'stanowiskoId',
+  'stanowisko',
+  'roleId',
+  'positionIds',
+  'additionalPositionIds',
+  'additionalRoles',
+  'positions',
+  'stanowiska'
+]
+
+const LEGACY_GROUP_FIELDS = [
+  'employeeGroupId',
+  'groupId',
+  'grupaId',
+  'group',
+  'grupa',
+  'groupIds',
+  'groups',
+  'employeeGroups',
+  'grupy'
+]
+
+export const isRemovedEmployeeRecord = employee => (
+  employee?.archived === true
+)
+
+export const buildRemovedEmployeeDictionaryCleanup = deleteValue => ({
+  positionAssignments: [],
+  employeeGroupIds: [],
+  ...Object.fromEntries(
+    [...LEGACY_POSITION_FIELDS, ...LEGACY_GROUP_FIELDS]
+      .map(field => [field, deleteValue])
+  )
+})
+
 const clampStars = value => {
   const stars = Number(value)
   return Number.isFinite(stars)
@@ -295,25 +334,6 @@ export const getEmployeeDictionaryFormValues = ({
 }
 
 const getEmployeeStatus = employee => {
-  if (employee?.archived === true) {
-    return {
-      key: 'archived',
-      label: 'Archiwalny — ukryty na liście zespołu',
-      visibleInTeam: false
-    }
-  }
-  if (
-    employee?.hidden === true ||
-    employee?.ukryty === true ||
-    employee?.deleted === true ||
-    employee?.deletedAt
-  ) {
-    return {
-      key: 'hidden',
-      label: 'Ukryty',
-      visibleInTeam: false
-    }
-  }
   if (
     employee?.status === 'blocked' ||
     employee?.blocked === true
@@ -376,6 +396,7 @@ export const findPositionUsage = ({
   demandModels = []
 }) => {
   const employeeUsage = employees.flatMap(employee => {
+    if (isRemovedEmployeeRecord(employee)) return []
     const matches = getDictionaryReferences(employee).positions
       .filter(reference => referenceMatches(
         reference,
@@ -419,6 +440,7 @@ export const findPositionUsage = ({
 
 export const findGroupUsage = ({ group, employees = [] }) => {
   const employeeUsage = employees.flatMap(employee => {
+    if (isRemovedEmployeeRecord(employee)) return []
     const matches = getDictionaryReferences(employee).groups
       .filter(reference => referenceMatches(
         reference,
