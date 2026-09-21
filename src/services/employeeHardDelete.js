@@ -11,11 +11,7 @@ import {
   writeBatch
 } from 'firebase/firestore'
 import { db } from '../firebase.js'
-import { getEmployeeFullName } from '../utils/employeeAssignments.js'
-import {
-  removeEmployeeCurrentData,
-  secureEmployeeScheduleHistory
-} from '../utils/employeeDataCleanup.js'
+import { removeEmployeeCurrentData } from '../utils/employeeDataCleanup.js'
 
 const BATCH_SIZE = 400
 
@@ -225,10 +221,6 @@ export const hardDeleteEmployeeFromRestaurant = async ({
       employeeId: normalizedEmployeeId
     })
   ])
-  const employeeName = employeeSnapshot.exists()
-    ? getEmployeeFullName(employeeSnapshot.data())
-    : null
-
   return runEmployeeHardDeletePlan([
     ['blocked', () => blockEmployeeDeletion({
       firestore,
@@ -237,12 +229,6 @@ export const hardDeleteEmployeeFromRestaurant = async ({
       membershipSnapshot,
       restaurantId: normalizedRestaurantId,
       employeeId: normalizedEmployeeId
-    })],
-    ['history', () => secureEmployeeScheduleHistory({
-      firestore,
-      restaurantId: normalizedRestaurantId,
-      employeeId: normalizedEmployeeId,
-      employeeName
     })],
     ['removedDevices', () => removeMembershipSessions({
       firestore,

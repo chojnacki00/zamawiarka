@@ -91,7 +91,7 @@ test('usunięcie pracownika uruchamia fizyczne usunięcie profilu', async () => 
 
   assert.match(removalFlow, /hardDeleteEmployeeFromRestaurant/)
   assert.match(removalFlow, /can_manage_employees/)
-  assert.match(removalFlow, /can_manage_schedule/)
+  assert.doesNotMatch(removalFlow, /can_manage_schedule/)
   assert.match(removal, /removeEmployeeFromRestaurant/)
   assert.doesNotMatch(accountSource, /archiveEmployeeFromTeam/)
 })
@@ -114,14 +114,14 @@ test('usunięty pracownik znika z listy, a nieaktywny pozostaje wyszarzony', asy
   assert.match(viewSource, /employee\.aktywny === false \? 'Nieaktywny' : 'Aktywny'/)
 })
 
-test('historia grafików jest zabezpieczana przed usunięciem profilu', async () => {
+test('usunięcie profilu nie odczytuje ani nie zmienia grafików', async () => {
   const source = await readSource('src/services/employeeHardDelete.js')
-  const historyIndex = source.indexOf('secureEmployeeScheduleHistory')
-  const profileDeleteIndex = source.lastIndexOf('deleteDoc(employeeRef)')
 
-  assert.ok(historyIndex >= 0)
-  assert.ok(profileDeleteIndex > historyIndex)
   assert.match(source, /removeEmployeeCurrentData/)
+  assert.doesNotMatch(
+    source,
+    /secureEmployeeScheduleHistory|grafik_dni|grafik_opublikowane_dni|grafiki/
+  )
   assert.doesNotMatch(source, /deleteUser|accounts\//)
 })
 

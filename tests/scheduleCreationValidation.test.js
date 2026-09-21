@@ -1,9 +1,11 @@
 import assert from 'node:assert/strict'
+import { readFile } from 'node:fs/promises'
 import test from 'node:test'
 import {
   buildScheduleRangeProblems,
   dateRangesOverlap,
   getMissingDemandModelDates,
+  getMissingDemandModelGuidance,
   getOpenAvailabilityPeriodConflicts,
   getScheduleContinuity,
   getScheduleRangeConflicts,
@@ -299,6 +301,62 @@ test('tylko brak modelu tworzy jedną sekcję z uporządkowaną listą dat', () 
     '12.09.2026',
     '13.09.2026'
   ])
+  assert.equal(
+    result.sections[0].actionLabel,
+    'Przejdź do okresów dyspozycji'
+  )
+})
+
+test('brak okresu kieruje do utworzenia okresu z modelem', () => {
+  const guidance = getMissingDemandModelGuidance({
+    missingDates: ['2026-09-12'],
+    availabilityPeriods: []
+  })
+
+  assert.match(guidance, /nie został przygotowany okres dyspozycji/)
+  assert.match(guidance, /utwórz okres/)
+  assert.match(guidance, /Model określa wymagane stanowiska, godziny oraz liczbę pracowników/)
+})
+
+test('istniejący okres bez modelu kieruje do edycji okresu', () => {
+  const guidance = getMissingDemandModelGuidance({
+    missingDates: ['2026-09-12'],
+    availabilityPeriods: [period({
+      status: 'draft',
+      demandModelId: null
+    })]
+  })
+
+  assert.match(guidance, /istnieje okres dyspozycji/)
+  assert.match(guidance, /edytuj okres/)
+  assert.doesNotMatch(guidance, /utwórz okres dla wskazanego zakresu/)
+})
+
+test('mieszany brak okresu i modelu opisuje obie wymagane czynności', () => {
+  const guidance = getMissingDemandModelGuidance({
+    missingDates: ['2026-09-12', '2026-10-12'],
+    availabilityPeriods: [period({
+      status: 'draft',
+      demandModelId: null
+    })]
+  })
+
+  assert.match(guidance, /Dla części dat/)
+  assert.match(guidance, /utwórz brakujący okres/)
+  assert.match(guidance, /edytuj istniejący/)
+})
+
+test('modal zachowuje listę dat i prowadzi do okresów dyspozycji', async () => {
+  const source = await readFile(
+    new URL('../src/views/grafik/GrafikTworzenieView.vue', import.meta.url),
+    'utf8'
+  )
+
+  assert.match(source, /section\.description/)
+  assert.match(source, /section\.actionLabel/)
+  assert.match(source, /openAvailabilityPeriods/)
+  assert.match(source, /name:\s*'GrafikOkresyDyspozycji'/)
+  assert.match(source, /v-for="item in section\.items"/)
 })
 
 test('otwarty okres i wspólne daty są łączone w jednym wyniku', () => {

@@ -198,11 +198,13 @@ export const useScheduleDraftsStore = defineStore(
       })
       const rangeProblems = buildScheduleRangeProblems({
         missingDates: missingRequiredDataDates,
+        availabilityPeriods,
         openAvailabilityConflicts,
         scheduleConflicts
       })
 
       return {
+        availabilityPeriods,
         missingRequiredDataDates,
         openAvailabilityConflicts,
         scheduleConflicts,

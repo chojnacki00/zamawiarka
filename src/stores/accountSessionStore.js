@@ -1807,11 +1807,6 @@ export const useAccountSessionStore = defineStore(
       if (!hasPermission('can_manage_employees')) {
         throw new Error('Nie masz uprawnienia do usuwania pracowników.')
       }
-      if (!hasPermission('can_manage_schedule')) {
-        throw new Error(
-          'Bezpieczne usunięcie pracownika wymaga także uprawnienia do zarządzania grafikiem.'
-        )
-      }
 
       try {
         return await hardDeleteEmployeeFromRestaurant({
@@ -1819,9 +1814,6 @@ export const useAccountSessionStore = defineStore(
           employeeId
         })
       } catch (removalError) {
-        if (removalError?.code === 'employee-delete/history-name-missing') {
-          throw removalError
-        }
         const error = new Error(
           'Nie udało się dokończyć usuwania pracownika. Dostęp pozostaje zablokowany. Ponów operację.'
         )

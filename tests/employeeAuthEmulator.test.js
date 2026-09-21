@@ -1852,6 +1852,34 @@ test('fizyczne usunięcie pracownika zachowuje historię i inne restauracje', as
         positionId: 'position-1'
       }]
     }],
+    [`users/${restaurantId}/grafik_dni/2026-09-22`, {
+      id: '2026-09-22',
+      date: '2026-09-22',
+      scheduleId: 'schedule-current',
+      workingShifts: [{
+        id: 'working-current',
+        employeeId,
+        employeeNameSnapshot: null,
+        from: '10:00',
+        to: '18:00',
+        positionId: 'position-1'
+      }],
+      publishedShifts: []
+    }],
+    [`users/${restaurantId}/grafik_dni/2026-10-01`, {
+      id: '2026-10-01',
+      date: '2026-10-01',
+      scheduleId: 'schedule-future',
+      workingShifts: [{
+        id: 'working-future',
+        employeeId,
+        employeeNameSnapshot: null,
+        from: '11:00',
+        to: '19:00',
+        positionId: 'position-1'
+      }],
+      publishedShifts: []
+    }],
     [`users/${restaurantId}/grafik_opublikowane_dni/2026-09-01`, {
       id: '2026-09-01',
       date: '2026-09-01',
@@ -1874,6 +1902,17 @@ test('fizyczne usunięcie pracownika zachowuje historię i inne restauracje', as
       updatedAt: now
     }]
   ])
+
+  const schedulePaths = [
+    `users/${restaurantId}/grafiki/schedule-1`,
+    `users/${restaurantId}/grafik_dni/2026-09-01`,
+    `users/${restaurantId}/grafik_dni/2026-09-22`,
+    `users/${restaurantId}/grafik_dni/2026-10-01`,
+    `users/${restaurantId}/grafik_opublikowane_dni/2026-09-01`
+  ]
+  const scheduleDataBeforeRemoval = (
+    await readAsAdmin(schedulePaths)
+  ).map(snapshot => snapshot.data())
 
   const result = await hardDeleteEmployeeFromRestaurant({
     firestore: owner.db,
@@ -1904,34 +1943,13 @@ test('fizyczne usunięcie pracownika zachowuje historię i inne restauracje', as
     `restaurants/${otherRestaurantId}/members/${employee.user.uid}`,
     `users/${otherRestaurantId}/employees/employee-other`,
     'pairing_codes/keep-other',
-    `users/${restaurantId}/grafiki/schedule-1`,
-    `users/${restaurantId}/grafik_dni/2026-09-01`,
-    `users/${restaurantId}/grafik_opublikowane_dni/2026-09-01`
+    ...schedulePaths
   ])
   preservedSnapshots.forEach(snapshot => assert.equal(snapshot.exists(), true))
-  const [, , , , schedule, day, publicDay] = preservedSnapshots
-  assert.equal(schedule.data().createdByEmployeeId, employeeId)
-  assert.equal(schedule.data().createdByEmployeeNameSnapshot, 'Kasia Test')
-  assert.equal(schedule.data().publishedByEmployeeNameSnapshot, 'Kasia Test')
-  assert.equal(schedule.data().lastPublishedByEmployeeNameSnapshot, 'Kasia Test')
-  assert.equal(
-    schedule.data().continuity.warningAcknowledgedByNameSnapshot,
-    'Kasia Test'
-  )
-  assert.equal(day.data().workingShifts[0].employeeId, employeeId)
-  assert.equal(
-    day.data().workingShifts[0].employeeNameSnapshot,
-    'Kasia Test'
-  )
-  assert.equal(
-    day.data().publishedShifts[0].employeeNameSnapshot,
-    'Kasia Test'
-  )
-  assert.equal(publicDay.data().shifts[0].employeeId, employeeId)
-  assert.equal(
-    publicDay.data().shifts[0].employeeNameSnapshot,
-    'Kasia Test'
-  )
+  const scheduleDataAfterRemoval = preservedSnapshots
+    .slice(4)
+    .map(snapshot => snapshot.data())
+  assert.deepEqual(scheduleDataAfterRemoval, scheduleDataBeforeRemoval)
 
   await hardDeleteEmployeeFromRestaurant({
     firestore: owner.db,
@@ -1948,6 +1966,14 @@ test('fizyczne usunięcie pracownika zachowuje historię i inne restauracje', as
     aktywny: true,
     permissionProfileId: null
   }]])
+  assert.notEqual(newEmployeeId, employeeId)
+  const [newEmployeeSnapshot] = await readAsAdmin([
+    `users/${restaurantId}/employees/${newEmployeeId}`
+  ])
+  assert.equal(newEmployeeSnapshot.exists(), true)
+  assert.equal(newEmployeeSnapshot.data().positionAssignments, undefined)
+  assert.equal(newEmployeeSnapshot.data().employeeGroupIds, undefined)
+  assert.equal(newEmployeeSnapshot.data().employmentProfileId, undefined)
   const createdAt = Timestamp.now()
   const invitation = await createIdentityInvitationBundle({
     restaurantId,
@@ -2028,4 +2054,179 @@ test('fizyczne usunięcie działa dla pracownika bez konta', async () => {
     `users/${restaurantId}/employees/${employeeId}`
   ])
   assert.equal(employeeSnapshot.exists(), false)
+})
+
+test('manager zespołu usuwa pracownika bez uprawnienia do grafiku', async () => {
+  const restaurantId = 'restaurant-delete-manager'
+  const managerEmployeeId = 'employee-manager'
+  const targetEmployeeId = 'employee-target'
+  const managerProfileId = 'profile-team-manager'
+  const manager = await createVerifiedClient({
+    email: 'delete-team-manager@example.test'
+  })
+  const managerAuthTime = Number(
+    (await manager.user.getIdTokenResult()).claims.auth_time
+  )
+  const now = Timestamp.now()
+
+  await seed([
+    [`restaurants/${restaurantId}`, {
+      id: restaurantId,
+      name: 'Restauracja managera zespołu',
+      ownerAuthUid: 'owner-delete-manager',
+      status: 'active'
+    }],
+    [`users/${restaurantId}/permissionProfiles/${managerProfileId}`, {
+      nazwa: 'Manager zespołu',
+      uprawnienia: {
+        can_manage_employees: true,
+        can_view_schedule: false,
+        can_manage_schedule: false
+      }
+    }],
+    [`users/${restaurantId}/employees/${managerEmployeeId}`, {
+      id: managerEmployeeId,
+      imie: 'Manager',
+      nazwisko: 'Zespołu',
+      aktywny: true,
+      permissionProfileId: managerProfileId
+    }],
+    [`restaurants/${restaurantId}/members/${manager.user.uid}`, {
+      authUid: manager.user.uid,
+      restaurantId,
+      employeeId: managerEmployeeId,
+      permissionProfileId: managerProfileId,
+      invitationId: 'manager-invitation',
+      role: 'employee',
+      status: 'active',
+      createdAt: now,
+      acceptedAt: now
+    }],
+    [`restaurants/${restaurantId}/members/${manager.user.uid}/deviceSessions/${managerAuthTime}`, {
+      restaurantId,
+      employeeId: managerEmployeeId,
+      authUid: manager.user.uid,
+      authTime: managerAuthTime,
+      status: 'active'
+    }],
+    [`users/${restaurantId}/employees/${targetEmployeeId}`, {
+      id: targetEmployeeId,
+      imie: 'Cel',
+      nazwisko: 'Usunięcia',
+      aktywny: true,
+      permissionProfileId: null
+    }],
+    [`restaurants/${restaurantId}/members/target-auth`, {
+      authUid: 'target-auth',
+      restaurantId,
+      employeeId: targetEmployeeId,
+      permissionProfileId: null,
+      invitationId: 'target-invitation',
+      role: 'employee',
+      status: 'active',
+      createdAt: now,
+      acceptedAt: now
+    }],
+    [`restaurants/${restaurantId}/members/target-auth/deviceSessions/123`, {
+      restaurantId,
+      employeeId: targetEmployeeId,
+      authUid: 'target-auth',
+      authTime: 123,
+      status: 'active'
+    }],
+    [`users/${restaurantId}/grafik_dyspozycyjnosc/${targetEmployeeId}_2026-10-01`, {
+      employeeId: targetEmployeeId,
+      date: '2026-10-01',
+      type: 'full'
+    }]
+  ])
+
+  await hardDeleteEmployeeFromRestaurant({
+    firestore: manager.db,
+    restaurantId,
+    employeeId: targetEmployeeId
+  })
+
+  const removed = await readAsAdmin([
+    `users/${restaurantId}/employees/${targetEmployeeId}`,
+    `restaurants/${restaurantId}/members/target-auth`,
+    `restaurants/${restaurantId}/members/target-auth/deviceSessions/123`,
+    `users/${restaurantId}/grafik_dyspozycyjnosc/${targetEmployeeId}_2026-10-01`
+  ])
+  removed.forEach(snapshot => assert.equal(snapshot.exists(), false))
+})
+
+test('manager bez zarządzania zespołem nie usuwa pracownika', async () => {
+  const restaurantId = 'restaurant-delete-denied'
+  const managerEmployeeId = 'employee-manager-denied'
+  const targetEmployeeId = 'employee-target-denied'
+  const profileId = 'profile-without-team-management'
+  const manager = await createVerifiedClient({
+    email: 'delete-denied-manager@example.test'
+  })
+  const managerAuthTime = Number(
+    (await manager.user.getIdTokenResult()).claims.auth_time
+  )
+  const now = Timestamp.now()
+
+  await seed([
+    [`restaurants/${restaurantId}`, {
+      id: restaurantId,
+      name: 'Restauracja bez uprawnienia',
+      ownerAuthUid: 'owner-delete-denied',
+      status: 'active'
+    }],
+    [`users/${restaurantId}/permissionProfiles/${profileId}`, {
+      nazwa: 'Brak zarządzania zespołem',
+      uprawnienia: {
+        can_view_schedule: true,
+        can_manage_schedule: true,
+        can_manage_employees: false
+      }
+    }],
+    [`users/${restaurantId}/employees/${managerEmployeeId}`, {
+      id: managerEmployeeId,
+      imie: 'Manager',
+      nazwisko: 'Bez uprawnienia',
+      aktywny: true,
+      permissionProfileId: profileId
+    }],
+    [`restaurants/${restaurantId}/members/${manager.user.uid}`, {
+      authUid: manager.user.uid,
+      restaurantId,
+      employeeId: managerEmployeeId,
+      permissionProfileId: profileId,
+      invitationId: 'manager-denied-invitation',
+      role: 'employee',
+      status: 'active',
+      createdAt: now,
+      acceptedAt: now
+    }],
+    [`restaurants/${restaurantId}/members/${manager.user.uid}/deviceSessions/${managerAuthTime}`, {
+      restaurantId,
+      employeeId: managerEmployeeId,
+      authUid: manager.user.uid,
+      authTime: managerAuthTime,
+      status: 'active'
+    }],
+    [`users/${restaurantId}/employees/${targetEmployeeId}`, {
+      id: targetEmployeeId,
+      imie: 'Cel',
+      nazwisko: 'Chroniony',
+      aktywny: true,
+      permissionProfileId: null
+    }]
+  ])
+
+  await assert.rejects(hardDeleteEmployeeFromRestaurant({
+    firestore: manager.db,
+    restaurantId,
+    employeeId: targetEmployeeId
+  }), error => error?.code === 'permission-denied')
+
+  const [target] = await readAsAdmin([
+    `users/${restaurantId}/employees/${targetEmployeeId}`
+  ])
+  assert.equal(target.exists(), true)
+  assert.equal(target.data().aktywny, true)
 })

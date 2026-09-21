@@ -2,10 +2,6 @@ import assert from 'node:assert/strict'
 import { readFile } from 'node:fs/promises'
 import { test } from 'node:test'
 import {
-  addMissingEmployeeSnapshots,
-  buildScheduleActorSnapshotUpdate
-} from '../src/utils/employeeDataCleanup.js'
-import {
   runEmployeeHardDeletePlan
 } from '../src/services/employeeHardDelete.js'
 
@@ -14,66 +10,7 @@ const readSource = relativePath => readFile(
   'utf8'
 )
 
-test('uzupełnia brakujący snapshot bez zmiany danych historycznej zmiany', () => {
-  const original = [{
-    id: 'shift-1',
-    employeeId: 'employee-1',
-    employeeNameSnapshot: null,
-    from: '09:00',
-    to: '17:00',
-    positionId: 'position-1'
-  }]
-  const result = addMissingEmployeeSnapshots(
-    original,
-    new Map([['employee-1', 'Jan Kowalski']])
-  )
-
-  assert.equal(result.changed, true)
-  assert.deepEqual(result.shifts, [{
-    ...original[0],
-    employeeNameSnapshot: 'Jan Kowalski'
-  }])
-  assert.equal(original[0].employeeNameSnapshot, null)
-})
-
-test('nie nadpisuje istniejącego snapshotu historycznego', () => {
-  const result = addMissingEmployeeSnapshots([{
-    id: 'shift-1',
-    employeeId: 'employee-1',
-    employeeNameSnapshot: 'Poprzednia nazwa'
-  }], new Map([['employee-1', 'Nowa nazwa']]))
-
-  assert.equal(result.changed, false)
-  assert.equal(result.shifts[0].employeeNameSnapshot, 'Poprzednia nazwa')
-})
-
-test('zabezpiecza nazwy autorów bez usuwania identyfikatorów audytowych', () => {
-  const schedule = {
-    createdByEmployeeId: 'employee-1',
-    publishedByEmployeeId: 'employee-1',
-    lastPublishedByEmployeeId: 'employee-1',
-    continuity: {
-      warningAcknowledgedBy: 'employee-1',
-      previousDate: '2026-09-01'
-    }
-  }
-  const update = buildScheduleActorSnapshotUpdate(
-    schedule,
-    new Map([['employee-1', 'Jan Kowalski']])
-  )
-
-  assert.equal(update.createdByEmployeeNameSnapshot, 'Jan Kowalski')
-  assert.equal(update.publishedByEmployeeNameSnapshot, 'Jan Kowalski')
-  assert.equal(update.lastPublishedByEmployeeNameSnapshot, 'Jan Kowalski')
-  assert.equal(
-    update.continuity.warningAcknowledgedByNameSnapshot,
-    'Jan Kowalski'
-  )
-  assert.equal(update.continuity.warningAcknowledgedBy, 'employee-1')
-  assert.equal('createdByEmployeeId' in update, false)
-})
-
-test('plan usuwa profil dopiero po blokadzie, historii i artefaktach dostępu', async () => {
+test('plan usuwa profil dopiero po blokadzie i bieżących danych dostępu', async () => {
   const calls = []
   const step = name => async () => {
     calls.push(name)
@@ -81,7 +18,6 @@ test('plan usuwa profil dopiero po blokadzie, historii i artefaktach dostępu', 
   }
   const result = await runEmployeeHardDeletePlan([
     ['blocked', step('blocked')],
-    ['history', step('history')],
     ['devices', step('devices')],
     ['invitations', step('invitations')],
     ['availability', step('availability')],
@@ -91,7 +27,6 @@ test('plan usuwa profil dopiero po blokadzie, historii i artefaktach dostępu', 
 
   assert.deepEqual(calls, [
     'blocked',
-    'history',
     'devices',
     'invitations',
     'availability',
@@ -105,26 +40,83 @@ test('częściowe niepowodzenie nie wykonuje późniejszych kroków', async () =
   const calls = []
   await assert.rejects(runEmployeeHardDeletePlan([
     ['blocked', async () => calls.push('blocked')],
-    ['history', async () => {
-      calls.push('history')
+    ['devices', async () => {
+      calls.push('devices')
       throw new Error('Przerwanie')
     }],
     ['employee', async () => calls.push('employee')]
   ]), /Przerwanie/)
-  assert.deepEqual(calls, ['blocked', 'history'])
+  assert.deepEqual(calls, ['blocked', 'devices'])
 })
 
-test('implementacja nie usuwa Auth, konta ani danych innych restauracji', async () => {
+test('plan można bezpiecznie ponowić po częściowym niepowodzeniu', async () => {
+  const state = {
+    blocked: false,
+    devicesRemoved: false,
+    currentDataRemoved: false,
+    membershipRemoved: false,
+    employeeRemoved: false
+  }
+  let shouldFail = true
+  const createPlan = () => [
+    ['blocked', async () => { state.blocked = true }],
+    ['devices', async () => { state.devicesRemoved = true }],
+    ['invitations', async () => {
+      if (shouldFail) throw new Error('Przerwanie zaproszeń')
+    }],
+    ['currentData', async () => { state.currentDataRemoved = true }],
+    ['membership', async () => { state.membershipRemoved = true }],
+    ['employee', async () => { state.employeeRemoved = true }]
+  ]
+
+  await assert.rejects(
+    runEmployeeHardDeletePlan(createPlan()),
+    /Przerwanie zaproszeń/
+  )
+  assert.deepEqual(state, {
+    blocked: true,
+    devicesRemoved: true,
+    currentDataRemoved: false,
+    membershipRemoved: false,
+    employeeRemoved: false
+  })
+
+  shouldFail = false
+  await runEmployeeHardDeletePlan(createPlan())
+  assert.deepEqual(state, {
+    blocked: true,
+    devicesRemoved: true,
+    currentDataRemoved: true,
+    membershipRemoved: true,
+    employeeRemoved: true
+  })
+})
+
+test('implementacja nie usuwa Auth, konta, innych restauracji ani grafików', async () => {
   const source = await readSource('src/services/employeeHardDelete.js')
 
-  assert.doesNotMatch(source, /deleteUser|accounts\/|collectionGroup/)
+  assert.doesNotMatch(
+    source,
+    /deleteUser|accounts\/|collectionGroup|grafik_dni|grafiki|secureEmployeeScheduleHistory/
+  )
   assert.match(source, /normalizedRestaurantId/)
   assert.match(source, /deleteDoc\(membershipSnapshot\.ref\)/)
   assert.match(source, /deleteDoc\(employeeRef\)/)
   assert.ok(
     source.lastIndexOf('deleteDoc(employeeRef)') >
-      source.indexOf('secureEmployeeScheduleHistory')
+      source.indexOf('removeEmployeeCurrentData')
   )
+})
+
+test('usunięcie wymaga tylko istniejącego uprawnienia zarządzania zespołem', async () => {
+  const source = await readSource('src/stores/accountSessionStore.js')
+  const removalFlow = source.slice(
+    source.indexOf('const removeEmployeeFromRestaurant'),
+    source.indexOf('const blockRestaurantAccess')
+  )
+
+  assert.match(removalFlow, /can_manage_employees/)
+  assert.doesNotMatch(removalFlow, /can_manage_schedule/)
 })
 
 test('nowe grafiki i publikacje zapisują snapshoty nazw autorów', async () => {
