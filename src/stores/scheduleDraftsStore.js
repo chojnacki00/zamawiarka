@@ -435,11 +435,15 @@ export const useScheduleDraftsStore = defineStore(
           publishedAt: null,
           lastPublishedAt: null,
           publishedByEmployeeId: null,
+          publishedByEmployeeNameSnapshot: null,
           publishedByAuthUid: null,
           lastPublishedByEmployeeId: null,
+          lastPublishedByEmployeeNameSnapshot: null,
           lastPublishedByAuthUid: null,
           createdByEmployeeId:
             authorizationStore.employeeId || null,
+          createdByEmployeeNameSnapshot:
+            authorizationStore.employeeNameSnapshot || null,
           createdByAuthUid: auth.currentUser?.uid || null,
           continuity: {
             previousDate: creationSafety.continuity.previousDate,
@@ -454,6 +458,10 @@ export const useScheduleDraftsStore = defineStore(
                 ? authorizationStore.employeeId ||
                   auth.currentUser?.uid ||
                   null
+                : null,
+            warningAcknowledgedByNameSnapshot:
+              creationSafety.continuity.requiresWarning
+                ? authorizationStore.employeeNameSnapshot || null
                 : null
           },
           planningContextVersion: PLANNING_CONTEXT_VERSION,
@@ -967,6 +975,8 @@ export const useScheduleDraftsStore = defineStore(
       const performer = {
         employeeId:
           authorizationStore.employeeId || null,
+        employeeNameSnapshot:
+          authorizationStore.employeeNameSnapshot || null,
         authUid: hasEmployeeSession
           ? null
           : auth.currentUser?.uid || null
@@ -1037,6 +1047,8 @@ export const useScheduleDraftsStore = defineStore(
             ...prepared.header,
             lastPublishedAt: publishedAt,
             lastPublishedByEmployeeId: performer.employeeId,
+            lastPublishedByEmployeeNameSnapshot:
+              performer.employeeNameSnapshot,
             lastPublishedByAuthUid: performer.authUid,
             updatedAt: publishedAt
           }
@@ -1044,6 +1056,8 @@ export const useScheduleDraftsStore = defineStore(
           if (isFirstPublication) {
             headerUpdate.publishedAt = publishedAt
             headerUpdate.publishedByEmployeeId = performer.employeeId
+            headerUpdate.publishedByEmployeeNameSnapshot =
+              performer.employeeNameSnapshot
             headerUpdate.publishedByAuthUid = performer.authUid
           }
 
@@ -1205,6 +1219,8 @@ export const useScheduleDraftsStore = defineStore(
       const auth = getAuth()
       const performer = {
         employeeId: authorizationStore.employeeId || null,
+        employeeNameSnapshot:
+          authorizationStore.employeeNameSnapshot || null,
         authUid: authorizationStore.isEmployee
           ? null
           : auth.currentUser?.uid || null
@@ -1251,6 +1267,8 @@ export const useScheduleDraftsStore = defineStore(
           ...prepared.header,
           lastPublishedAt: publishedAt,
           lastPublishedByEmployeeId: performer.employeeId,
+          lastPublishedByEmployeeNameSnapshot:
+            performer.employeeNameSnapshot,
           lastPublishedByAuthUid: performer.authUid,
           updatedAt: publishedAt
         }

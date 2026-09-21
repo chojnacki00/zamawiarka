@@ -101,9 +101,9 @@ test('usunięcie urządzenia i pracownika wymaga opisanych potwierdzeń', async 
   assert.match(template, /Jego ponowne dodanie będzie wymagało nowego zaproszenia\./)
   assert.match(cancelDeviceHandler, /deviceToRemove\.value = null/)
   assert.doesNotMatch(cancelDeviceHandler, /removeEmployeeDevice|delete/)
-  assert.match(template, /Czy usunąć pracownika z zespołu\?/)
-  assert.match(template, /Dotychczasowe grafiki i historia pozostaną zachowane\./)
-  assert.match(template, />\{\{ isAccountActionPending \? 'Usuwanie…' : 'Usuń z zespołu' \}\}</)
+  assert.match(template, /Czy usunąć pracownika\?/)
+  assert.match(template, /Konto logowania oraz historia grafików pozostaną zachowane\./)
+  assert.match(template, />\{\{ isAccountActionPending \? 'Usuwanie…' : 'Usuń pracownika' \}\}</)
 })
 
 test('modal zaproszenia ma tylko przekazanie, kopiowanie i anulowanie', async () => {

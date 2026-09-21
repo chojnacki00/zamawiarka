@@ -75,13 +75,13 @@ test('ponowne włączenie nie przywraca urządzeń ani zaproszeń', async () => 
   assert.doesNotMatch(activeBranch, /createInvitation|deviceSessions|status:\s*'active'/)
 })
 
-test('usunięcie z zespołu pozostawia techniczny rekord i czyści przypisania słowników', async () => {
+test('usunięcie pracownika uruchamia fizyczne usunięcie profilu', async () => {
   const [accountSource, employeeSource] = await Promise.all([
     readSource('src/stores/accountSessionStore.js'),
     readSource('src/stores/employeesStore.js')
   ])
-  const archive = accountSource.slice(
-    accountSource.indexOf('const archiveEmployeeFromTeam'),
+  const removalFlow = accountSource.slice(
+    accountSource.indexOf('const removeEmployeeFromRestaurant'),
     accountSource.indexOf('const blockRestaurantAccess')
   )
   const removal = employeeSource.slice(
@@ -89,11 +89,11 @@ test('usunięcie z zespołu pozostawia techniczny rekord i czyści przypisania s
     employeeSource.indexOf('const clearSensitiveData')
   )
 
-  assert.match(archive, /active:\s*false/)
-  assert.match(archive, /archive:\s*true/)
-  assert.match(accountSource, /buildRemovedEmployeeDictionaryCleanup\(deleteField\(\)\)/)
-  assert.match(removal, /archiveEmployeeFromTeam/)
-  assert.doesNotMatch(removal, /cleanupEmployeeReferences|deleteDoc/)
+  assert.match(removalFlow, /hardDeleteEmployeeFromRestaurant/)
+  assert.match(removalFlow, /can_manage_employees/)
+  assert.match(removalFlow, /can_manage_schedule/)
+  assert.match(removal, /removeEmployeeFromRestaurant/)
+  assert.doesNotMatch(accountSource, /archiveEmployeeFromTeam/)
 })
 
 test('usunięty pracownik znika z listy, a nieaktywny pozostaje wyszarzony', async () => {
@@ -114,17 +114,15 @@ test('usunięty pracownik znika z listy, a nieaktywny pozostaje wyszarzony', asy
   assert.match(viewSource, /employee\.aktywny === false \? 'Nieaktywny' : 'Aktywny'/)
 })
 
-test('stare grafiki i dyspozycje nie są usuwane przy archiwizacji', async () => {
-  const source = await readSource('src/stores/accountSessionStore.js')
-  const lifecycle = source.slice(
-    source.indexOf('const removeEmployeeAccessArtifacts'),
-    source.indexOf('const configureLocalPin')
-  )
+test('historia grafików jest zabezpieczana przed usunięciem profilu', async () => {
+  const source = await readSource('src/services/employeeHardDelete.js')
+  const historyIndex = source.indexOf('secureEmployeeScheduleHistory')
+  const profileDeleteIndex = source.lastIndexOf('deleteDoc(employeeRef)')
 
-  assert.doesNotMatch(
-    lifecycle,
-    /grafik_dni|grafik_dyspozycyjnosc|publishedShifts|workingShifts|orders/
-  )
+  assert.ok(historyIndex >= 0)
+  assert.ok(profileDeleteIndex > historyIndex)
+  assert.match(source, /removeEmployeeCurrentData/)
+  assert.doesNotMatch(source, /deleteUser|accounts\//)
 })
 
 test('nieaktywny pracownik nie trafia do nowych grafików', async () => {

@@ -41,8 +41,12 @@ import emulatorConfig from '../firebase-emulators.json' with { type: 'json' }
 import { completeLegacyOwnerBootstrap } from '../src/services/legacyOwnerBootstrap.js'
 import {
   assertEmailMatchesPublicInvitation,
+  createIdentityInvitationBundle,
   hashIdentityValue
 } from '../src/utils/identityInvitations.js'
+import {
+  hardDeleteEmployeeFromRestaurant
+} from '../src/services/employeeHardDelete.js'
 import { resolveAccessContext } from '../src/utils/accessControl.js'
 import {
   normalizeRestaurantList,
@@ -1669,4 +1673,359 @@ test('cztery rzeczywiste listenery kończą pięć cykli odebrania uprawnienia b
     'team-availability': 5,
     'month-availability': 5
   })
+})
+
+test('fizyczne usunięcie pracownika zachowuje historię i inne restauracje', async () => {
+  const restaurantId = 'restaurant-delete-a'
+  const otherRestaurantId = 'restaurant-delete-b'
+  const employeeId = 'employee-delete'
+  const owner = await createVerifiedClient({
+    email: 'delete-owner@example.test'
+  })
+  const employee = await createVerifiedClient({
+    email: 'delete-employee@example.test'
+  })
+  const authTime = Number(
+    (await employee.user.getIdTokenResult()).claims.auth_time
+  )
+  const tokenHash = 'f'.repeat(64)
+  const slotId = `${restaurantId}__${employeeId}`
+  const now = Timestamp.now()
+
+  await seed([
+    [`accounts/${employee.user.uid}`, {
+      authUid: employee.user.uid,
+      email: employee.user.email,
+      status: 'active',
+      createdAt: now,
+      updatedAt: now
+    }],
+    [`restaurants/${restaurantId}`, {
+      id: restaurantId,
+      name: 'Restauracja A',
+      ownerAuthUid: owner.user.uid,
+      status: 'active'
+    }],
+    [`restaurants/${restaurantId}/members/${owner.user.uid}`, {
+      authUid: owner.user.uid,
+      restaurantId,
+      employeeId: null,
+      permissionProfileId: null,
+      invitationId: null,
+      role: 'owner',
+      status: 'active',
+      createdAt: now,
+      acceptedAt: now
+    }],
+    [`restaurants/${restaurantId}/members/${employee.user.uid}`, {
+      authUid: employee.user.uid,
+      restaurantId,
+      employeeId,
+      permissionProfileId: null,
+      invitationId: 'old-invitation',
+      role: 'employee',
+      status: 'active',
+      createdAt: now,
+      acceptedAt: now
+    }],
+    [`restaurants/${restaurantId}/members/${employee.user.uid}/deviceSessions/${authTime}`, {
+      restaurantId,
+      employeeId,
+      authUid: employee.user.uid,
+      authTime,
+      status: 'active'
+    }],
+    [`restaurants/${otherRestaurantId}`, {
+      id: otherRestaurantId,
+      name: 'Restauracja B',
+      ownerAuthUid: 'other-owner',
+      status: 'active'
+    }],
+    [`restaurants/${otherRestaurantId}/members/${employee.user.uid}`, {
+      authUid: employee.user.uid,
+      restaurantId: otherRestaurantId,
+      employeeId: 'employee-other',
+      permissionProfileId: null,
+      invitationId: 'other-invitation',
+      role: 'employee',
+      status: 'active',
+      createdAt: now,
+      acceptedAt: now
+    }],
+    [`users/${restaurantId}/employees/${employeeId}`, {
+      id: employeeId,
+      imie: 'Kasia',
+      nazwisko: 'Test',
+      email: employee.user.email,
+      aktywny: true,
+      permissionProfileId: null,
+      positionAssignments: [{ positionId: 'position-1', level: 5 }],
+      employeeGroupIds: ['group-1']
+    }],
+    [`users/${otherRestaurantId}/employees/employee-other`, {
+      id: 'employee-other',
+      imie: 'Kasia',
+      nazwisko: 'Inna restauracja',
+      aktywny: true
+    }],
+    [`users/${restaurantId}/grafik_dyspozycyjnosc/${employeeId}_2026-09-01`, {
+      employeeId,
+      date: '2026-09-01',
+      availability: 'all_day'
+    }],
+    ['pairing_codes/delete-current', {
+      companyUid: restaurantId,
+      employeeId
+    }],
+    ['pairing_codes/delete-legacy', {
+      companyUid: restaurantId,
+      empId: employeeId
+    }],
+    ['pairing_codes/keep-other', {
+      companyUid: otherRestaurantId,
+      employeeId: 'employee-other'
+    }],
+    [`identityInvitations/${tokenHash}`, {
+      id: tokenHash,
+      tokenHash,
+      slotId,
+      purpose: 'DEVICE_ENROLLMENT',
+      restaurantId,
+      employeeId,
+      permissionProfileId: null,
+      emailNormalized: employee.user.email,
+      emailHash: 'a'.repeat(64),
+      targetAuthUid: employee.user.uid,
+      status: 'pending',
+      createdByAuthUid: owner.user.uid,
+      createdAt: now,
+      expiresAt: Timestamp.fromMillis(now.toMillis() + 86400000)
+    }],
+    [`activationInvitations/${tokenHash}`, {
+      id: tokenHash,
+      tokenHash,
+      purpose: 'DEVICE_ENROLLMENT',
+      restaurantNameSnapshot: 'Restauracja A',
+      maskedEmail: 'd***@example.test',
+      emailHash: 'a'.repeat(64),
+      status: 'pending',
+      createdAt: now,
+      expiresAt: Timestamp.fromMillis(now.toMillis() + 86400000)
+    }],
+    [`restaurants/${restaurantId}/identityInvitationSlots/${slotId}`, {
+      id: slotId,
+      tokenHash,
+      restaurantId,
+      employeeId,
+      purpose: 'DEVICE_ENROLLMENT',
+      createdAt: now,
+      expiresAt: Timestamp.fromMillis(now.toMillis() + 86400000)
+    }],
+    [`users/${restaurantId}/grafiki/schedule-1`, {
+      id: 'schedule-1',
+      createdByEmployeeId: employeeId,
+      publishedByEmployeeId: employeeId,
+      lastPublishedByEmployeeId: employeeId,
+      continuity: {
+        warningAcknowledgedBy: employeeId,
+        previousDate: '2026-08-31'
+      }
+    }],
+    [`users/${restaurantId}/grafik_dni/2026-09-01`, {
+      id: '2026-09-01',
+      date: '2026-09-01',
+      scheduleId: 'schedule-1',
+      workingShifts: [{
+        id: 'working-1',
+        employeeId,
+        employeeNameSnapshot: null,
+        from: '09:00',
+        to: '17:00',
+        positionId: 'position-1'
+      }],
+      publishedShifts: [{
+        id: 'published-1',
+        employeeId,
+        employeeNameSnapshot: null,
+        from: '09:00',
+        to: '17:00',
+        positionId: 'position-1'
+      }]
+    }],
+    [`users/${restaurantId}/grafik_opublikowane_dni/2026-09-01`, {
+      id: '2026-09-01',
+      date: '2026-09-01',
+      scheduleId: 'schedule-1',
+      publishedRevision: 1,
+      employeeIds: [employeeId],
+      shifts: [{
+        id: 'public-1',
+        shiftGroupId: null,
+        employeeId,
+        employeeNameSnapshot: null,
+        positionId: 'position-1',
+        positionNameSnapshot: 'Pizzer',
+        from: '09:00',
+        to: '17:00',
+        shiftType: 'REGULAR'
+      }],
+      schemaVersion: 1,
+      publishedAt: now,
+      updatedAt: now
+    }]
+  ])
+
+  const result = await hardDeleteEmployeeFromRestaurant({
+    firestore: owner.db,
+    restaurantId,
+    employeeId
+  })
+  assert.equal(result.removedDevices, 1)
+  assert.equal(result.removedInvitations, 1)
+  assert.equal(result.currentData.availability, 1)
+  assert.equal(result.currentData.pairingCodes, 2)
+
+  const removedPaths = [
+    `users/${restaurantId}/employees/${employeeId}`,
+    `restaurants/${restaurantId}/members/${employee.user.uid}`,
+    `restaurants/${restaurantId}/members/${employee.user.uid}/deviceSessions/${authTime}`,
+    `identityInvitations/${tokenHash}`,
+    `activationInvitations/${tokenHash}`,
+    `restaurants/${restaurantId}/identityInvitationSlots/${slotId}`,
+    `users/${restaurantId}/grafik_dyspozycyjnosc/${employeeId}_2026-09-01`,
+    'pairing_codes/delete-current',
+    'pairing_codes/delete-legacy'
+  ]
+  const removedSnapshots = await readAsAdmin(removedPaths)
+  removedSnapshots.forEach(snapshot => assert.equal(snapshot.exists(), false))
+
+  const preservedSnapshots = await readAsAdmin([
+    `accounts/${employee.user.uid}`,
+    `restaurants/${otherRestaurantId}/members/${employee.user.uid}`,
+    `users/${otherRestaurantId}/employees/employee-other`,
+    'pairing_codes/keep-other',
+    `users/${restaurantId}/grafiki/schedule-1`,
+    `users/${restaurantId}/grafik_dni/2026-09-01`,
+    `users/${restaurantId}/grafik_opublikowane_dni/2026-09-01`
+  ])
+  preservedSnapshots.forEach(snapshot => assert.equal(snapshot.exists(), true))
+  const [, , , , schedule, day, publicDay] = preservedSnapshots
+  assert.equal(schedule.data().createdByEmployeeId, employeeId)
+  assert.equal(schedule.data().createdByEmployeeNameSnapshot, 'Kasia Test')
+  assert.equal(schedule.data().publishedByEmployeeNameSnapshot, 'Kasia Test')
+  assert.equal(schedule.data().lastPublishedByEmployeeNameSnapshot, 'Kasia Test')
+  assert.equal(
+    schedule.data().continuity.warningAcknowledgedByNameSnapshot,
+    'Kasia Test'
+  )
+  assert.equal(day.data().workingShifts[0].employeeId, employeeId)
+  assert.equal(
+    day.data().workingShifts[0].employeeNameSnapshot,
+    'Kasia Test'
+  )
+  assert.equal(
+    day.data().publishedShifts[0].employeeNameSnapshot,
+    'Kasia Test'
+  )
+  assert.equal(publicDay.data().shifts[0].employeeId, employeeId)
+  assert.equal(
+    publicDay.data().shifts[0].employeeNameSnapshot,
+    'Kasia Test'
+  )
+
+  await hardDeleteEmployeeFromRestaurant({
+    firestore: owner.db,
+    restaurantId,
+    employeeId
+  })
+
+  const newEmployeeId = 'employee-delete-new'
+  await seed([[`users/${restaurantId}/employees/${newEmployeeId}`, {
+    id: newEmployeeId,
+    imie: 'Kasia',
+    nazwisko: 'Ponownie',
+    email: employee.user.email,
+    aktywny: true,
+    permissionProfileId: null
+  }]])
+  const createdAt = Timestamp.now()
+  const invitation = await createIdentityInvitationBundle({
+    restaurantId,
+    restaurantName: 'Restauracja A',
+    employeeId: newEmployeeId,
+    permissionProfileId: null,
+    email: employee.user.email,
+    purpose: 'ACCOUNT_ACTIVATION',
+    targetAuthUid: null,
+    createdByAuthUid: owner.user.uid,
+    createdAt,
+    expiresAt: Timestamp.fromMillis(
+      createdAt.toMillis() + (7 * 24 * 60 * 60 * 1000)
+    )
+  })
+  await runTransaction(owner.db, async transaction => {
+    transaction.set(
+      doc(owner.db, `identityInvitations/${invitation.tokenHash}`),
+      invitation.privateInvitation
+    )
+    transaction.set(
+      doc(owner.db, `activationInvitations/${invitation.tokenHash}`),
+      invitation.publicInvitation
+    )
+    transaction.set(
+      doc(owner.db, `restaurants/${restaurantId}/identityInvitationSlots/${invitation.slotId}`),
+      invitation.slot
+    )
+  })
+  assert.equal(
+    (await getDoc(doc(
+      owner.db,
+      `identityInvitations/${invitation.tokenHash}`
+    ))).exists(),
+    true
+  )
+})
+
+test('fizyczne usunięcie działa dla pracownika bez konta', async () => {
+  const restaurantId = 'restaurant-delete-no-account'
+  const employeeId = 'employee-no-account'
+  const owner = await createVerifiedClient({
+    email: 'delete-no-account-owner@example.test'
+  })
+  const now = Timestamp.now()
+  await seed([
+    [`restaurants/${restaurantId}`, {
+      id: restaurantId,
+      name: 'Restauracja bez konta',
+      ownerAuthUid: owner.user.uid,
+      status: 'active'
+    }],
+    [`restaurants/${restaurantId}/members/${owner.user.uid}`, {
+      authUid: owner.user.uid,
+      restaurantId,
+      employeeId: null,
+      permissionProfileId: null,
+      invitationId: null,
+      role: 'owner',
+      status: 'active',
+      createdAt: now,
+      acceptedAt: now
+    }],
+    [`users/${restaurantId}/employees/${employeeId}`, {
+      id: employeeId,
+      imie: 'Nowy',
+      nazwisko: 'Bez konta',
+      aktywny: true
+    }]
+  ])
+
+  await hardDeleteEmployeeFromRestaurant({
+    firestore: owner.db,
+    restaurantId,
+    employeeId
+  })
+  const [employeeSnapshot] = await readAsAdmin([
+    `users/${restaurantId}/employees/${employeeId}`
+  ])
+  assert.equal(employeeSnapshot.exists(), false)
 })

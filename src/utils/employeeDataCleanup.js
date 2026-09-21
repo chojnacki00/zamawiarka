@@ -1,21 +1,20 @@
 import {
   collection,
-  doc,
-  getDoc,
   getDocs,
+  query,
   runTransaction,
   serverTimestamp,
+  where,
   writeBatch
 } from 'firebase/firestore'
 import { db } from '../firebase.js'
-import { getEmployeeFullName } from './employeeAssignments.js'
 
 const BATCH_SIZE = 400
 const HISTORY_TRANSACTION_SIZE = 100
 
-const commitOperations = async operations => {
+const commitOperations = async (firestore, operations) => {
   for (let start = 0; start < operations.length; start += BATCH_SIZE) {
-    const batch = writeBatch(db)
+    const batch = writeBatch(firestore)
     operations.slice(start, start + BATCH_SIZE).forEach(operation => {
       if (operation.type === 'delete') batch.delete(operation.ref)
       else batch.update(operation.ref, operation.data)
@@ -24,7 +23,7 @@ const commitOperations = async operations => {
   }
 }
 
-const addMissingEmployeeSnapshots = (
+export const addMissingEmployeeSnapshots = (
   shifts,
   employeeNamesById
 ) => {
@@ -47,27 +46,86 @@ const addMissingEmployeeSnapshots = (
   return { shifts: nextShifts, changed }
 }
 
-const secureScheduleHistory = async (
-  scheduleDayDocuments,
+export const buildScheduleActorSnapshotUpdate = (
+  schedule,
   employeeNamesById
 ) => {
-  const documentsToUpdate = scheduleDayDocuments.filter(
-    documentSnapshot => {
-      const data = documentSnapshot.data()
-      return [
-        ...(Array.isArray(data.workingShifts)
-          ? data.workingShifts
-          : []),
-        ...(Array.isArray(data.publishedShifts)
-          ? data.publishedShifts
-          : [])
-      ].some(shift => (
-        employeeNamesById.has(shift?.employeeId) &&
-        !String(shift?.employeeNameSnapshot || '').trim()
-      ))
-    }
+  const update = {}
+  const actorFields = [
+    ['createdByEmployeeId', 'createdByEmployeeNameSnapshot'],
+    ['publishedByEmployeeId', 'publishedByEmployeeNameSnapshot'],
+    ['lastPublishedByEmployeeId', 'lastPublishedByEmployeeNameSnapshot']
+  ]
+
+  actorFields.forEach(([employeeIdField, snapshotField]) => {
+    const employeeName = employeeNamesById.get(schedule?.[employeeIdField])
+    if (
+      employeeName &&
+      !String(schedule?.[snapshotField] || '').trim()
+    ) update[snapshotField] = employeeName
+  })
+
+  const continuity = schedule?.continuity
+  const continuityEmployeeName = employeeNamesById.get(
+    continuity?.warningAcknowledgedBy
   )
-  let changedScheduleDays = 0
+  if (
+    continuityEmployeeName &&
+    !String(
+      continuity?.warningAcknowledgedByNameSnapshot || ''
+    ).trim()
+  ) {
+    update.continuity = {
+      ...continuity,
+      warningAcknowledgedByNameSnapshot: continuityEmployeeName
+    }
+  }
+
+  return update
+}
+
+const getHistoryDocumentUpdate = ({
+  data,
+  shiftFields,
+  employeeNamesById,
+  includeActors = false
+}) => {
+  const update = {}
+
+  shiftFields.forEach(field => {
+    const result = addMissingEmployeeSnapshots(
+      data?.[field],
+      employeeNamesById
+    )
+    if (result.changed) update[field] = result.shifts
+  })
+
+  if (includeActors) {
+    Object.assign(
+      update,
+      buildScheduleActorSnapshotUpdate(data, employeeNamesById)
+    )
+  }
+
+  return update
+}
+
+const secureHistoryDocuments = async ({
+  firestore,
+  documents,
+  shiftFields = [],
+  employeeNamesById,
+  includeActors = false
+}) => {
+  const documentsToUpdate = documents.filter(documentSnapshot => (
+    Object.keys(getHistoryDocumentUpdate({
+      data: documentSnapshot.data(),
+      shiftFields,
+      employeeNamesById,
+      includeActors
+    })).length > 0
+  ))
+  let changedDocuments = 0
 
   for (
     let start = 0;
@@ -79,7 +137,7 @@ const secureScheduleHistory = async (
       start + HISTORY_TRANSACTION_SIZE
     )
     const changedInTransaction = await runTransaction(
-      db,
+      firestore,
       async transaction => {
         const currentSnapshots = []
 
@@ -89,158 +147,178 @@ const secureScheduleHistory = async (
           )
         }
 
-        let changedDocuments = 0
-
+        let transactionChanges = 0
         currentSnapshots.forEach(currentSnapshot => {
           if (!currentSnapshot.exists()) return
 
-          const data = currentSnapshot.data()
-          const working = addMissingEmployeeSnapshots(
-            data.workingShifts,
-            employeeNamesById
-          )
-          const published = addMissingEmployeeSnapshots(
-            data.publishedShifts,
-            employeeNamesById
-          )
-          const update = {}
-
-          if (working.changed) {
-            update.workingShifts = working.shifts
-          }
-
-          if (published.changed) {
-            update.publishedShifts = published.shifts
-          }
-
+          const update = getHistoryDocumentUpdate({
+            data: currentSnapshot.data(),
+            shiftFields,
+            employeeNamesById,
+            includeActors
+          })
           if (!Object.keys(update).length) return
 
           transaction.update(currentSnapshot.ref, {
             ...update,
             updatedAt: serverTimestamp()
           })
-          changedDocuments += 1
+          transactionChanges += 1
         })
-
-        return changedDocuments
+        return transactionChanges
       }
     )
-
-    changedScheduleDays += changedInTransaction
+    changedDocuments += changedInTransaction
   }
 
-  return changedScheduleDays
+  return changedDocuments
 }
 
-export const cleanupEmployeeReferences = async (restaurantId, employeeIds) => {
-  const removedEmployeeIds = new Set(employeeIds)
-  if (!restaurantId || !removedEmployeeIds.size) {
-    return { employees: 0, availability: 0, pairingCodes: 0, scheduleDays: 0, schedules: 0, metadata: 0 }
+const historyContainsMissingEmployeeSnapshot = ({
+  data,
+  shiftFields,
+  employeeId
+}) => shiftFields.some(field => (
+  (Array.isArray(data?.[field]) ? data[field] : []).some(shift => (
+    shift?.employeeId === employeeId &&
+    !String(shift?.employeeNameSnapshot || '').trim()
+  ))
+))
+
+export const secureEmployeeScheduleHistory = async ({
+  firestore = db,
+  restaurantId,
+  employeeId,
+  employeeName = null
+}) => {
+  const normalizedEmployeeId = String(employeeId || '').trim()
+  const normalizedEmployeeName = String(employeeName || '').trim()
+  if (!restaurantId || !normalizedEmployeeId) {
+    throw new Error('Brak danych pracownika lub restauracji.')
   }
 
-  const collectionRef = name => collection(db, 'users', restaurantId, name)
-  const removedEmployeeIdList = [...removedEmployeeIds]
-  const employeeDocumentSnapshots = await Promise.all(
-    removedEmployeeIdList.map(employeeId => getDoc(
-      doc(db, 'users', restaurantId, 'employees', employeeId)
-    ))
+  const collectionRef = name => collection(
+    firestore,
+    'users',
+    restaurantId,
+    name
   )
-  const employeeNamesById = new Map()
-
-  employeeDocumentSnapshots.forEach((employeeSnapshot, index) => {
-    const employeeId = removedEmployeeIdList[index]
-
-    if (!employeeSnapshot.exists()) {
-      throw new Error(
-        'Nie znaleziono danych pracownika. Usuwanie zostało przerwane.'
-      )
-    }
-
-    const employeeName = getEmployeeFullName(employeeSnapshot.data())
-
-    if (!employeeName) {
-      throw new Error(
-        'Nie udało się ustalić nazwy pracownika. Usuwanie zostało przerwane.'
-      )
-    }
-
-    employeeNamesById.set(employeeId, employeeName)
-  })
-
-  const [availabilitySnapshot, pairingSnapshot, scheduleDaysSnapshot] = await Promise.all([
-    getDocs(collectionRef('grafik_dyspozycyjnosc')),
-    getDocs(collection(db, 'pairing_codes')),
-    getDocs(collectionRef('grafik_dni'))
+  const [scheduleDays, publicDays, schedules] = await Promise.all([
+    getDocs(collectionRef('grafik_dni')),
+    getDocs(collectionRef('grafik_opublikowane_dni')),
+    getDocs(collectionRef('grafiki'))
   ])
-
-  let changedScheduleDays = 0
-
-  try {
-    changedScheduleDays = await secureScheduleHistory(
-      scheduleDaysSnapshot.docs,
-      employeeNamesById
-    )
-  } catch (error) {
-    console.error(
-      'Błąd zabezpieczania historii grafików przed usunięciem pracownika:',
-      error
-    )
-    throw new Error(
-      'Nie udało się zabezpieczyć historii grafików. Pracownik nie został usunięty. Spróbuj ponownie.'
-    )
-  }
-
-  const operations = []
-  let availability = 0
-  let pairingCodes = 0
-
-  availabilitySnapshot.docs.forEach(documentSnapshot => {
-    if (!removedEmployeeIds.has(documentSnapshot.data().employeeId)) return
-    operations.push({ type: 'delete', ref: documentSnapshot.ref })
-    availability += 1
-  })
-
-  pairingSnapshot.docs.forEach(documentSnapshot => {
-    const data = documentSnapshot.data()
-    if (data.companyUid !== restaurantId || !removedEmployeeIds.has(data.employeeId || data.empId)) return
-    operations.push({ type: 'delete', ref: documentSnapshot.ref })
-    pairingCodes += 1
-  })
-
-  const metadataCollections = [
-    ['grafik_okresy_dyspozycji', ['createdById', 'updatedById']],
-    ['dyspozycje_dni', ['updatedById']],
-    ['grafik_profile_zatrudnienia', ['updatedBy']],
-    ['grafik_ustawienia', ['updatedBy']]
+  const historyGroups = [
+    {
+      documents: scheduleDays.docs,
+      shiftFields: ['workingShifts', 'publishedShifts'],
+      includeActors: false
+    },
+    {
+      documents: publicDays.docs,
+      shiftFields: ['shifts'],
+      includeActors: false
+    },
+    {
+      documents: schedules.docs,
+      shiftFields: [],
+      includeActors: true
+    }
   ]
-  let metadata = 0
 
-  for (const [collectionName, fields] of metadataCollections) {
-    const snapshot = await getDocs(collectionRef(collectionName))
-    snapshot.docs.forEach(documentSnapshot => {
-      const data = documentSnapshot.data()
-      const update = {}
-      fields.forEach(field => {
-        if (removedEmployeeIds.has(data[field])) update[field] = null
+  if (!normalizedEmployeeName) {
+    const hasMissingSnapshot = historyGroups.some(group => (
+      group.documents.some(documentSnapshot => {
+        const data = documentSnapshot.data()
+        if (historyContainsMissingEmployeeSnapshot({
+          data,
+          shiftFields: group.shiftFields,
+          employeeId: normalizedEmployeeId
+        })) return true
+
+        if (!group.includeActors) return false
+        const names = new Map([[normalizedEmployeeId, '__missing__']])
+        return Object.keys(
+          buildScheduleActorSnapshotUpdate(data, names)
+        ).length > 0
       })
-      if (!Object.keys(update).length) return
-      operations.push({ type: 'update', ref: documentSnapshot.ref, data: { ...update, updatedAt: serverTimestamp() } })
-      metadata += 1
-    })
+    ))
+    if (hasMissingSnapshot) {
+      const error = new Error(
+        'Nie można zabezpieczyć historii bez nazwy pracownika. Usuwanie zostało przerwane.'
+      )
+      error.code = 'employee-delete/history-name-missing'
+      throw error
+    }
+    return { scheduleDays: 0, publicDays: 0, schedules: 0 }
   }
 
-  employeeIds.forEach(employeeId => operations.push({
-    type: 'delete',
-    ref: doc(db, 'users', restaurantId, 'employees', employeeId)
-  }))
+  const employeeNamesById = new Map([
+    [normalizedEmployeeId, normalizedEmployeeName]
+  ])
+  const [changedScheduleDays, changedPublicDays, changedSchedules] =
+    await Promise.all(historyGroups.map(group => (
+      secureHistoryDocuments({
+        firestore,
+        ...group,
+        employeeNamesById
+      })
+    )))
 
-  await commitOperations(operations)
   return {
-    employees: employeeIds.length,
-    availability,
-    pairingCodes,
     scheduleDays: changedScheduleDays,
-    schedules: 0,
-    metadata
+    publicDays: changedPublicDays,
+    schedules: changedSchedules
+  }
+}
+
+export const removeEmployeeCurrentData = async ({
+  firestore = db,
+  restaurantId,
+  employeeId
+}) => {
+  const collectionRef = name => collection(
+    firestore,
+    'users',
+    restaurantId,
+    name
+  )
+  const [availabilitySnapshot, pairingByEmployeeId, pairingByEmpId] =
+    await Promise.all([
+      getDocs(query(
+        collectionRef('grafik_dyspozycyjnosc'),
+        where('employeeId', '==', employeeId)
+      )),
+      getDocs(query(
+        collection(firestore, 'pairing_codes'),
+        where('companyUid', '==', restaurantId),
+        where('employeeId', '==', employeeId)
+      )),
+      getDocs(query(
+        collection(firestore, 'pairing_codes'),
+        where('companyUid', '==', restaurantId),
+        where('empId', '==', employeeId)
+      ))
+    ])
+  const operationsByPath = new Map()
+
+  availabilitySnapshot.docs.forEach(snapshot => {
+    operationsByPath.set(snapshot.ref.path, {
+      type: 'delete',
+      ref: snapshot.ref
+    })
+  })
+  ;[...pairingByEmployeeId.docs, ...pairingByEmpId.docs]
+    .forEach(snapshot => {
+      operationsByPath.set(snapshot.ref.path, {
+        type: 'delete',
+        ref: snapshot.ref
+      })
+    })
+
+  await commitOperations(firestore, [...operationsByPath.values()])
+  return {
+    availability: availabilitySnapshot.size,
+    pairingCodes: operationsByPath.size - availabilitySnapshot.size
   }
 }

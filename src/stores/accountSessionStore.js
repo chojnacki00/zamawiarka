@@ -3,7 +3,6 @@ import { defineStore } from 'pinia'
 import {
   collection,
   collectionGroup,
-  deleteField,
   deleteDoc,
   doc,
   getDoc,
@@ -72,9 +71,7 @@ import {
   createDeviceRemovalCoordinator,
   runDeviceRemovalReaction
 } from '../utils/deviceRemovalReaction.js'
-import {
-  buildRemovedEmployeeDictionaryCleanup
-} from '../utils/employeeDictionaryReferences.js'
+import { hardDeleteEmployeeFromRestaurant } from '../services/employeeHardDelete.js'
 const ACTIVE_RESTAURANT_KEY = 'gm_active_restaurant_id'
 const INVITATION_LIFETIME_DAYS = 7
 
@@ -1722,8 +1719,7 @@ export const useAccountSessionStore = defineStore(
 
     const setEmployeeAccountActive = async ({
       employeeId,
-      active,
-      archive = false
+      active
     }) => {
       if (!currentRestaurantId.value || !employeeId) {
         throw new Error('Brak danych pracownika lub restauracji.')
@@ -1762,14 +1758,7 @@ export const useAccountSessionStore = defineStore(
         aktywny: active === true,
         updatedAt: serverTimestamp()
       }
-      if (archive) {
-        employeeUpdate.archived = true
-        employeeUpdate.archivedAt = serverTimestamp()
-        Object.assign(
-          employeeUpdate,
-          buildRemovedEmployeeDictionaryCleanup(deleteField())
-        )
-      } else if (active === true) {
+      if (active === true) {
         employeeUpdate.archived = false
         employeeUpdate.archivedAt = null
       }
@@ -1810,13 +1799,37 @@ export const useAccountSessionStore = defineStore(
       }
     }
 
-    const archiveEmployeeFromTeam = employeeId => (
-      setEmployeeAccountActive({
-        employeeId,
-        active: false,
-        archive: true
-      })
-    )
+    const removeEmployeeFromRestaurant = async employeeId => {
+      const restaurantId = currentRestaurantId.value
+      if (!restaurantId || !employeeId) {
+        throw new Error('Brak danych pracownika lub restauracji.')
+      }
+      if (!hasPermission('can_manage_employees')) {
+        throw new Error('Nie masz uprawnienia do usuwania pracowników.')
+      }
+      if (!hasPermission('can_manage_schedule')) {
+        throw new Error(
+          'Bezpieczne usunięcie pracownika wymaga także uprawnienia do zarządzania grafikiem.'
+        )
+      }
+
+      try {
+        return await hardDeleteEmployeeFromRestaurant({
+          restaurantId,
+          employeeId
+        })
+      } catch (removalError) {
+        if (removalError?.code === 'employee-delete/history-name-missing') {
+          throw removalError
+        }
+        const error = new Error(
+          'Nie udało się dokończyć usuwania pracownika. Dostęp pozostaje zablokowany. Ponów operację.'
+        )
+        error.code = 'employee-delete/incomplete'
+        error.cause = removalError
+        throw error
+      }
+    }
 
     const blockRestaurantAccess = async authUid => {
       if (!currentRestaurantId.value || !authUid) return
@@ -2167,7 +2180,7 @@ export const useAccountSessionStore = defineStore(
       handleBusinessPermissionDenied,
       syncEmployeeMembershipProfile,
       setEmployeeAccountActive,
-      archiveEmployeeFromTeam,
+      removeEmployeeFromRestaurant,
       blockRestaurantAccess,
       configureLocalPin,
       unlockWithLocalPin,

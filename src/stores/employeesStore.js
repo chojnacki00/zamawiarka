@@ -127,7 +127,7 @@ export const useEmployeesStore = defineStore('employees', () => {
   const deleteEmployee = async (empId) => {
     useAuthorizationStore().requirePermission('can_manage_employees')
     const { useAccountSessionStore } = await import('./accountSessionStore.js')
-    return useAccountSessionStore().archiveEmployeeFromTeam(empId)
+    return useAccountSessionStore().removeEmployeeFromRestaurant(empId)
   }
 
   const clearSensitiveData = () => {

@@ -3,6 +3,7 @@ import { defineStore } from 'pinia'
 import { auth } from '../firebase.js'
 import { useAccountSessionStore } from './accountSessionStore.js'
 import { useEmployeeAuthStore } from './employeeAuthStore.js'
+import { getEmployeeFullName } from '../utils/employeeAssignments.js'
 import {
   ACCESS_PRINCIPALS,
   accessContextHasAnyPermission,
@@ -45,6 +46,14 @@ export const useAuthorizationStore = defineStore('authorization', () => {
   const employeeId = computed(() => context.value.employeeId)
   const restaurantId = computed(() => context.value.restaurantId)
   const permissions = computed(() => context.value.permissions)
+  const employeeNameSnapshot = computed(() => {
+    const employee = context.value.principal === ACCESS_PRINCIPALS.EMPLOYEE
+      ? accountSessionStore.currentEmployee
+      : context.value.principal === ACCESS_PRINCIPALS.LEGACY_PIN
+        ? employeeAuthStore.currentEmployee
+        : null
+    return getEmployeeFullName(employee) || null
+  })
 
   const hasPermission = permissionKey => (
     accessContextHasPermission(context.value, permissionKey)
@@ -65,6 +74,7 @@ export const useAuthorizationStore = defineStore('authorization', () => {
     isFirebaseEmployee,
     isLegacyPin,
     employeeId,
+    employeeNameSnapshot,
     restaurantId,
     permissions,
     hasPermission,

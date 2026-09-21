@@ -300,6 +300,49 @@ export const getEmployeePublishedShifts = ({
   )
 }
 
+const getCurrentEmployeeDisplayName = employee => {
+  const directName = String(
+    employee?.fullName || employee?.displayName || ''
+  ).trim()
+  if (directName) return directName
+  return [employee?.imie, employee?.nazwisko]
+    .map(value => String(value || '').trim())
+    .filter(Boolean)
+    .join(' ')
+}
+
+export const buildPublishedCalendarEmployeeOptions = ({
+  employees = [],
+  daysByDate = {}
+} = {}) => {
+  const optionsById = new Map()
+
+  ;(Array.isArray(employees) ? employees : [])
+    .filter(employee => employee?.aktywny !== false)
+    .forEach(employee => {
+      const id = String(employee?.id || '').trim()
+      const displayName = getCurrentEmployeeDisplayName(employee)
+      if (!id || !displayName) return
+      optionsById.set(id, { id, displayName, isHistorical: false })
+    })
+
+  Object.values(daysByDate || {}).forEach(day => {
+    ;(Array.isArray(day?.shifts) ? day.shifts : []).forEach(shift => {
+      const id = String(shift?.employeeId || '').trim()
+      const displayName = String(
+        shift?.employeeNameSnapshot || ''
+      ).trim()
+      if (!id || !displayName || optionsById.has(id)) return
+      optionsById.set(id, { id, displayName, isHistorical: true })
+    })
+  })
+
+  return [...optionsById.values()].sort((first, second) => (
+    first.displayName.localeCompare(second.displayName, 'pl') ||
+    first.id.localeCompare(second.id)
+  ))
+}
+
 const getShiftTypeOrder = shiftType => (
   shiftType === PUBLIC_SHIFT_TYPES.REGULAR ? 0 : 1
 )

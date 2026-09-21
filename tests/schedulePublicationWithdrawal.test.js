@@ -122,8 +122,10 @@ test('resetuje pola nagłówka publikacji', () => {
     publishedAt: null,
     lastPublishedAt: null,
     publishedByEmployeeId: null,
+    publishedByEmployeeNameSnapshot: null,
     publishedByAuthUid: null,
     lastPublishedByEmployeeId: null,
+    lastPublishedByEmployeeNameSnapshot: null,
     lastPublishedByAuthUid: null,
     hasUnpublishedChanges: false,
     unpublishedChangedDayIds: []
