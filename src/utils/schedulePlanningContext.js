@@ -230,9 +230,12 @@ export const buildDemandDaySnapshot = ({
       id: `${dateKey}-${vacancy.id || `vacancy-${vacancyIndex}`}`,
       positionId,
       positionName:
-        position?.nazwa || position?.name || 'Nieznane stanowisko',
+        position?.nazwa ||
+        position?.name ||
+        vacancy?.positionNameSnapshot ||
+        'Nieznane stanowisko',
       positionColorSnapshot: normalizeSchedulePositionColor(
-        position?.scheduleColor
+        position?.scheduleColor || vacancy?.positionColorSnapshot
       ),
       from,
       to,

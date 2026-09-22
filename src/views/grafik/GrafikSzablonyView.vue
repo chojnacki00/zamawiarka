@@ -327,10 +327,30 @@
     </div>
 
     <div class="app-dialog-message">
-      Czy na pewno chcesz usunąć szablon
-      „{{ modelToDelete?.name }}”?
+      <template v-if="modelDeleteDependencies.length">
+        Model „{{ modelToDelete?.name }}” jest używany przez
+        {{ modelDeleteDependencies.length }}
+        {{ modelDeleteDependencies.length === 1 ? 'okres' : 'okresy' }}
+        dyspozycji. Najpierw usuń te okresy.
 
-      Tej operacji nie można cofnąć.
+        <ul class="schedule-dependency-list">
+          <li
+            v-for="period in modelDeleteDependencies"
+            :key="period.id"
+          >
+            <strong>{{ period.name || 'Okres bez nazwy' }}</strong>
+            — {{ formatPeriodDate(period.dateFrom) }}–{{ formatPeriodDate(period.dateTo) }}
+            ({{ getPeriodStatusLabel(period) }})
+          </li>
+        </ul>
+      </template>
+
+      <template v-else>
+        Czy na pewno chcesz usunąć szablon
+        „{{ modelToDelete?.name }}”?
+
+        Tej operacji nie można cofnąć.
+      </template>
     </div>
 
     <div class="app-dialog-actions">
@@ -344,6 +364,16 @@
       </button>
 
       <button
+        v-if="modelDeleteDependencies.length"
+        class="app-dialog-button app-dialog-ok"
+        type="button"
+        @click="openAvailabilityPeriods"
+      >
+        Przejdź do okresów dyspozycji
+      </button>
+
+      <button
+        v-else
         class="app-dialog-button app-dialog-delete"
         type="button"
         :disabled="scheduleDemandModelsStore.isSaving"
@@ -384,6 +414,7 @@ const selectedModelToCopy = ref(null)
 
 const showDeleteModal = ref(false)
 const modelToDelete = ref(null)
+const modelDeleteDependencies = ref([])
 
 
 onMounted(async () => {
@@ -500,9 +531,17 @@ function openModel(modelId) {
   })
 }
 
-function openDeleteModal(model) {
+async function openDeleteModal(model) {
   modelToDelete.value = model
-  showDeleteModal.value = true
+  modelDeleteDependencies.value = []
+  try {
+    modelDeleteDependencies.value =
+      await scheduleDemandModelsStore.getModelDependencies(model.id)
+    showDeleteModal.value = true
+  } catch (error) {
+    modelToDelete.value = null
+    alert('Nie udało się sprawdzić użycia szablonu grafiku.')
+  }
 }
 
 function closeDeleteModal() {
@@ -510,6 +549,25 @@ function closeDeleteModal() {
 
   showDeleteModal.value = false
   modelToDelete.value = null
+  modelDeleteDependencies.value = []
+}
+
+function formatPeriodDate(dateKey) {
+  if (!dateKey) return 'brak daty'
+  const [year, month, day] = dateKey.split('-')
+  return `${day}.${month}.${year}`
+}
+
+function getPeriodStatusLabel(period) {
+  if (period?.status === 'draft') return 'szkic'
+  if (period?.status === 'open') return 'otwarty'
+  if (period?.status === 'closed') return 'zamknięty'
+  return period?.status || 'nieznany status'
+}
+
+function openAvailabilityPeriods() {
+  closeDeleteModal()
+  router.push('/grafik/dyspozycyjnosc/okresy')
 }
 
 async function confirmDeleteModel() {
@@ -527,6 +585,10 @@ async function confirmDeleteModel() {
 
     closeDeleteModal()
   } catch (error) {
+    if (Array.isArray(error?.dependencies)) {
+      modelDeleteDependencies.value = error.dependencies
+      return
+    }
     alert('Nie udało się usunąć szablonu grafiku.')
   }
 }
@@ -636,3 +698,17 @@ async function confirmTemplateName() {
 
 
 </script>
+
+<style scoped>
+.schedule-dependency-list {
+  max-height: 220px;
+  margin: 14px 0 0;
+  padding-left: 20px;
+  overflow-y: auto;
+  text-align: left;
+}
+
+.schedule-dependency-list li + li {
+  margin-top: 8px;
+}
+</style>

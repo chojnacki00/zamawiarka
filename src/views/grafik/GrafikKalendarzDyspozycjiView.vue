@@ -3834,8 +3834,13 @@ const getDaysBetweenDateKeys = (
   )
 }
 
-const getDemandModelName = (modelId) => {
+const getDemandModelName = period => {
+  const modelId = period?.demandModelId
   if (!modelId) return ''
+
+  if (period?.demandModelNameSnapshot) {
+    return period.demandModelNameSnapshot
+  }
 
   const model = demandModelsStore.models.find(
     item => item.id === modelId
@@ -4017,9 +4022,7 @@ const visibleAvailabilityPeriods = computed(() => {
           period.dateFrom <= monthEnd &&
           period.dateTo >= monthStart,
         name: period.name || 'Okres bez nazwy',
-        modelName: getDemandModelName(
-          period.demandModelId
-        ),
+        modelName: getDemandModelName(period),
         dateRange:
           `${formatCompactDateKey(period.dateFrom)}–` +
           `${formatCompactDateKey(period.dateTo)}`,
@@ -4418,9 +4421,10 @@ const evaluateDayCoverage = (
     }
   }
 
-  const demandModel = demandModelsStore.models.find(
-    model => model.id === period.demandModelId
-  )
+  const demandModel = period.demandModelSnapshot ||
+    demandModelsStore.models.find(
+      model => model.id === period.demandModelId
+    )
 
   if (!demandModel) {
     return {

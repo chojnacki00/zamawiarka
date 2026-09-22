@@ -78,7 +78,7 @@
 
               <div class="app-list-row-subtitle">
                 Model:
-                {{ getDemandModelName(period.demandModelId) }}
+                {{ getDemandModelName(period) }}
               </div>
 
               <div
@@ -404,6 +404,15 @@
               : 'Otwórz dyspozycje'
           }}
         </button>
+
+        <p
+          v-if="editingPeriodId && editingPeriodStatus === 'draft'"
+          class="availability-period-open-hint"
+        >
+          Otwarcie okresu umożliwi pracownikom wprowadzanie dyspozycji.
+          Każdemu dniowi zostanie przypisana aktualna wersja wybranego
+          modelu zapotrzebowania.
+        </p>
 
         <div
   v-if="isEditingPeriodEffectivelyOpen"
@@ -745,8 +754,45 @@
         </div>
 
         <div class="app-dialog-message">
-          Okres i jego ustawienia zostaną usunięte.
-          Zapisane dyspozycje pozostaną w kalendarzu.
+          <template v-if="periodDeletionPreview">
+            Wybierz dane, które mają zostać usunięte dla okresu
+            {{ formatDate(periodDeletionPreview.dateFrom) }}–{{ formatDate(periodDeletionPreview.dateTo) }}.
+            Utworzone grafiki nie zostaną zmienione.
+
+            <div class="period-deletion-options">
+              <label>
+                <input type="checkbox" checked disabled>
+                Okres (1)
+              </label>
+              <label>
+                <input type="checkbox" checked disabled>
+                Snapshoty modeli dni ({{ periodDeletionPreview.counts.daySnapshots }})
+              </label>
+              <label>
+                <input v-model="periodDeletionOptions.employeeEntries" type="checkbox">
+                Dyspozycje pracowników ({{ periodDeletionPreview.counts.employeeEntries }})
+              </label>
+              <label>
+                <input v-model="periodDeletionOptions.managerEntries" type="checkbox">
+                Dyspozycje managera ({{ periodDeletionPreview.counts.managerEntries }})
+              </label>
+              <label>
+                <input v-model="periodDeletionOptions.managerCorrections" type="checkbox">
+                Poprawki managera ({{ periodDeletionPreview.counts.managerCorrections }})
+              </label>
+              <button
+                class="period-deletion-select-all"
+                type="button"
+                @click="selectAllPeriodDeletionOptions"
+              >
+                Zaznacz wszystko
+              </button>
+            </div>
+          </template>
+
+          <template v-else>
+            Obliczanie danych okresu...
+          </template>
         </div>
 
         <div class="app-dialog-actions">
@@ -762,7 +808,7 @@
           <button
             class="app-dialog-button app-dialog-delete"
             type="button"
-            :disabled="periodsStore.isSaving"
+            :disabled="periodsStore.isSaving || !periodDeletionPreview"
             @click="confirmDeletePeriod"
           >
             {{
@@ -770,6 +816,32 @@
                 ? 'Usuwanie...'
                 : 'Usuń okres'
             }}
+          </button>
+        </div>
+      </div>
+    </div>
+
+    <div
+      v-if="periodDeletionSummary"
+      class="app-dialog-overlay"
+      @click.self="periodDeletionSummary = null"
+    >
+      <div class="app-dialog-card">
+        <div class="app-dialog-title">Okres został usunięty</div>
+        <div class="app-dialog-message">
+          <div>Usunięto okres: {{ periodDeletionSummary.period }}</div>
+          <div>Usunięto snapshoty modeli: {{ periodDeletionSummary.daySnapshots }} dni</div>
+          <div>Usunięto dyspozycje pracowników: {{ periodDeletionSummary.employeeEntries }}</div>
+          <div>Usunięto dyspozycje managera: {{ periodDeletionSummary.managerEntries }}</div>
+          <div>Usunięto poprawki managera: {{ periodDeletionSummary.managerCorrections }}</div>
+        </div>
+        <div class="app-dialog-actions">
+          <button
+            class="app-dialog-button app-dialog-ok"
+            type="button"
+            @click="periodDeletionSummary = null"
+          >
+            OK
           </button>
         </div>
       </div>
@@ -800,6 +872,10 @@ import { isPeriodEffectivelyOpen } from '../../utils/scheduleCreationValidation.
 import {
   getNextAvailabilityDeadline
 } from '../../utils/scheduleAvailabilityPeriodDefaults.js'
+import {
+  getAllPeriodDeletionOptions,
+  getDefaultPeriodDeletionOptions
+} from '../../utils/schedulePeriodDemandLifecycle.js'
 
 const router = useRouter()
 
@@ -834,6 +910,9 @@ const loadError = ref('')
 
 const showDeleteModal = ref(false)
 const periodToDelete = ref(null)
+const periodDeletionPreview = ref(null)
+const periodDeletionOptions = ref(getDefaultPeriodDeletionOptions())
+const periodDeletionSummary = ref(null)
 
 const scheduleConflictModal = ref({
   visible: false,
@@ -1127,7 +1206,7 @@ const handlePeriodOpenError = error => {
 }
 
 
-const openDeleteModal = (period) => {
+const openDeleteModal = async (period) => {
   if (
     !period ||
     isPeriodEffectivelyOpen(period)
@@ -1136,7 +1215,18 @@ const openDeleteModal = (period) => {
   }
 
   periodToDelete.value = period
+  periodDeletionPreview.value = null
+  periodDeletionOptions.value = getDefaultPeriodDeletionOptions()
   showDeleteModal.value = true
+
+  try {
+    periodDeletionPreview.value =
+      await periodsStore.getPeriodDeletionPreview(period.id)
+  } catch (error) {
+    showDeleteModal.value = false
+    periodToDelete.value = null
+    alert(error?.message || 'Nie udało się policzyć danych okresu.')
+  }
 }
 
 const closeDeleteModal = () => {
@@ -1146,6 +1236,11 @@ const closeDeleteModal = () => {
 
   showDeleteModal.value = false
   periodToDelete.value = null
+  periodDeletionPreview.value = null
+}
+
+const selectAllPeriodDeletionOptions = () => {
+  periodDeletionOptions.value = getAllPeriodDeletionOptions()
 }
 
 const confirmDeletePeriod = async () => {
@@ -1157,11 +1252,20 @@ const confirmDeletePeriod = async () => {
   }
 
   try {
-    await periodsStore.deletePeriod(
-      periodToDelete.value.id
+    const summary = await periodsStore.deletePeriod(
+      periodToDelete.value.id,
+      {
+        removeEmployeeEntries:
+          periodDeletionOptions.value.employeeEntries,
+        removeManagerEntries:
+          periodDeletionOptions.value.managerEntries,
+        removeManagerCorrections:
+          periodDeletionOptions.value.managerCorrections
+      }
     )
 
     closeDeleteModal()
+    periodDeletionSummary.value = summary
   } catch (error) {
     alert(
       error?.message ||
@@ -1775,9 +1879,14 @@ const formatDateRange = (period) => {
 
 
 
-const getDemandModelName = (modelId) => {
+const getDemandModelName = (period) => {
+  const modelId = period?.demandModelId
   if (!modelId) {
     return 'nie wybrano'
+  }
+
+  if (period?.demandModelNameSnapshot) {
+    return period.demandModelNameSnapshot
   }
 
   const model = demandModels.value.find(
@@ -1935,3 +2044,35 @@ const reopenCurrentPeriod = async () => {
   }
 }
 </script>
+
+<style scoped>
+.availability-period-open-hint {
+  margin: 10px 0 0;
+  color: #64748b;
+  font-size: 13px;
+  line-height: 1.4;
+}
+
+.period-deletion-options {
+  display: grid;
+  gap: 10px;
+  margin-top: 16px;
+  text-align: left;
+}
+
+.period-deletion-options label {
+  display: flex;
+  align-items: flex-start;
+  gap: 9px;
+}
+
+.period-deletion-select-all {
+  justify-self: start;
+  border: 0;
+  padding: 6px 0;
+  color: #2563eb;
+  background: transparent;
+  font: inherit;
+  font-weight: 700;
+}
+</style>

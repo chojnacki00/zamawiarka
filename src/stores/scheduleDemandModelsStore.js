@@ -5,9 +5,12 @@ import {
   doc,
   onSnapshot,
   getDoc,
+  getDocs,
   addDoc,
   updateDoc,
   deleteDoc,
+  query,
+  where,
   serverTimestamp
 } from 'firebase/firestore'
 import { db } from '../firebase.js'
@@ -18,6 +21,13 @@ import {
   shouldIgnoreScheduleListenerCallback,
   shouldIgnoreScheduleListenerError
 } from '../utils/scheduleAvailabilityAccess.js'
+import {
+  findDemandModelPeriodDependencies
+} from '../utils/schedulePeriodDemandLifecycle.js'
+
+export const DEMAND_MODEL_ERROR_CODES = Object.freeze({
+  IN_USE: 'demand-model/in-use'
+})
 
 export const useScheduleDemandModelsStore = defineStore(
   'scheduleDemandModels',
@@ -251,6 +261,17 @@ export const useScheduleDemandModelsStore = defineStore(
       isSaving.value = true
 
       try {
+        const dependencies = await getModelDependencies(modelId)
+
+        if (dependencies.length) {
+          const error = new Error(
+            'Nie można usunąć modelu używanego przez okres dyspozycji.'
+          )
+          error.code = DEMAND_MODEL_ERROR_CODES.IN_USE
+          error.dependencies = dependencies
+          throw error
+        }
+
         await deleteDoc(
           doc(
             db,
@@ -274,6 +295,29 @@ export const useScheduleDemandModelsStore = defineStore(
       }
     }
 
+    const getModelDependencies = async modelId => {
+      const restaurantId = await getRestaurantId()
+      if (!restaurantId || !modelId) return []
+
+      const snapshot = await getDocs(query(
+        collection(
+          db,
+          'users',
+          restaurantId,
+          'grafik_okresy_dyspozycji'
+        ),
+        where('demandModelId', '==', modelId)
+      ))
+
+      return findDemandModelPeriodDependencies({
+        modelId,
+        periods: snapshot.docs.map(documentSnapshot => ({
+          id: documentSnapshot.id,
+          ...documentSnapshot.data()
+        }))
+      })
+    }
+
     const clearSensitiveData = () => {
       modelsListenerSlot.stop()
       listenerRestaurantId = null
@@ -291,6 +335,7 @@ export const useScheduleDemandModelsStore = defineStore(
       fetchModelById,
       addModel,
       updateModel,
+      getModelDependencies,
       deleteModel,
       clearSensitiveData
     }

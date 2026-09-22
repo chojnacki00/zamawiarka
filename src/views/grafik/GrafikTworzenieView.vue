@@ -779,7 +779,6 @@ import { db } from '../../firebase.js'
 import { useAuthorizationStore } from '../../stores/authorizationStore.js'
 import { useEmployeesStore } from '../../stores/employeesStore.js'
 import { useSchedulePositionsStore } from '../../stores/schedulePositionsStore.js'
-import { useScheduleDemandModelsStore } from '../../stores/scheduleDemandModelsStore.js'
 import {
   SCHEDULE_CREATION_ERROR_CODES,
   useScheduleDraftsStore
@@ -789,12 +788,14 @@ import {
   buildScheduleRangeProblems,
   isValidDateRange
 } from '../../utils/scheduleCreationValidation.js'
+import {
+  getDemandModelFromDaySnapshot
+} from '../../utils/schedulePeriodDemandLifecycle.js'
 
 const router = useRouter()
 const authorizationStore = useAuthorizationStore()
 const employeesStore = useEmployeesStore()
 const positionsStore = useSchedulePositionsStore()
-const demandModelsStore = useScheduleDemandModelsStore()
 const scheduleDraftsStore = useScheduleDraftsStore()
 
 const dateFrom = ref('')
@@ -944,9 +945,8 @@ const analyzeRange = async () => {
       where('date', '<=', dateTo.value)
     )
 
-    const [daysSnapshot, , creationSafety] = await Promise.all([
+    const [daysSnapshot, creationSafety] = await Promise.all([
       getDocs(daysQuery),
-      demandModelsStore.fetchModels(),
       scheduleDraftsStore.getCreationSafety({
         dateFrom: dateFrom.value,
         dateTo: dateTo.value
@@ -969,10 +969,6 @@ const analyzeRange = async () => {
 
     analyzedDayDocumentsByDate = dayDocumentsByDate
 
-    const modelsById = new Map(
-      demandModelsStore.models.map(model => [model.id, model])
-    )
-
     const allDates = getDateKeysInRange(
       dateFrom.value,
       dateTo.value
@@ -983,7 +979,8 @@ const analyzeRange = async () => {
 
     allDates.forEach(dateKey => {
       const dayDocument = dayDocumentsByDate.get(dateKey)
-      const modelId = dayDocument?.demandModelId || null
+      const demandModel = getDemandModelFromDaySnapshot(dayDocument)
+      const modelId = demandModel?.id || null
 
       if (!modelId) {
         missingDates.push(dateKey)
@@ -1001,7 +998,10 @@ const analyzeRange = async () => {
     const unknownModelGroups = []
 
     datesByModelId.forEach((dates, modelId) => {
-      const model = modelsById.get(modelId)
+      const representativeDay = dates
+        .map(dateKey => dayDocumentsByDate.get(dateKey))
+        .find(Boolean)
+      const model = getDemandModelFromDaySnapshot(representativeDay)
 
       if (!model) {
         unknownModelGroups.push({
@@ -1026,18 +1026,7 @@ const analyzeRange = async () => {
       return first.dates[0].localeCompare(second.dates[0])
     })
 
-    const unavailableModelDates = [...new Set([
-      ...missingDates,
-      ...unknownModelGroups.flatMap(group => group.dates),
-      ...(creationSafety.missingRequiredDataDates || [])
-    ])].sort()
-    const rangeProblems = buildScheduleRangeProblems({
-      missingDates: unavailableModelDates,
-      availabilityPeriods: creationSafety.availabilityPeriods,
-      openAvailabilityConflicts:
-        creationSafety.openAvailabilityConflicts,
-      scheduleConflicts: creationSafety.scheduleConflicts
-    })
+    const rangeProblems = creationSafety.rangeProblems
 
     if (rangeProblems.hasProblems) {
       analyzedDayDocumentsByDate = new Map()
@@ -1497,9 +1486,6 @@ const prepareGeneratorInput = async () => {
       }
     })
 
-    const modelsById = new Map(
-      demandModelsStore.models.map(model => [model.id, model])
-    )
     const allDates = getDateKeysInRange(
       dateFrom.value,
       dateTo.value
@@ -1507,9 +1493,7 @@ const prepareGeneratorInput = async () => {
     const daySummaries = allDates.map(dateKey => {
       const dayDocument =
         analyzedDayDocumentsByDate.get(dateKey)
-      const demandModel = modelsById.get(
-        dayDocument?.demandModelId
-      )
+      const demandModel = getDemandModelFromDaySnapshot(dayDocument)
 
       if (!demandModel) {
         throw new Error(
