@@ -5,6 +5,10 @@ import { db } from '../firebase.js'
 import { useAuthorizationStore } from './authorizationStore.js'
 import { isRestaurantContextCurrent } from '../utils/restaurantDataContext.js'
 import { normalizePermissionDependencies } from '../utils/permissionDependencies.js'
+import {
+  createProfileInUseError,
+  getEmployeeProfileDependencies
+} from '../utils/employeeProfileDependencies.js'
 
 const normalizeProfileData = profileData => ({
   ...(profileData || {}),
@@ -98,8 +102,25 @@ export const usePermissionProfilesStore = defineStore('permissionProfiles', () =
     } catch (error) { throw error }
   }
 
-  const deleteProfile = async (profileId) => {
+  const deleteProfile = async (profileId, {
+    employees = [],
+    dependenciesVerified = false
+  } = {}) => {
     useAuthorizationStore().requirePermission('can_manage_roles')
+    if (!dependenciesVerified) {
+      throw new Error('Nie udało się bezpiecznie sprawdzić przypisań profilu.')
+    }
+    const dependencies = getEmployeeProfileDependencies({
+      employees,
+      profileId,
+      field: 'permissionProfileId'
+    })
+    if (dependencies.length) {
+      throw createProfileInUseError({
+        profileType: 'Profil uprawnień',
+        dependencies
+      })
+    }
     const uid = await getUid()
     if (!uid) return
     try {

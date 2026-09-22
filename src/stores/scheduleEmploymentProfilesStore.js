@@ -15,6 +15,10 @@ import {
   createScheduleListenerSlot,
   shouldIgnoreScheduleListenerError
 } from '../utils/scheduleAvailabilityAccess.js'
+import {
+  createProfileInUseError,
+  getEmployeeProfileDependencies
+} from '../utils/employeeProfileDependencies.js'
 
 const TARGET_UNITS = ['week', 'month', 'settlementPeriod']
 export const EMPLOYMENT_PROFILE_ACCESS_PERMISSIONS = Object.freeze([
@@ -434,9 +438,26 @@ export const useScheduleEmploymentProfilesStore = defineStore('scheduleEmploymen
       }
     },
 
-    async deleteProfile(profileId) {
+    async deleteProfile(profileId, {
+      employees = [],
+      dependenciesVerified = false
+    } = {}) {
       requireEmploymentProfileAccess()
       if (!profileId || this.isDeleting) return false
+      if (!dependenciesVerified) {
+        throw new Error('Nie udało się bezpiecznie sprawdzić przypisań profilu.')
+      }
+      const dependencies = getEmployeeProfileDependencies({
+        employees,
+        profileId,
+        field: 'employmentProfileId'
+      })
+      if (dependencies.length) {
+        throw createProfileInUseError({
+          profileType: 'Profil zatrudnienia',
+          dependencies
+        })
+      }
       this.isDeleting = true
       this.error = ''
 
