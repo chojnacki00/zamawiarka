@@ -39,7 +39,10 @@
 
       <!-- Profile warunków pracy przypisywane później pracownikom -->
       <button
-        v-if="authorizationStore.hasPermission('can_manage_schedule')"
+        v-if="authorizationStore.hasAnyPermission([
+          'can_manage_employees',
+          'can_manage_schedule'
+        ])"
         @click="router.push('/ustawienia/profile-zatrudnienia')"
         class="item-card"
         style="width: 100%; text-align: center; margin-bottom: 8px; cursor: pointer; padding: 15px; font-size: 16px; font-weight: 600; color: #111827; display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;"

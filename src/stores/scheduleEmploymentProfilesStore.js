@@ -1,4 +1,5 @@
 import { defineStore } from 'pinia'
+import { watch } from 'vue'
 import { collection, deleteDoc, doc, getDoc, onSnapshot, serverTimestamp, setDoc } from 'firebase/firestore'
 import { getAuth } from 'firebase/auth'
 import { db } from '../firebase.js'
@@ -10,8 +11,16 @@ import {
 import {
   normalizeSettlementPeriodConfig
 } from '../domain/scheduleGenerator/settlementPeriods.js'
+import {
+  createScheduleListenerSlot,
+  shouldIgnoreScheduleListenerError
+} from '../utils/scheduleAvailabilityAccess.js'
 
 const TARGET_UNITS = ['week', 'month', 'settlementPeriod']
+export const EMPLOYMENT_PROFILE_ACCESS_PERMISSIONS = Object.freeze([
+  'can_manage_employees',
+  'can_manage_schedule'
+])
 
 const createId = prefix => {
   if (globalThis.crypto?.randomUUID) return `${prefix}_${globalThis.crypto.randomUUID()}`
@@ -181,9 +190,27 @@ const validateProfileConsistency = profile => {
 
 const cloneProfile = profile => JSON.parse(JSON.stringify(profile))
 
-let unsubscribeEmploymentProfiles = null
 let employmentProfilesRestaurantId = null
 let employmentProfilesReadyPromise = null
+let resolveEmploymentProfilesReady = null
+let stopEmploymentProfilesAccessWatch = null
+const employmentProfilesListenerSlot = createScheduleListenerSlot(
+  'employment-profiles'
+)
+
+export const hasEmploymentProfileAccess = authorizationStore => (
+  authorizationStore?.hasAnyPermission?.(
+    EMPLOYMENT_PROFILE_ACCESS_PERMISSIONS
+  ) === true
+)
+
+const requireEmploymentProfileAccess = () => {
+  if (!hasEmploymentProfileAccess(useAuthorizationStore())) {
+    throw new Error(
+      'Nie masz uprawnienia do zarządzania profilami zatrudnienia.'
+    )
+  }
+}
 
 export const useScheduleEmploymentProfilesStore = defineStore('scheduleEmploymentProfiles', {
   state: () => ({
@@ -195,11 +222,53 @@ export const useScheduleEmploymentProfilesStore = defineStore('scheduleEmploymen
   }),
 
   actions: {
-    clearSensitiveData() {
-      if (unsubscribeEmploymentProfiles) unsubscribeEmploymentProfiles()
-      unsubscribeEmploymentProfiles = null
+    stopProfilesListener({ clearProfiles = true } = {}) {
+      employmentProfilesListenerSlot.stop()
       employmentProfilesRestaurantId = null
       employmentProfilesReadyPromise = null
+      const resolveReady = resolveEmploymentProfilesReady
+      resolveEmploymentProfilesReady = null
+      this.isLoading = false
+      if (clearProfiles) {
+        this.profiles = []
+        this.error = ''
+      }
+      if (resolveReady) resolveReady(this.profiles)
+    },
+
+    ensureAccessWatcher() {
+      if (stopEmploymentProfilesAccessWatch) return
+
+      const store = this
+      const authorizationStore = useAuthorizationStore()
+      stopEmploymentProfilesAccessWatch = watch(
+        () => ({
+          restaurantId: authorizationStore.restaurantId,
+          hasAccess: hasEmploymentProfileAccess(authorizationStore)
+        }),
+        async (current, previous) => {
+          if (!current.hasAccess || !current.restaurantId) {
+            store.stopProfilesListener({ clearProfiles: true })
+            return
+          }
+
+          if (
+            previous?.hasAccess !== true ||
+            previous?.restaurantId !== current.restaurantId
+          ) {
+            await store.fetchProfiles({ installAccessWatcher: false })
+          }
+        },
+        { deep: true }
+      )
+    },
+
+    clearSensitiveData() {
+      this.stopProfilesListener({ clearProfiles: true })
+      if (stopEmploymentProfilesAccessWatch) {
+        stopEmploymentProfilesAccessWatch()
+        stopEmploymentProfilesAccessWatch = null
+      }
       this.$reset()
     },
 
@@ -207,14 +276,24 @@ export const useScheduleEmploymentProfilesStore = defineStore('scheduleEmploymen
       return useAuthorizationStore().requireRestaurantId()
     },
 
-    async fetchProfiles() {
+    async fetchProfiles({ installAccessWatcher = true } = {}) {
+      const authorizationStore = useAuthorizationStore()
+      if (installAccessWatcher) this.ensureAccessWatcher()
+      if (!hasEmploymentProfileAccess(authorizationStore)) {
+        this.stopProfilesListener({ clearProfiles: true })
+        return []
+      }
+
       const restaurantId = await this.getRestaurantId()
       if (!restaurantId) throw new Error('Nie udało się rozpoznać restauracji.')
-      if (unsubscribeEmploymentProfiles && employmentProfilesRestaurantId === restaurantId) {
+      if (
+        employmentProfilesListenerSlot.hasActive() &&
+        employmentProfilesRestaurantId === restaurantId
+      ) {
         return employmentProfilesReadyPromise || this.profiles
       }
 
-      if (unsubscribeEmploymentProfiles) unsubscribeEmploymentProfiles()
+      const listener = employmentProfilesListenerSlot.begin()
       employmentProfilesRestaurantId = restaurantId
       this.isLoading = true
       this.error = ''
@@ -222,41 +301,66 @@ export const useScheduleEmploymentProfilesStore = defineStore('scheduleEmploymen
 
       employmentProfilesReadyPromise = new Promise(resolve => {
         let firstSnapshot = true
-        unsubscribeEmploymentProfiles = onSnapshot(
+        const finishInitialLoad = () => {
+          if (!firstSnapshot) return
+          firstSnapshot = false
+          if (employmentProfilesListenerSlot.isCurrent(listener)) {
+            store.isLoading = false
+          }
+          if (resolveEmploymentProfilesReady === finishInitialLoad) {
+            resolveEmploymentProfilesReady = null
+          }
+          resolve(store.profiles)
+        }
+        resolveEmploymentProfilesReady = finishInitialLoad
+        const unsubscribe = onSnapshot(
           collection(db, 'users', restaurantId, 'grafik_profile_zatrudnienia'),
           snapshot => {
-            if (!isRestaurantContextCurrent(restaurantId, useAuthorizationStore().restaurantId)) {
-              if (firstSnapshot) {
-                firstSnapshot = false
-                store.isLoading = false
-                resolve(store.profiles)
-              }
+            const currentAuthorizationStore = useAuthorizationStore()
+            if (
+              !employmentProfilesListenerSlot.isCurrent(listener) ||
+              !hasEmploymentProfileAccess(currentAuthorizationStore) ||
+              !isRestaurantContextCurrent(
+                restaurantId,
+                currentAuthorizationStore.restaurantId
+              )
+            ) {
+              finishInitialLoad()
               return
             }
+            employmentProfilesListenerSlot.markSnapshotDelivered(listener)
             store.profiles = snapshot.docs
               .map(profileSnapshot => normalizeProfile({
                 id: profileSnapshot.id,
                 ...profileSnapshot.data()
               }))
               .sort((first, second) => first.name.localeCompare(second.name, 'pl'))
-            if (firstSnapshot) {
-              firstSnapshot = false
-              store.isLoading = false
-              resolve(store.profiles)
-            }
+            finishInitialLoad()
           },
           error => {
-            console.error('Błąd pobierania profili zatrudnienia:', error)
-            unsubscribeEmploymentProfiles = null
-            employmentProfilesRestaurantId = null
-            store.error = error?.message || 'Nie udało się pobrać profili zatrudnienia.'
-            store.isLoading = false
-            if (firstSnapshot) {
-              firstSnapshot = false
-              resolve(store.profiles)
+            if (shouldIgnoreScheduleListenerError({
+              listener,
+              isCurrentListener: employmentProfilesListenerSlot.isCurrent,
+              managerAccessRequired: true,
+              managerAccessAtStart: true,
+              error
+            })) {
+              finishInitialLoad()
+              employmentProfilesListenerSlot.finish(listener)
+              return
             }
+
+            console.error('Błąd pobierania profili zatrudnienia:', error)
+            if (employmentProfilesListenerSlot.isCurrent(listener)) {
+              employmentProfilesRestaurantId = null
+              store.error = error?.message || 'Nie udało się pobrać profili zatrudnienia.'
+              store.isLoading = false
+            }
+            employmentProfilesListenerSlot.finish(listener)
+            finishInitialLoad()
           }
         )
+        employmentProfilesListenerSlot.attach(listener, unsubscribe)
       })
 
       return employmentProfilesReadyPromise
@@ -267,7 +371,7 @@ export const useScheduleEmploymentProfilesStore = defineStore('scheduleEmploymen
       const normalizedProfile = normalizeProfile(profile)
       if (!normalizedProfile.name) throw new Error('Wpisz nazwę profilu zatrudnienia.')
       validateProfileConsistency(normalizedProfile)
-      useAuthorizationStore().requirePermission('can_manage_schedule')
+      requireEmploymentProfileAccess()
 
       this.isSaving = true
       this.error = ''
@@ -331,7 +435,7 @@ export const useScheduleEmploymentProfilesStore = defineStore('scheduleEmploymen
     },
 
     async deleteProfile(profileId) {
-      useAuthorizationStore().requirePermission('can_manage_schedule')
+      requireEmploymentProfileAccess()
       if (!profileId || this.isDeleting) return false
       this.isDeleting = true
       this.error = ''

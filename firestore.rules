@@ -1093,7 +1093,9 @@ service cloud.firestore {
       }
 
       match /grafik_profile_zatrudnienia/{profileId} {
-        allow read, create, update, delete: if canManageSchedule(restaurantId);
+        allow read, create, update, delete: if
+          canManageEmployees(restaurantId) ||
+          canManageSchedule(restaurantId);
       }
 
       match /grafiki/{scheduleId} {
