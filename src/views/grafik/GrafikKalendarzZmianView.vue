@@ -26,7 +26,7 @@
               :key="employee.id"
               :value="employee.id"
             >
-              {{ getEmployeeName(employee) }}
+              {{ employee.displayName }}
             </option>
           </select>
         </label>
@@ -175,6 +175,7 @@ import {
 import { getEmployeeFullName } from '../../utils/employeeAssignments.js'
 import {
   PUBLISHED_CALENDAR_WEEKDAYS,
+  buildPublishedCalendarEmployeeOptions,
   buildPublishedCalendarDayPresentation,
   buildPublishedMonthGrid,
   chooseInitialPublishedMonth,
@@ -224,14 +225,12 @@ const ownEmployeeName = computed(() => (
   'Nieznany pracownik'
 ))
 const selectableEmployees = computed(() => (
-  [...employeesStore.employees]
-    .filter(employee => employee.aktywny !== false)
-    .sort((first, second) => (
-      getEmployeeName(first).localeCompare(
-        getEmployeeName(second),
-        'pl'
-      )
-    ))
+  buildPublishedCalendarEmployeeOptions({
+    employees: employeesStore.employees,
+    daysByDate: displayedMonthKey.value
+      ? calendarStore.getMonthDays(displayedMonthKey.value)
+      : {}
+  })
 ))
 const publishedMonthKeys = computed(() => (
   calendarStore.calendarIndex.publishedMonthKeys || []

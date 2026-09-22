@@ -3,6 +3,7 @@ import test from 'node:test'
 import {
   buildPublishedCalendarIndex,
   buildPublishedCalendarDayPresentation,
+  buildPublishedCalendarEmployeeOptions,
   buildPublishedDayAriaLabel,
   buildPublishedMonthGrid,
   buildPublishedShiftStack,
@@ -530,4 +531,41 @@ test('osoba bez can_view_schedule nie ma dostępu', () => {
 
   assert.equal(access.canAccess, false)
   assert.equal(resolvePublishedCalendarEmployeeId({ access }), null)
+})
+
+test('lista pracowników zachowuje historyczną osobę wyłącznie ze snapshotu', () => {
+  const options = buildPublishedCalendarEmployeeOptions({
+    employees: [
+      { id: 'employee-current', imie: 'Anna', nazwisko: 'Nowak', aktywny: true }
+    ],
+    daysByDate: {
+      '2026-09-01': {
+        shifts: [
+          {
+            id: 'shift-history',
+            employeeId: 'employee-removed',
+            employeeNameSnapshot: 'Kasia Test'
+          },
+          {
+            id: 'shift-current',
+            employeeId: 'employee-current',
+            employeeNameSnapshot: 'Stara nazwa Anny'
+          }
+        ]
+      }
+    }
+  })
+
+  assert.deepEqual(options, [
+    {
+      id: 'employee-current',
+      displayName: 'Anna Nowak',
+      isHistorical: false
+    },
+    {
+      id: 'employee-removed',
+      displayName: 'Kasia Test',
+      isHistorical: true
+    }
+  ])
 })

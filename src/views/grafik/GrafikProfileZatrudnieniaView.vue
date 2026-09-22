@@ -613,6 +613,32 @@
       </div>
     </div>
 
+    <div v-if="profileDependencies.length" class="app-dialog-overlay employment-delete-overlay">
+      <div class="app-dialog-card employment-delete-dialog">
+        <div class="app-dialog-icon employment-future-start-icon">!</div>
+        <div class="app-dialog-title">Profil jest używany</div>
+        <div class="app-dialog-message">
+          Profil „{{ form.name }}” jest przypisany do {{ profileDependencies.length }}
+          {{ profileDependencies.length === 1 ? 'pracownika' : 'pracowników' }}.
+          Najpierw zmień przypisanie w profilu pracownika.
+        </div>
+        <div class="employment-profile-dependency-list">
+          <button
+            v-for="dependency in profileDependencies"
+            :key="dependency.employeeId"
+            type="button"
+            @click="openEmployeeProfile(dependency.employeeId)"
+          >
+            <strong>{{ dependency.employeeName }}</strong>
+            <span>{{ dependency.statusLabel }}</span>
+          </button>
+        </div>
+        <div class="app-dialog-actions">
+          <button class="app-dialog-button app-dialog-ok" type="button" @click="profileDependencies = []">OK</button>
+        </div>
+      </div>
+    </div>
+
     <div v-if="feedback.visible" class="app-dialog-overlay employment-feedback-overlay">
       <div class="app-dialog-card employment-feedback-card" :class="feedback.type">
         <div class="app-dialog-icon">{{ feedback.type === 'success' ? '✓' : '!' }}</div>
@@ -633,6 +659,7 @@ import {
   createDefaultEmploymentProfile,
   useScheduleEmploymentProfilesStore
 } from '../../stores/scheduleEmploymentProfilesStore.js'
+import { useEmployeesStore } from '../../stores/employeesStore.js'
 import {
   getRequiredWeeklyMaximumHours,
   getWeeklyMaximumValidationMessage
@@ -646,6 +673,7 @@ import {
 
 const router = useRouter()
 const profilesStore = useScheduleEmploymentProfilesStore()
+const employeesStore = useEmployeesStore()
 const showEditor = ref(false)
 const showDeleteConfirm = ref(false)
 const showFutureStartConfirm = ref(false)
@@ -654,6 +682,7 @@ const editorError = ref('')
 const form = reactive(createDefaultEmploymentProfile())
 const openSections = reactive({ basic: false, hours: false, rest: false, breaks: false })
 const feedback = reactive({ visible: false, type: 'success', title: '', message: '' })
+const profileDependencies = ref([])
 const settlementPeriodStartDateInput = ref(null)
 const settlementPeriodStartMonthTrigger = ref(null)
 const monthPickerDialog = ref(null)
@@ -1131,14 +1160,26 @@ const saveProfile = async ({ confirmFutureStart = false } = {}) => {
 
 const deleteProfile = async () => {
   try {
-    await profilesStore.deleteProfile(form.id)
+    await profilesStore.deleteProfile(form.id, {
+      employees: employeesStore.employees,
+      dependenciesVerified: true
+    })
     showDeleteConfirm.value = false
     showEditor.value = false
     showFeedback('success', 'Profil usunięty', 'Profil zatrudnienia został usunięty.')
   } catch (error) {
     showDeleteConfirm.value = false
+    if (error?.code === 'profile/in-use') {
+      profileDependencies.value = error.dependencies || []
+      return
+    }
     editorError.value = error?.message || 'Nie udało się usunąć profilu.'
   }
+}
+
+const openEmployeeProfile = employeeId => {
+  profileDependencies.value = []
+  router.push({ path: '/zespol', query: { employeeId } })
 }
 
 const formatTarget = profile => {
@@ -1160,7 +1201,10 @@ const goBack = () => router.push('/ustawienia')
 
 onMounted(async () => {
   try {
-    await profilesStore.fetchProfiles()
+    await Promise.all([
+      profilesStore.fetchProfiles(),
+      employeesStore.fetchEmployees()
+    ])
   } catch (error) {
     console.error(error)
   }
@@ -1667,6 +1711,22 @@ onMounted(async () => {
 .employment-delete-dialog,
 .employment-feedback-card { width: min(390px, calc(100% - 28px)); }
 .employment-delete-icon { background: #fee2e2; color: #dc2626; }
+.employment-profile-dependency-list {
+  display: grid;
+  gap: 8px;
+  margin: 14px 0;
+}
+.employment-profile-dependency-list button {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 11px 12px;
+  border: 1px solid #e2e8f0;
+  border-radius: 12px;
+  background: #f8fafc;
+  color: #334155;
+}
+.employment-profile-dependency-list span { color: #64748b; }
 .employment-feedback-card.success .app-dialog-icon { background: #dcfce7; color: #16a34a; }
 
 @media (max-width: 620px) {

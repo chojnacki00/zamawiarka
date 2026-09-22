@@ -157,7 +157,10 @@ const EXACT_ROUTE_REQUIREMENTS = Object.freeze({
   '/zamawiarka': ['can_view_zamawiarka', 'can_create_orders', 'can_edit_products'],
   '/rentownosc': ['can_view_foodcost', 'can_edit_menu'],
   '/ustawienia': ['can_manage_roles', 'can_manage_employees', 'can_manage_schedule'],
-  '/ustawienia/profile-zatrudnienia': ['can_manage_schedule'],
+  '/ustawienia/profile-zatrudnienia': [
+    'can_manage_employees',
+    'can_manage_schedule'
+  ],
   '/ustawienia/grupy-pracownicze': ['can_manage_employees'],
   '/profile-uprawnien': ['can_manage_roles'],
   '/stanowiska-grafik': ['can_manage_roles'],

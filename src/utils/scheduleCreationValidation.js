@@ -161,6 +161,59 @@ export const getMissingDemandModelDates = ({
   })
 }
 
+export const getMissingDemandModelGuidance = ({
+  missingDates = [],
+  availabilityPeriods = null
+} = {}) => {
+  const normalizedDates = [...new Set(
+    (Array.isArray(missingDates) ? missingDates : [])
+      .filter(isValidDateKey)
+  )]
+  const modelExplanation = (
+    'Model określa wymagane stanowiska, godziny oraz liczbę pracowników.'
+  )
+
+  if (!Array.isArray(availabilityPeriods)) {
+    return (
+      'Przejdź do okresów dyspozycji. Utwórz brakujący okres albo edytuj ' +
+      'istniejący i wybierz model zapotrzebowania. ' + modelExplanation
+    )
+  }
+
+  const periods = availabilityPeriods.filter(period => (
+    isValidDateRange(period?.dateFrom, period?.dateTo)
+  ))
+  const datesWithPeriod = normalizedDates.filter(dateKey => (
+    periods.some(period => (
+      dateKey >= period.dateFrom && dateKey <= period.dateTo
+    ))
+  ))
+
+  if (datesWithPeriod.length === 0) {
+    return (
+      'Dla tych dat nie został przygotowany okres dyspozycji z modelem ' +
+      'zapotrzebowania. Przejdź do okresów dyspozycji, utwórz okres dla ' +
+      'wskazanego zakresu i wybierz model zapotrzebowania. ' +
+      modelExplanation
+    )
+  }
+
+  if (datesWithPeriod.length === normalizedDates.length) {
+    return (
+      'Dla tych dat istnieje okres dyspozycji bez prawidłowego modelu ' +
+      'zapotrzebowania. Przejdź do okresów dyspozycji, edytuj okres i ' +
+      'wybierz model zapotrzebowania. ' + modelExplanation
+    )
+  }
+
+  return (
+    'Dla części dat nie istnieje okres dyspozycji, a pozostałe należą do ' +
+    'okresu bez prawidłowego modelu zapotrzebowania. Przejdź do okresów ' +
+    'dyspozycji, utwórz brakujący okres, edytuj istniejący i wybierz model. ' +
+    modelExplanation
+  )
+}
+
 export const getOpenAvailabilityBlockDetails = conflicts => {
   const firstConflict = Array.isArray(conflicts) ? conflicts[0] : null
   if (!firstConflict) return ''
@@ -203,6 +256,7 @@ export const getScheduleConflictMessage = conflicts => {
 export const buildScheduleRangeProblems = ({
   dateRangeError = '',
   missingDates = [],
+  availabilityPeriods = null,
   openAvailabilityConflicts = [],
   scheduleConflicts = []
 } = {}) => {
@@ -249,6 +303,12 @@ export const buildScheduleRangeProblems = ({
     sections.push({
       key: 'missing-models',
       title: 'Brak modelu zapotrzebowania dla dni:',
+      description: getMissingDemandModelGuidance({
+        missingDates: normalizedMissingDates,
+        availabilityPeriods
+      }),
+      action: 'availability-periods',
+      actionLabel: 'Przejdź do okresów dyspozycji',
       items: normalizedMissingDates.map(formatPolishDateKey)
     })
   }

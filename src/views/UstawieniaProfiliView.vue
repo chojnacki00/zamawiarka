@@ -50,6 +50,7 @@
             <div style="display: flex; gap: 10px;">
               <!-- Ikonka Usuń -->
               <button 
+                v-if="canInspectProfileDependencies"
                 @click.stop="confirmDelete(profil)"
                 @keydown.stop
                 style="background: #fef2f2; border: 1px solid #fecaca; border-radius: 8px; color: #ef4444; cursor: pointer; padding: 8px; display: flex; align-items: center; justify-content: center; transition: background 0.2s;"
@@ -164,15 +165,31 @@
 
         <h3 style="margin-top: 0; margin-bottom: 12px; color: #111827; font-size: 20px; font-weight: 700;">Usuń profil</h3>
         <p style="color: #6b7280; font-size: 15px; margin-bottom: 25px; line-height: 1.5;">
-          Czy na pewno chcesz usunąć: <br>
+          <template v-if="profileDependencies.length">
+            Profil jest przypisany do {{ profileDependencies.length }}
+            {{ profileDependencies.length === 1 ? 'pracownika' : 'pracowników' }}.
+            Najpierw zmień przypisanie w profilu pracownika.<br>
+          </template>
+          <template v-else>Czy na pewno chcesz usunąć: <br></template>
           <strong translate="no" class="notranslate" style="color: #374151; font-size: 16px;">{{ profileToDelete?.nazwa }}</strong>?
         </p>
+        <div v-if="profileDependencies.length" class="permission-profile-dependencies">
+          <button
+            v-for="dependency in profileDependencies"
+            :key="dependency.employeeId"
+            type="button"
+            @click="openEmployeeProfile(dependency.employeeId)"
+          >
+            <strong>{{ dependency.employeeName }}</strong>
+            <span>{{ dependency.statusLabel }}</span>
+          </button>
+        </div>
         
         <div style="display: flex; gap: 12px;">
           <button @click="showDeleteModal = false" :disabled="isSaving" style="flex: 1; padding: 14px; border: 1px solid #d1d5db; background: white; color: #374151; font-weight: 600; font-size: 15px; border-radius: 10px; cursor: pointer;">
             Anuluj
           </button>
-          <button @click="executeDelete" :disabled="isSaving" style="flex: 1; padding: 14px; border: none; background: #ef4444; color: white; font-weight: 600; font-size: 15px; border-radius: 10px; cursor: pointer; box-shadow: 0 4px 6px -1px rgba(239, 68, 68, 0.2);">
+          <button v-if="!profileDependencies.length" @click="executeDelete" :disabled="isSaving" style="flex: 1; padding: 14px; border: none; background: #ef4444; color: white; font-weight: 600; font-size: 15px; border-radius: 10px; cursor: pointer; box-shadow: 0 4px 6px -1px rgba(239, 68, 68, 0.2);">
             {{ isSaving ? 'Usuwanie...' : 'Usuń' }}
           </button>
         </div>
@@ -182,10 +199,13 @@
 </template>
 
 <script setup>
-import { ref, onMounted } from 'vue'
+import { computed, ref, onMounted } from 'vue'
 import { useRouter } from 'vue-router'
 import { PERMISSIONS_DICTIONARY } from '../config/permissions.js'
 import { usePermissionProfilesStore } from '../stores/permissionProfilesStore.js'
+import { useEmployeesStore } from '../stores/employeesStore.js'
+import { useAuthorizationStore } from '../stores/authorizationStore.js'
+import { getEmployeeProfileDependencies } from '../utils/employeeProfileDependencies.js'
 import {
   normalizePermissionDependencies,
   togglePermissionWithDependencies
@@ -193,10 +213,19 @@ import {
 
 const router = useRouter()
 const profilesStore = usePermissionProfilesStore()
+const employeesStore = useEmployeesStore()
+const authorizationStore = useAuthorizationStore()
+const canInspectProfileDependencies = computed(() => (
+  authorizationStore.hasAnyPermission([
+    'can_manage_employees',
+    'can_manage_schedule'
+  ])
+))
 
 // Pobranie danych z Firebase przy otwarciu tego widoku
 onMounted(() => {
   profilesStore.fetchProfiles()
+  if (canInspectProfileDependencies.value) employeesStore.fetchEmployees()
 })
 
 // Obsługa przycisku "Wstecz" na górnym pasku
@@ -216,6 +245,7 @@ const isSaving = ref(false) // Zabezpieczenie przed podwójnym kliknięciem
 
 const showDeleteModal = ref(false)
 const profileToDelete = ref(null)
+const profileDependencies = ref([])
 
 const openForm = (profile = null) => {
   if (profile) {
@@ -329,7 +359,18 @@ const saveProfile = async () => {
 
 const confirmDelete = (profile) => {
   profileToDelete.value = profile
+  profileDependencies.value = getEmployeeProfileDependencies({
+    employees: employeesStore.employees,
+    profileId: profile.id,
+    field: 'permissionProfileId'
+  })
   showDeleteModal.value = true
+}
+
+const openEmployeeProfile = employeeId => {
+  showDeleteModal.value = false
+  profileDependencies.value = []
+  router.push({ path: '/zespol', query: { employeeId } })
 }
 
 // Usunięcie z Firebase
@@ -337,7 +378,10 @@ const executeDelete = async () => {
   if (profileToDelete.value && !isSaving.value) {
     isSaving.value = true
     try {
-      await profilesStore.deleteProfile(profileToDelete.value.id)
+      await profilesStore.deleteProfile(profileToDelete.value.id, {
+        employees: employeesStore.employees,
+        dependenciesVerified: canInspectProfileDependencies.value
+      })
       showDeleteModal.value = false
       profileToDelete.value = null
     } catch (error) {
@@ -348,3 +392,22 @@ const executeDelete = async () => {
   }
 }
 </script>
+
+<style scoped>
+.permission-profile-dependencies {
+  display: grid;
+  gap: 8px;
+  margin: 0 0 20px;
+}
+.permission-profile-dependencies button {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 11px 12px;
+  border: 1px solid #e2e8f0;
+  border-radius: 12px;
+  background: #f8fafc;
+  color: #334155;
+}
+.permission-profile-dependencies span { color: #64748b; }
+</style>

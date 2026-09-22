@@ -606,6 +606,13 @@
           >
             <strong>{{ section.title }}</strong>
 
+            <p
+              v-if="section.description"
+              class="schedule-range-problem-description"
+            >
+              {{ section.description }}
+            </p>
+
             <ul>
               <li
                 v-for="item in section.items"
@@ -614,6 +621,15 @@
                 {{ item }}
               </li>
             </ul>
+
+            <button
+              v-if="section.action === 'availability-periods'"
+              class="schedule-range-problem-link"
+              type="button"
+              @click="openAvailabilityPeriods"
+            >
+              {{ section.actionLabel }}
+            </button>
           </section>
         </div>
 
@@ -1017,6 +1033,7 @@ const analyzeRange = async () => {
     ])].sort()
     const rangeProblems = buildScheduleRangeProblems({
       missingDates: unavailableModelDates,
+      availabilityPeriods: creationSafety.availabilityPeriods,
       openAvailabilityConflicts:
         creationSafety.openAvailabilityConflicts,
       scheduleConflicts: creationSafety.scheduleConflicts
@@ -1648,6 +1665,11 @@ const openRangeProblemsDialog = problems => {
     visible: true,
     sections: problems.sections
   }
+}
+
+const openAvailabilityPeriods = () => {
+  closeRangeProblemsDialog()
+  router.push({ name: 'GrafikOkresyDyspozycji' })
 }
 
 const closeAtomicConflictDialog = () => {
@@ -2717,6 +2739,10 @@ const isSelectedCalendarDay = day => {
   color: #991b1b;
 }
 
+.schedule-range-problem-description {
+  margin: 8px 0 0;
+}
+
 .schedule-range-problem-section ul {
   margin: 8px 0 0;
   padding-left: 20px;
@@ -2724,6 +2750,24 @@ const isSelectedCalendarDay = day => {
 
 .schedule-range-problem-section li + li {
   margin-top: 4px;
+}
+
+.schedule-range-problem-link {
+  width: 100%;
+  min-height: 44px;
+  margin-top: 12px;
+  padding: 10px 14px;
+  border: 1px solid #2563eb;
+  border-radius: 12px;
+  color: #1d4ed8;
+  background: #eff6ff;
+  font: inherit;
+  font-weight: 800;
+  cursor: pointer;
+}
+
+.schedule-range-problem-link:active {
+  transform: scale(0.985);
 }
 
 .schedule-atomic-conflict-dates {

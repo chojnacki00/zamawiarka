@@ -2235,6 +2235,161 @@ test('can_manage_schedule wymaga również podstawowego can_view_schedule', asyn
   ), { name: 'Niedozwolony' }))
 })
 
+test('administrator zarządza profilami zatrudnienia', async () => {
+  await seedOwner()
+  const db = context({
+    uid: 'owner-auth',
+    email: 'owner@example.com'
+  }).firestore()
+  const profileRef = doc(
+    db,
+    'users/restaurant-a/grafik_profile_zatrudnienia/profile-owner'
+  )
+
+  await assertSucceeds(setDoc(profileRef, {
+    id: 'profile-owner',
+    name: 'Profil administratora'
+  }))
+  await assertSucceeds(getDoc(profileRef))
+  await assertSucceeds(updateDoc(profileRef, {
+    name: 'Profil administratora po zmianie'
+  }))
+  await assertSucceeds(deleteDoc(profileRef))
+})
+
+test('manager zespołu zarządza profilami zatrudnienia bez dostępu do grafiku', async () => {
+  await seedEmployeeAccess({
+    permissions: { can_manage_employees: true }
+  })
+  await seed([
+    ['users/restaurant-a/employees/employee-target', {
+      id: 'employee-target',
+      imie: 'Cel',
+      nazwisko: 'Profilu',
+      aktywny: true,
+      permissionProfileId: null
+    }],
+    ['users/restaurant-a/grafik_profile_zatrudnienia/profile-existing', {
+      id: 'profile-existing',
+      name: 'Istniejący profil'
+    }],
+    ['users/restaurant-a/scheduleDemandModels/model-forbidden', {
+      id: 'model-forbidden',
+      name: 'Niedostępny model'
+    }],
+    ['users/restaurant-a/grafiki/schedule-forbidden', {
+      id: 'schedule-forbidden',
+      name: 'Niedostępny grafik'
+    }]
+  ])
+  const db = context({
+    uid: 'employee-auth',
+    email: 'employee@example.com'
+  }).firestore()
+  const profilesRef = collection(
+    db,
+    'users/restaurant-a/grafik_profile_zatrudnienia'
+  )
+  const createdProfileRef = doc(profilesRef, 'profile-created')
+  const unusedProfileRef = doc(profilesRef, 'profile-unused')
+
+  await assertSucceeds(getDocs(profilesRef))
+  await assertSucceeds(setDoc(createdProfileRef, {
+    id: 'profile-created',
+    name: 'Nowy profil'
+  }))
+  await assertSucceeds(updateDoc(createdProfileRef, {
+    name: 'Edytowany profil'
+  }))
+  await assertSucceeds(updateDoc(doc(
+    db,
+    'users/restaurant-a/employees/employee-target'
+  ), {
+    employmentProfileId: 'profile-created',
+    employmentPercentage: 80
+  }))
+  await assertSucceeds(setDoc(unusedProfileRef, {
+    id: 'profile-unused',
+    name: 'Profil do usunięcia'
+  }))
+  await assertSucceeds(deleteDoc(unusedProfileRef))
+
+  const target = await getDoc(doc(
+    db,
+    'users/restaurant-a/employees/employee-target'
+  ))
+  assert.equal(target.data().employmentProfileId, 'profile-created')
+  assert.equal(target.data().employmentPercentage, 80)
+
+  await assertFails(getDocs(collection(
+    db,
+    'users/restaurant-a/scheduleDemandModels'
+  )))
+  await assertFails(getDoc(doc(
+    db,
+    'users/restaurant-a/grafiki/schedule-forbidden'
+  )))
+})
+
+test('manager grafiku zachowuje zarządzanie profilami zatrudnienia', async () => {
+  await seedEmployeeAccess({
+    permissions: {
+      can_view_schedule: true,
+      can_manage_schedule: true,
+      can_manage_employees: false
+    }
+  })
+  const db = context({
+    uid: 'employee-auth',
+    email: 'employee@example.com'
+  }).firestore()
+  const profileRef = doc(
+    db,
+    'users/restaurant-a/grafik_profile_zatrudnienia/profile-schedule'
+  )
+
+  await assertSucceeds(setDoc(profileRef, {
+    id: 'profile-schedule',
+    name: 'Profil grafiku'
+  }))
+  await assertSucceeds(getDoc(profileRef))
+  await assertSucceeds(updateDoc(profileRef, {
+    name: 'Profil grafiku po zmianie'
+  }))
+  await assertSucceeds(deleteDoc(profileRef))
+})
+
+test('pracownik bez obu uprawnień nie odczytuje ani nie zmienia profili zatrudnienia', async () => {
+  await seedEmployeeAccess({ permissions: {} })
+  await seed([[
+    'users/restaurant-a/grafik_profile_zatrudnienia/profile-protected',
+    { id: 'profile-protected', name: 'Profil chroniony' }
+  ]])
+  const db = context({
+    uid: 'employee-auth',
+    email: 'employee@example.com'
+  }).firestore()
+  const profileRef = doc(
+    db,
+    'users/restaurant-a/grafik_profile_zatrudnienia/profile-protected'
+  )
+
+  await assertFails(getDoc(profileRef))
+  await assertFails(getDocs(collection(
+    db,
+    'users/restaurant-a/grafik_profile_zatrudnienia'
+  )))
+  await assertFails(setDoc(doc(
+    db,
+    'users/restaurant-a/grafik_profile_zatrudnienia/profile-forbidden'
+  ), {
+    id: 'profile-forbidden',
+    name: 'Niedozwolony profil'
+  }))
+  await assertFails(updateDoc(profileRef, { name: 'Niedozwolona zmiana' }))
+  await assertFails(deleteDoc(profileRef))
+})
+
 test('nazwa profilu nie nadaje uprawnień grafiku', async () => {
   await seedEmployeeAccess({
     profileName: 'Administrator grafiku',
