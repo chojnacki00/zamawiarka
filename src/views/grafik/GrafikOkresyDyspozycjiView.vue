@@ -108,6 +108,7 @@
             v-if="!isPeriodEffectivelyOpen(period)"
             class="app-list-row-delete"
             type="button"
+            :disabled="periodDeletionOpening || periodsStore.isSaving"
             title="Usuń okres"
             aria-label="Usuń okres"
             @click.stop="openDeleteModal(period)"
@@ -754,7 +755,13 @@
         </div>
 
         <div class="app-dialog-message">
-          <template v-if="periodDeletionPreview">
+          <template v-if="periodDeletionMode === 'draft'">
+            Okres i jego ustawienia zostaną usunięte.
+            Ten szkic nie był jeszcze otwarty, dlatego nie zawiera
+            dyspozycji ani przypisania modelu do dni.
+          </template>
+
+          <template v-else-if="periodDeletionPreview">
             Wybierz dane, które mają zostać usunięte dla okresu
             {{ formatDate(periodDeletionPreview.dateFrom) }}–{{ formatDate(periodDeletionPreview.dateTo) }}.
             Utworzone grafiki nie zostaną zmienione.
@@ -766,7 +773,13 @@
               </label>
               <label>
                 <input type="checkbox" checked disabled>
-                Snapshoty modeli dni ({{ periodDeletionPreview.counts.daySnapshots }})
+                <span>
+                  <strong>Przypisanie modelu zapotrzeb. ({{ periodDeletionPreview.counts.daySnapshots }})</strong>
+                  <small>
+                    Usunięte zostanie przypisanie modelu do dni tego okresu.
+                    Sam model zapotrzebowania nie zostanie usunięty.
+                  </small>
+                </span>
               </label>
               <label>
                 <input v-model="periodDeletionOptions.employeeEntries" type="checkbox">
@@ -790,9 +803,6 @@
             </div>
           </template>
 
-          <template v-else>
-            Obliczanie danych okresu...
-          </template>
         </div>
 
         <div class="app-dialog-actions">
@@ -808,7 +818,11 @@
           <button
             class="app-dialog-button app-dialog-delete"
             type="button"
-            :disabled="periodsStore.isSaving || !periodDeletionPreview"
+            :disabled="
+              periodsStore.isSaving ||
+              periodDeletionSubmitting ||
+              (periodDeletionMode === 'data' && !periodDeletionPreview)
+            "
             @click="confirmDeletePeriod"
           >
             {{
@@ -830,7 +844,7 @@
         <div class="app-dialog-title">Okres został usunięty</div>
         <div class="app-dialog-message">
           <div>Usunięto okres: {{ periodDeletionSummary.period }}</div>
-          <div>Usunięto snapshoty modeli: {{ periodDeletionSummary.daySnapshots }} dni</div>
+          <div>Przypisanie modelu zapotrzeb. ({{ periodDeletionSummary.daySnapshots }})</div>
           <div>Usunięto dyspozycje pracowników: {{ periodDeletionSummary.employeeEntries }}</div>
           <div>Usunięto dyspozycje managera: {{ periodDeletionSummary.managerEntries }}</div>
           <div>Usunięto poprawki managera: {{ periodDeletionSummary.managerCorrections }}</div>
@@ -874,7 +888,8 @@ import {
 } from '../../utils/scheduleAvailabilityPeriodDefaults.js'
 import {
   getAllPeriodDeletionOptions,
-  getDefaultPeriodDeletionOptions
+  getDefaultPeriodDeletionOptions,
+  hasAvailabilityPeriodBeenOpened
 } from '../../utils/schedulePeriodDemandLifecycle.js'
 
 const router = useRouter()
@@ -910,9 +925,12 @@ const loadError = ref('')
 
 const showDeleteModal = ref(false)
 const periodToDelete = ref(null)
+const periodDeletionMode = ref(null)
 const periodDeletionPreview = ref(null)
 const periodDeletionOptions = ref(getDefaultPeriodDeletionOptions())
 const periodDeletionSummary = ref(null)
+const periodDeletionOpening = ref(false)
+const periodDeletionSubmitting = ref(false)
 
 const scheduleConflictModal = ref({
   visible: false,
@@ -1209,34 +1227,54 @@ const handlePeriodOpenError = error => {
 const openDeleteModal = async (period) => {
   if (
     !period ||
-    isPeriodEffectivelyOpen(period)
+    isPeriodEffectivelyOpen(period) ||
+    periodDeletionOpening.value ||
+    periodsStore.isSaving
   ) {
     return
   }
 
   periodToDelete.value = period
+  periodDeletionMode.value = hasAvailabilityPeriodBeenOpened(period)
+    ? 'data'
+    : 'draft'
   periodDeletionPreview.value = null
   periodDeletionOptions.value = getDefaultPeriodDeletionOptions()
-  showDeleteModal.value = true
 
-  try {
-    periodDeletionPreview.value =
-      await periodsStore.getPeriodDeletionPreview(period.id)
-  } catch (error) {
-    showDeleteModal.value = false
-    periodToDelete.value = null
-    alert(error?.message || 'Nie udało się policzyć danych okresu.')
-  }
-}
-
-const closeDeleteModal = () => {
-  if (periodsStore.isSaving) {
+  if (periodDeletionMode.value === 'draft') {
+    showDeleteModal.value = true
     return
   }
 
+  periodDeletionOpening.value = true
+  try {
+    const preview = await periodsStore.getPeriodDeletionPreview(period.id)
+    if (periodToDelete.value?.id !== period.id) return
+
+    periodDeletionPreview.value = preview
+    showDeleteModal.value = true
+  } catch (error) {
+    periodToDelete.value = null
+    periodDeletionMode.value = null
+    alert(error?.message || 'Nie udało się policzyć danych okresu.')
+  } finally {
+    periodDeletionOpening.value = false
+  }
+}
+
+const resetDeleteModal = () => {
   showDeleteModal.value = false
   periodToDelete.value = null
+  periodDeletionMode.value = null
   periodDeletionPreview.value = null
+}
+
+const closeDeleteModal = () => {
+  if (periodsStore.isSaving || periodDeletionSubmitting.value) {
+    return
+  }
+
+  resetDeleteModal()
 }
 
 const selectAllPeriodDeletionOptions = () => {
@@ -1246,12 +1284,22 @@ const selectAllPeriodDeletionOptions = () => {
 const confirmDeletePeriod = async () => {
   if (
     !periodToDelete.value ||
-    periodsStore.isSaving
+    periodsStore.isSaving ||
+    periodDeletionSubmitting.value
   ) {
     return
   }
 
+  periodDeletionSubmitting.value = true
   try {
+    if (periodDeletionMode.value === 'draft') {
+      await periodsStore.deleteNeverOpenedDraft(
+        periodToDelete.value.id
+      )
+      resetDeleteModal()
+      return
+    }
+
     const summary = await periodsStore.deletePeriod(
       periodToDelete.value.id,
       {
@@ -1264,13 +1312,15 @@ const confirmDeletePeriod = async () => {
       }
     )
 
-    closeDeleteModal()
+    resetDeleteModal()
     periodDeletionSummary.value = summary
   } catch (error) {
     alert(
       error?.message ||
       'Nie udało się usunąć okresu dyspozycji.'
     )
+  } finally {
+    periodDeletionSubmitting.value = false
   }
 }
 

@@ -2390,6 +2390,85 @@ test('pracownik bez obu uprawnień nie odczytuje ani nie zmienia profili zatrudn
   await assertFails(deleteDoc(profileRef))
 })
 
+test('manager atomowo odpina i ponownie przypina profil pracownika oraz członkostwa', async () => {
+  await seedEmployeeAccess({
+    uid: 'manager-auth',
+    employeeId: 'manager-employee',
+    profileId: 'manager-profile',
+    permissions: { can_manage_employees: true }
+  })
+  await seed([
+    ['users/restaurant-a/permissionProfiles/employee-profile', {
+      nazwa: 'Profil pracownika',
+      uprawnienia: { can_view_schedule: true }
+    }],
+    ['users/restaurant-a/employees/target-employee', {
+      id: 'target-employee',
+      imie: 'Julia',
+      nazwisko: 'Testowa',
+      aktywny: true,
+      permissionProfileId: 'employee-profile'
+    }],
+    ['restaurants/restaurant-a/members/target-auth', memberData({
+      uid: 'target-auth',
+      restaurantId: 'restaurant-a',
+      employeeId: 'target-employee',
+      permissionProfileId: 'employee-profile'
+    })],
+    [`restaurants/restaurant-a/members/target-auth/deviceSessions/${AUTH_TIME}`, {
+      deviceId: 'target-device',
+      restaurantId: 'restaurant-a',
+      employeeId: 'target-employee',
+      authUid: 'target-auth',
+      authTime: AUTH_TIME,
+      status: 'active'
+    }]
+  ])
+
+  const managerDb = context({
+    uid: 'manager-auth',
+    email: 'manager@example.com'
+  }).firestore()
+  const employeeRef = doc(
+    managerDb,
+    'users/restaurant-a/employees/target-employee'
+  )
+  const membershipRef = doc(
+    managerDb,
+    'restaurants/restaurant-a/members/target-auth'
+  )
+  const oldProfileRef = doc(
+    context({
+      uid: 'target-auth',
+      email: 'target@example.com'
+    }).firestore(),
+    'users/restaurant-a/permissionProfiles/employee-profile'
+  )
+
+  const detachBatch = writeBatch(managerDb)
+  detachBatch.update(employeeRef, { permissionProfileId: null })
+  detachBatch.update(membershipRef, { permissionProfileId: null })
+  await assertSucceeds(detachBatch.commit())
+
+  const [detachedEmployee, detachedMembership] = await Promise.all([
+    getDoc(employeeRef),
+    getDoc(membershipRef)
+  ])
+  assert.equal(detachedEmployee.data().permissionProfileId, null)
+  assert.equal(detachedMembership.data().permissionProfileId, null)
+  await assertFails(getDoc(oldProfileRef))
+
+  const attachBatch = writeBatch(managerDb)
+  attachBatch.update(employeeRef, {
+    permissionProfileId: 'employee-profile'
+  })
+  attachBatch.update(membershipRef, {
+    permissionProfileId: 'employee-profile'
+  })
+  await assertSucceeds(attachBatch.commit())
+  await assertSucceeds(getDoc(oldProfileRef))
+})
+
 test('nazwa profilu nie nadaje uprawnień grafiku', async () => {
   await seedEmployeeAccess({
     profileName: 'Administrator grafiku',

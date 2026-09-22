@@ -62,11 +62,75 @@ test('widok okresów wyjaśnia materializację i modal usuwania pokazuje kategor
   )
 
   assert.match(source, /Każdemu dniowi zostanie przypisana aktualna wersja/)
-  assert.match(source, /Snapshoty modeli dni/)
+  assert.match(source, /Przypisanie modelu zapotrzeb\./)
+  assert.doesNotMatch(source, /Snapshoty modeli dni/)
   assert.match(source, /Dyspozycje pracowników/)
   assert.match(source, /Dyspozycje managera/)
   assert.match(source, /Poprawki managera/)
   assert.match(source, /Zaznacz wszystko/)
+})
+
+test('usuwanie wybiera jeden modal na podstawie trwałego stanu okresu', async () => {
+  const [viewSource, storeSource] = await Promise.all([
+    readSource('src/views/grafik/GrafikOkresyDyspozycjiView.vue'),
+    readSource('src/stores/scheduleAvailabilityPeriodsStore.js')
+  ])
+  const openModalSource = viewSource.slice(
+    viewSource.indexOf('const openDeleteModal ='),
+    viewSource.indexOf('const closeDeleteModal =')
+  )
+  const simpleDeletionSource = storeSource.slice(
+    storeSource.indexOf('const deleteNeverOpenedDraft ='),
+    storeSource.indexOf('const deletePeriod =')
+  )
+  const closeModalSource = viewSource.slice(
+    viewSource.indexOf('const closeDeleteModal ='),
+    viewSource.indexOf('const selectAllPeriodDeletionOptions =')
+  )
+  const confirmDeletionSource = viewSource.slice(
+    viewSource.indexOf('const confirmDeletePeriod ='),
+    viewSource.indexOf('const openDatePicker =')
+  )
+
+  assert.match(openModalSource, /hasAvailabilityPeriodBeenOpened/)
+  assert.match(openModalSource, /periodDeletionMode\.value === 'draft'/)
+  assert.ok(
+    openModalSource.indexOf('await periodsStore.getPeriodDeletionPreview') <
+      openModalSource.indexOf('showDeleteModal.value = true',
+        openModalSource.indexOf('await periodsStore.getPeriodDeletionPreview')),
+    'Modal okresu otwartego wcześniej ma pojawić się dopiero po pobraniu podglądu.'
+  )
+  assert.match(simpleDeletionSource, /hasAvailabilityPeriodBeenOpened/)
+  assert.match(simpleDeletionSource, /deleteDoc/)
+  assert.doesNotMatch(
+    simpleDeletionSource,
+    /dyspozycje_dni|grafik_dyspozycyjnosc|commitCleanupOperations/
+  )
+  assert.doesNotMatch(closeModalSource, /periodsStore\.delete/)
+  assert.match(confirmDeletionSource, /periodDeletionSubmitting\.value/)
+  assert.match(confirmDeletionSource, /resetDeleteModal\(\)/)
+  assert.match(viewSource, /v-if="!isPeriodEffectivelyOpen\(period\)"/)
+})
+
+test('podsumowanie używa nietechnicznej nazwy przypisania modelu', async () => {
+  const source = await readSource(
+    'src/views/grafik/GrafikOkresyDyspozycjiView.vue'
+  )
+  const template = source.slice(0, source.indexOf('<script setup>'))
+  const deletionInterface = template.slice(
+    template.indexOf('v-if="showDeleteModal"'),
+    template.indexOf('</main>')
+  )
+  const visibleDeletionCopy = deletionInterface.replace(/\{\{[\s\S]*?\}\}/g, '')
+
+  assert.equal(
+    deletionInterface.match(/Przypisanie modelu zapotrzeb\./g)?.length,
+    2
+  )
+  assert.doesNotMatch(
+    visibleDeletionCopy,
+    /snapshot|periodId|rewizja|dokument dnia/i
+  )
 })
 
 test('model używany przez okres ma blokujący modal i odnośnik do okresów', async () => {

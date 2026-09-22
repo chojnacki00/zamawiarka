@@ -1,6 +1,17 @@
 import { defineStore } from 'pinia'
 import { ref } from 'vue'
-import { collection, doc, getDoc, onSnapshot, setDoc, serverTimestamp } from 'firebase/firestore'
+import {
+  collection,
+  doc,
+  getDoc,
+  getDocs,
+  onSnapshot,
+  query,
+  setDoc,
+  serverTimestamp,
+  where,
+  writeBatch
+} from 'firebase/firestore'
 import { db } from '../firebase.js'
 import { useAuthorizationStore } from './authorizationStore.js'
 import { isRestaurantContextCurrent } from '../utils/restaurantDataContext.js'
@@ -107,12 +118,32 @@ export const useEmployeesStore = defineStore('employees', () => {
           active: normalizedEmployee.aktywny
         })
       }
-      await setDoc(employeeRef, {
+
+      const membershipsSnapshot = await getDocs(query(
+        collection(db, 'restaurants', uid, 'members'),
+        where('employeeId', '==', empId)
+      ))
+      if (membershipsSnapshot.size > 1) {
+        throw new Error(
+          'Pracownik ma niespójne dane dostępu do restauracji.'
+        )
+      }
+
+      const batch = writeBatch(db)
+      batch.set(employeeRef, {
         ...normalizedEmployee,
         id: empId,
         createdAt: currentSnapshot.data()?.createdAt || serverTimestamp(),
         updatedAt: serverTimestamp()
       }, { merge: false })
+      if (!membershipsSnapshot.empty) {
+        batch.update(membershipsSnapshot.docs[0].ref, {
+          permissionProfileId:
+            normalizedEmployee.permissionProfileId || null
+        })
+      }
+      await batch.commit()
+
       employees.value = replaceEmployeeInList(
         employees.value,
         normalizeEmployeeData(

@@ -32,7 +32,8 @@ import {
   buildOpenedPeriodDaySnapshots,
   buildPeriodDeletionPreview,
   findAvailabilityPeriodRangeConflicts,
-  getAvailabilityEntryAfterPeriodDeletion
+  getAvailabilityEntryAfterPeriodDeletion,
+  hasAvailabilityPeriodBeenOpened
 } from '../utils/schedulePeriodDemandLifecycle.js'
 
 export const AVAILABILITY_PERIOD_ERROR_CODES = Object.freeze({
@@ -755,6 +756,12 @@ export const useScheduleAvailabilityPeriodsStore = defineStore(
         )
       }
 
+      if (!hasAvailabilityPeriodBeenOpened(existingPeriod)) {
+        throw new Error(
+          'Ten szkic nie był jeszcze otwarty i nie ma danych okresu do wyboru.'
+        )
+      }
+
       const getRangeSnapshot = collectionName => getDocs(query(
         collection(db, 'users', restaurantId, collectionName),
         where('date', '>=', existingPeriod.dateFrom),
@@ -778,6 +785,55 @@ export const useScheduleAvailabilityPeriodsStore = defineStore(
           ...snapshot.data()
         }))
       })
+    }
+
+    const deleteNeverOpenedDraft = async periodId => {
+      useAuthorizationStore().requirePermission('can_manage_schedule')
+      const restaurantId = await getRestaurantId()
+
+      if (!restaurantId || !periodId) {
+        throw new Error(
+          'Brakuje danych potrzebnych do usunięcia szkicu.'
+        )
+      }
+
+      const existingPeriod = periods.value.find(
+        period => period.id === periodId
+      )
+
+      if (!existingPeriod) {
+        throw new Error('Nie znaleziono wybranego szkicu.')
+      }
+
+      if (
+        isPeriodEffectivelyOpen(existingPeriod) ||
+        hasAvailabilityPeriodBeenOpened(existingPeriod)
+      ) {
+        throw new Error(
+          'Proste usunięcie jest dostępne wyłącznie dla nigdy nieotwartego szkicu.'
+        )
+      }
+
+      isSaving.value = true
+
+      try {
+        await deleteDoc(doc(
+          db,
+          'users',
+          restaurantId,
+          'grafik_okresy_dyspozycji',
+          periodId
+        ))
+
+        periods.value = applyAvailabilityPeriodDeletion(
+          { periods: periods.value },
+          periodId
+        ).periods
+
+        return { period: 1 }
+      } finally {
+        isSaving.value = false
+      }
     }
 
     const deletePeriod = async (
@@ -807,6 +863,12 @@ export const useScheduleAvailabilityPeriodsStore = defineStore(
 
       if (isPeriodEffectivelyOpen(existingPeriod)) {
         throw new Error('Najpierw zamknij otwarty okres dyspozycji.')
+      }
+
+      if (!hasAvailabilityPeriodBeenOpened(existingPeriod)) {
+        throw new Error(
+          'Nigdy nieotwarty szkic usuń bez czyszczenia danych okresu.'
+        )
       }
 
       isSaving.value = true
@@ -1712,6 +1774,7 @@ export const useScheduleAvailabilityPeriodsStore = defineStore(
       updatePeriod,
       updateBlockedDates,
       getPeriodDeletionPreview,
+      deleteNeverOpenedDraft,
       deletePeriod,
       clearAvailabilityDataRange,
       openPeriod,

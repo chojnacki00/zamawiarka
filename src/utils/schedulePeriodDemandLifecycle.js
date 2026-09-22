@@ -125,6 +125,16 @@ export const findDemandModelPeriodDependencies = ({
     ))
 )
 
+export const hasAvailabilityPeriodBeenOpened = period => Boolean(
+  period && (
+    period.status !== 'draft' ||
+    Number(period.periodRevision) > 0 ||
+    period.firstOpenedAt ||
+    period.openedAt ||
+    period.demandModelSnapshot
+  )
+)
+
 export const findAvailabilityPeriodRangeConflicts = ({
   periods,
   dateFrom,

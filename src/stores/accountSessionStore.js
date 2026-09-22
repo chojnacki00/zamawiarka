@@ -111,6 +111,7 @@ export const useAccountSessionStore = defineStore(
     let unsubscribeMembership = null
     let unsubscribeEmployee = null
     let unsubscribePermissionProfile = null
+    let permissionProfileListenerGeneration = 0
     let unsubscribeDeviceSession = null
     let isHandlingDeviceDisconnect = false
     const deviceRemovalCoordinator = createDeviceRemovalCoordinator()
@@ -170,6 +171,7 @@ export const useAccountSessionStore = defineStore(
     ))
 
     const stopSensitiveListeners = () => {
+      permissionProfileListenerGeneration += 1
       if (unsubscribeMembership) unsubscribeMembership()
       if (unsubscribeEmployee) unsubscribeEmployee()
       if (unsubscribePermissionProfile) unsubscribePermissionProfile()
@@ -460,6 +462,8 @@ export const useAccountSessionStore = defineStore(
         currentMembership.value?.permissionProfileId || null
 
       const startPermissionProfileListener = profileId => {
+        permissionProfileListenerGeneration += 1
+        const listenerGeneration = permissionProfileListenerGeneration
         if (unsubscribePermissionProfile) {
           unsubscribePermissionProfile()
           unsubscribePermissionProfile = null
@@ -474,15 +478,23 @@ export const useAccountSessionStore = defineStore(
           return
         }
 
+        const subscribedProfileId = listenedPermissionProfileId
+
         const profileRef = doc(
           db,
           'users',
           restaurantId,
           'permissionProfiles',
-          listenedPermissionProfileId
+          subscribedProfileId
         )
 
+        let hasReceivedSnapshot = false
+
         unsubscribePermissionProfile = onSnapshot(profileRef, snapshot => {
+          if (listenerGeneration !== permissionProfileListenerGeneration) {
+            return
+          }
+          hasReceivedSnapshot = true
           permissionProfile.value = snapshot.exists()
             ? { id: snapshot.id, ...snapshot.data() }
             : null
@@ -491,6 +503,21 @@ export const useAccountSessionStore = defineStore(
             : {}
           applyCompatibilityContext()
         }, listenerError => {
+          if (listenerGeneration !== permissionProfileListenerGeneration) {
+            return
+          }
+
+          if (
+            hasReceivedSnapshot &&
+            isPermissionDeniedError(listenerError)
+          ) {
+            unsubscribePermissionProfile = null
+            permissionProfile.value = null
+            permissions.value = {}
+            applyCompatibilityContext()
+            return
+          }
+
           handleContextListenerError('profilu uprawnień', listenerError)
         })
       }

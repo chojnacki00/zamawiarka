@@ -10,6 +10,7 @@ import {
   getAvailabilityEntryAfterPeriodDeletion,
   getDefaultPeriodDeletionOptions,
   getDemandModelFromDaySnapshot,
+  hasAvailabilityPeriodBeenOpened,
   validateSchedulePeriodDemandCoverage
 } from '../src/utils/schedulePeriodDemandLifecycle.js'
 
@@ -91,6 +92,26 @@ test('używany model jest blokowany przez okres w dowolnym statusie', () => {
   ])
 })
 
+test('usunięcie nigdy nieotwartego szkicu zwalnia zależność modelu', () => {
+  const periods = [
+    period({
+      id: 'draft',
+      status: 'draft',
+      periodRevision: null,
+      firstOpenedAt: null
+    })
+  ]
+
+  assert.equal(findDemandModelPeriodDependencies({
+    modelId: 'model-1',
+    periods
+  }).length, 1)
+  assert.equal(findDemandModelPeriodDependencies({
+    modelId: 'model-1',
+    periods: periods.filter(item => item.id !== 'draft')
+  }).length, 0)
+})
+
 test('okresy nie mogą nakładać się niezależnie od statusu, ale mogą być sąsiadujące', () => {
   const periods = [
     period({ id: 'draft', dateFrom: '2026-10-01', dateTo: '2026-10-05', status: 'draft' }),
@@ -116,6 +137,28 @@ test('okresy nie mogą nakładać się niezależnie od statusu, ale mogą być s
     dateTo: '2026-10-05',
     excludedPeriodId: 'draft'
   }), [])
+})
+
+test('trwałe pola okresu rozróżniają nigdy nieotwarty szkic od wcześniejszego otwarcia', () => {
+  assert.equal(hasAvailabilityPeriodBeenOpened(period({
+    status: 'draft',
+    periodRevision: null,
+    firstOpenedAt: null,
+    openedAt: null,
+    demandModelSnapshot: null
+  })), false)
+  assert.equal(hasAvailabilityPeriodBeenOpened(period({
+    status: 'closed',
+    periodRevision: null
+  })), true)
+  assert.equal(hasAvailabilityPeriodBeenOpened(period({
+    status: 'draft',
+    periodRevision: 1
+  })), true)
+  assert.equal(hasAvailabilityPeriodBeenOpened(period({
+    status: 'draft',
+    firstOpenedAt: { seconds: 1 }
+  })), true)
 })
 
 test('podgląd usuwania rozdziela wpisy pracownika, managera i poprawki', () => {
