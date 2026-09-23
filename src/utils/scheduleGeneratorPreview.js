@@ -133,7 +133,8 @@ const WARNING_LABELS = {
   [REASON_CODES.HISTORY_CONTINUITY_MISSING]: 'Brak ciągłości danych historycznych.',
   [LIMITATION_CODES.TARGET_HOURS_DATA_INCOMPLETE]: 'Brakuje pełnych danych celu godzinowego.',
   [LIMITATION_CODES.SETTLEMENT_PERIOD_RANGE_BEFORE_START]: 'Grafik rozpoczyna się przed początkiem cyklu rozliczeniowego.',
-  [SOLVER_REASON_CODES.SEARCH_LIMIT_REACHED]: 'Osiągnięto limit wyszukiwania.'
+  [SOLVER_REASON_CODES.SEARCH_LIMIT_REACHED]: 'Osiągnięto limit wyszukiwania.',
+  [SOLVER_REASON_CODES.OPTIMIZATION_LIMIT_REACHED]: 'Osiągnięto limit optymalizacji. Zwrócono kompletną propozycję.'
 }
 
 export const getGeneratorMessage = item => (
@@ -156,6 +157,29 @@ export const getWarningsLabel = count => {
     return `${value} ostrzeżenia`
   }
   return `${value} ostrzeżeń`
+}
+
+const TARGET_MODE_LABELS = {
+  off: 'wyłączony w generatorze',
+  suggestion: 'sugestia generatora',
+  hard: 'twarda zasada generatora'
+}
+
+const TARGET_UNIT_LABELS = {
+  week: 'tydzień',
+  month: 'miesiąc',
+  settlementPeriod: 'okres rozliczeniowy'
+}
+
+export const getGeneratorTargetLabel = employee => {
+  if (!employee?.targetHours) return null
+  const amount = Number(employee.targetHours.amount)
+  if (!Number.isFinite(amount)) return null
+  const unit = TARGET_UNIT_LABELS[employee.targetHours.unit] ||
+    employee.targetHours.unit || 'okres'
+  const mode = TARGET_MODE_LABELS[employee.targetMode] ||
+    TARGET_MODE_LABELS.off
+  return `Cel z profilu: ${amount} godz. / ${unit} — ${mode}`
 }
 
 export const getScheduleVacancyStatus = shift => {
@@ -325,6 +349,7 @@ export const buildScheduleGeneratorPreviewModel = ({ input, result }) => {
     employees: result.employeeSummaries.map(summary => ({
       ...summary,
       employeeName: employees.get(summary.employeeId) || 'Nieznany pracownik',
+      targetLabel: getGeneratorTargetLabel(summary),
       settlementLabel: summary.settlementPeriods?.length
         ? summary.settlementPeriods.map(period => `${period.periodDateFrom}–${period.periodDateTo}`).join(', ')
         : 'Brak pełnego okresu w zakresie grafiku'
