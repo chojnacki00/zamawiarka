@@ -484,8 +484,10 @@ export const getGeneratorEvaluationLimitations = input => {
   return limitations
 }
 
-export const evaluateVacancyCandidates = (rawInput, vacancyReference) => {
-  const input = normalizeScheduleGeneratorInput(rawInput)
+export const evaluateVacancyCandidatesFromNormalizedInput = (
+  input,
+  vacancyReference
+) => {
   const day = input.days.find(item => (
     item.id === vacancyReference?.dayId ||
     item.date === vacancyReference?.date
@@ -523,3 +525,10 @@ export const evaluateVacancyCandidates = (rawInput, vacancyReference) => {
     }))
   }
 }
+
+export const evaluateVacancyCandidates = (rawInput, vacancyReference) => (
+  evaluateVacancyCandidatesFromNormalizedInput(
+    normalizeScheduleGeneratorInput(rawInput),
+    vacancyReference
+  )
+)

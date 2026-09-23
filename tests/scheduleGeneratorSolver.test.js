@@ -1,7 +1,8 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import {
-  ASSIGNMENT_SOURCES
+  ASSIGNMENT_SOURCES,
+  SHIFT_ORIGINS
 } from '../src/utils/scheduleAssignments.js'
 import {
   LIMITATION_CODES,
@@ -48,6 +49,90 @@ const vacancy = (id, positionId, overrides = {}) => ({
 })
 
 const day = (date, shifts) => ({ id: date, date, shifts })
+
+const octoberCompleteSearchInput = (overrides = {}) => {
+  const base = createGeneratorInputFixture()
+  const rules = {
+    targetHours: { applies: true, amount: 40, unit: 'week' },
+    targetTolerance: { applies: true, minusHours: 8, plusHours: 8 },
+    maximumDailyHours: { applies: true, hours: 14 },
+    maximumWeeklyHours: { applies: true, hours: 48 },
+    minimumRest: { applies: true, hours: 11 },
+    minimumWeeklyRest: { applies: true, hours: 35 },
+    maximumConsecutiveDays: { applies: true, days: 6 },
+    weekendRotation: { applies: false },
+    breaks: []
+  }
+  const generatorEmployee = (id, positionAssignments) => employee(
+    id,
+    positionAssignments,
+    {
+      employmentProfileId: 'common-profile',
+      effectiveEmploymentRules: rules
+    }
+  )
+  const days = Array.from({ length: 31 }, (_, index) => {
+    const date = new Date(Date.UTC(2026, 9, index + 1))
+      .toISOString().slice(0, 10)
+    return day(date, [
+      vacancy(`${date}-pizza`, 'pizza', { from: '10:00', to: '22:00' }),
+      vacancy(`${date}-leader`, 'leader', { from: '09:00', to: '22:00' }),
+      vacancy(`${date}-waiter-day`, 'waiter', { from: '09:00', to: '22:00' }),
+      vacancy(`${date}-waiter-evening`, 'waiter', { from: '16:00', to: '22:00' })
+    ])
+  })
+
+  return createGeneratorInputFixture({
+    schedule: {
+      id: 'october-2026',
+      dateFrom: '2026-10-01',
+      dateTo: '2026-10-31',
+      workingRevision: 1
+    },
+    days,
+    employees: [
+      generatorEmployee('pizza-a', [positionAssignment('pizza', 5)]),
+      generatorEmployee('pizza-b', [positionAssignment('pizza', 5)]),
+      generatorEmployee('waiter-a', [positionAssignment('waiter', 5)]),
+      generatorEmployee('waiter-b', [positionAssignment('waiter', 5)]),
+      generatorEmployee('waiter-c', [positionAssignment('waiter', 5)]),
+      generatorEmployee('leader-a', [
+        positionAssignment('leader', 5),
+        positionAssignment('waiter', 3)
+      ]),
+      generatorEmployee('leader-b', [
+        positionAssignment('leader', 4),
+        positionAssignment('waiter', 5)
+      ]),
+      generatorEmployee('leader-c', [
+        positionAssignment('leader', 3),
+        positionAssignment('waiter', 4)
+      ])
+    ],
+    positions: [
+      { id: 'pizza', name: 'Pizzer', active: true },
+      { id: 'leader', name: 'Prowadzący zmianę', active: true },
+      { id: 'waiter', name: 'Kelner', active: true }
+    ],
+    generatorSettings: {
+      ...base.generatorSettings,
+      profileRules: Object.fromEntries(
+        Object.keys(base.generatorSettings.profileRules).map(key => [
+          key,
+          { mode: key === 'minimumWeeklyRest' ? 'hard' : 'off' }
+        ])
+      ),
+      competenceStars: { enabled: true, minimumAutomaticStars: 2 }
+    },
+    history: {
+      isContinuous: true,
+      dateFrom: '2026-09-24',
+      dateTo: '2026-09-30',
+      days: []
+    },
+    ...overrides
+  })
+}
 
 const solverInput = (overrides = {}) => createGeneratorInputFixture({
   schedule: {
@@ -289,6 +374,26 @@ test('nakładające się zmiany nie są przypisywane jednej osobie', () => {
   )))
 })
 
+test('przydział MANUAL_EXTRA pozostaje chroniony i niezmieniony', () => {
+  const manualExtra = vacancy('manual-extra', 'cook', {
+    employeeId: 'manual-worker',
+    employeeNameSnapshot: 'Pracownik ręczny',
+    assignmentSource: ASSIGNMENT_SOURCES.MANUAL,
+    origin: SHIFT_ORIGINS.MANUAL_EXTRA
+  })
+  const result = generateScheduleProposal(solverInput({
+    days: [day('2026-09-07', [manualExtra])],
+    employees: [employee('manual-worker', [positionAssignment('cook', 5)])]
+  }))
+
+  assert.equal(result.assignments.length, 0)
+  assert.equal(result.protectedAssignments[0].shiftId, 'manual-extra')
+  assert.equal(
+    result.protectedAssignments[0].origin,
+    SHIFT_ORIGINS.MANUAL_EXTRA
+  )
+})
+
 const inputForRuleMode = mode => {
   const rules = {
     targetHours: { applies: false, amount: 40, unit: 'week' },
@@ -341,6 +446,32 @@ test('hard, suggestion i off sterują wynikiem automatycznego solvera', () => {
   )))
   assert.equal(off.assignments.length, 1)
   assert.equal(off.assignments[0].warnings.length, 0)
+})
+
+test('twardy odpoczynek tygodniowy pozostaje nieprzekraczalny', () => {
+  const base = octoberCompleteSearchInput()
+  const days = base.days.slice(0, 7).map(scheduleDay => ({
+    ...scheduleDay,
+    shifts: [vacancy(`${scheduleDay.date}-only`, 'waiter', {
+      from: '09:00',
+      to: '22:00'
+    })]
+  }))
+  const input = {
+    ...base,
+    schedule: {
+      ...base.schedule,
+      dateTo: days.at(-1).date
+    },
+    days,
+    employees: [base.employees.find(item => item.id === 'waiter-a')]
+  }
+
+  const result = generateScheduleProposal(input)
+  assert.ok(result.unfilled.length > 0)
+  assert.ok(result.unfilled.some(item => item.hardRuleFailures.some(failure => (
+    failure.code === REASON_CODES.MINIMUM_WEEKLY_REST
+  ))))
 })
 
 test('różne profile tworzą osobne okresy rozliczeniowe pracowników', () => {
@@ -518,7 +649,7 @@ test('solver nie modyfikuje wejścia', () => {
   assert.deepEqual(input, before)
 })
 
-test('limit wyszukiwania zwraca najlepszy znaleziony poprawny stan', () => {
+test('mały limit kończy wszystkie wakaty prawdziwymi rozstrzygnięciami', () => {
   const input = solverInput({
     days: [day('2026-09-07', [
       vacancy('first', 'cook'),
@@ -535,6 +666,65 @@ test('limit wyszukiwania zwraca najlepszy znaleziony poprawny stan', () => {
   assert.equal(result.status, 'partial')
   assert.equal(result.assignments.length, 1)
   assert.equal(result.unfilled.length, 1)
-  assert.equal(result.unfilled[0].reasonCode, SOLVER_REASON_CODES.SEARCH_LIMIT_REACHED)
+  assert.equal(
+    result.unfilled[0].reasonCode,
+    SOLVER_REASON_CODES.NO_ELIGIBLE_CANDIDATE
+  )
   assert.equal(result.diagnostics.searchLimitReached, true)
+  assert.equal(result.diagnostics.baseline.evaluatedVacancies, 2)
+  assert.ok(result.warnings.some(item => (
+    item.code === SOLVER_REASON_CODES.OPTIMIZATION_LIMIT_REACHED
+  )))
+})
+
+test('miesięczny scenariusz ocenia i obsadza wszystkie 124 wakaty', () => {
+  const result = generateScheduleProposal(octoberCompleteSearchInput())
+  const assignedByPosition = Object.fromEntries(
+    ['pizza', 'leader', 'waiter'].map(positionId => [
+      positionId,
+      result.assignments.filter(item => item.positionId === positionId).length
+    ])
+  )
+  assert.equal(result.status, 'complete')
+  assert.equal(result.assignments.length, 124)
+  assert.equal(result.unfilled.length, 0)
+  assert.deepEqual(assignedByPosition, {
+    pizza: 31,
+    leader: 31,
+    waiter: 62
+  })
+  assert.equal(result.diagnostics.baseline.evaluatedVacancies, 124)
+  assert.equal(result.unfilled.some(item => (
+    item.reasonCode === SOLVER_REASON_CODES.SEARCH_LIMIT_REACHED
+  )), false)
+  assert.equal(result.warnings.some(item => (
+    item.code === SOLVER_REASON_CODES.SEARCH_LIMIT_REACHED
+  )), false)
+
+  const weeklyHours = new Map()
+  result.assignments.forEach(assignment => {
+    const date = new Date(`${assignment.date}T00:00:00.000Z`)
+    const weekday = date.getUTCDay() || 7
+    date.setUTCDate(date.getUTCDate() + 4 - weekday)
+    const week = date.toISOString().slice(0, 10)
+    const key = `${assignment.employeeId}::${week}`
+    const [fromHour, fromMinute] = assignment.from.split(':').map(Number)
+    const [toHour, toMinute] = assignment.to.split(':').map(Number)
+    const hours = ((toHour * 60 + toMinute) - (fromHour * 60 + fromMinute)) / 60
+    weeklyHours.set(key, (weeklyHours.get(key) || 0) + hours)
+  })
+  assert.ok([...weeklyHours.values()].some(hours => hours > 48))
+})
+
+test('miesięczny wynik jest deterministyczny po zmianie kolejności wejścia', () => {
+  const input = octoberCompleteSearchInput()
+  const shuffled = structuredClone(input)
+  shuffled.days.reverse()
+  shuffled.days.forEach(item => item.shifts.reverse())
+  shuffled.employees.reverse()
+
+  assert.deepEqual(
+    generateScheduleProposal(input),
+    generateScheduleProposal(shuffled)
+  )
 })

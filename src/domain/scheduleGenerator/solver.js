@@ -12,7 +12,7 @@ import {
   SOLVER_STATUSES
 } from './constants.js'
 import {
-  evaluateVacancyCandidates,
+  evaluateVacancyCandidatesFromNormalizedInput,
   getGeneratorContinuityWarnings,
   getGeneratorEvaluationLimitations
 } from './evaluateCandidates.js'
@@ -21,6 +21,8 @@ import { getShiftInterval, intervalsOverlap, shiftDateKey } from './time.js'
 
 const DEFAULT_MAX_NODES = 25000
 const DEFAULT_BEAM_WIDTH = 128
+const DEFAULT_NODES_PER_VACANCY = 64
+const MINIMUM_OPTIMIZATION_NODES = 1024
 const PROFILE_BALANCE_RULES = new Set([
   'targetHours',
   'maximumDailyHours',
@@ -316,6 +318,8 @@ const buildEmployeeSummaries = input => {
         targetHours: target?.applies
           ? { amount: Number(target.amount), unit: target.unit }
           : null,
+        targetMode: input.generatorSettings.profileRules
+          ?.targetHours?.mode || 'off',
         targetDeviationHours: target?.applies && targetPeriods.length > 0
           ? roundHours(targetPeriods.reduce(
               (sum, item) => sum + item.deviationHours,
@@ -412,17 +416,131 @@ const normalizeLimit = (value, fallback, minimum, maximum) => {
   return Math.min(maximum, Math.max(minimum, Math.floor(numeric)))
 }
 
-const finalizeState = ({ state, remainingReferences }) => ({
-  ...state,
-  unfilled: [
-    ...state.unfilled,
-    ...remainingReferences.map(reference => makeUnfilled({
-      reference,
-      evaluation: null,
-      reasonCode: SOLVER_REASON_CODES.SEARCH_LIMIT_REACHED
-    }))
-  ]
+const createInitialState = input => ({
+  assignments: [],
+  unfilled: [],
+  filledCount: 0,
+  reserveAssignments: 0,
+  preferencePenalty: 0,
+  profilePenalty: 0,
+  scarcityPenalty: 0,
+  competencyTotal: 0,
+  targetDeviation: getTargetDeviation(input)
 })
+
+const buildAssignedState = ({
+  baseInput,
+  state,
+  candidate,
+  reference,
+  remainingVacancies,
+  initialEligibleByVacancy,
+  employeesById
+}) => {
+  const warningMetrics = getWarningMetrics(candidate.warnings)
+  const assignment = {
+    ...reference,
+    employeeId: candidate.employeeId,
+    employeeNameSnapshot: candidate.employeeNameSnapshot,
+    assignmentSource: ASSIGNMENT_SOURCES.AUTO,
+    competencyStars: candidate.competencyStars,
+    warnings: clonePlain(candidate.warnings),
+    reasons: clonePlain(candidate.warnings),
+    score: {
+      suggestionPenalty: candidate.suggestionPenalty,
+      competencyStars: candidate.competencyStars
+    }
+  }
+  const assignments = [...state.assignments, assignment]
+  const childInput = inputForState(baseInput, { ...state, assignments })
+
+  return {
+    ...state,
+    assignments,
+    filledCount: state.filledCount + 1,
+    reserveAssignments: state.reserveAssignments + (
+      candidate.competencyStars === 1 ? 1 : 0
+    ),
+    preferencePenalty: state.preferencePenalty +
+      warningMetrics.preferencePenalty,
+    profilePenalty: state.profilePenalty + warningMetrics.profilePenalty,
+    scarcityPenalty: state.scarcityPenalty + getOpportunityCost({
+      candidate,
+      vacancy: reference,
+      remainingVacancies,
+      initialEligibleByVacancy,
+      employeesById
+    }),
+    competencyTotal: state.competencyTotal + candidate.competencyStars,
+    targetDeviation: getTargetDeviation(childInput)
+  }
+}
+
+const buildUnfilledState = ({ state, reference, evaluation }) => ({
+  ...state,
+  unfilled: [...state.unfilled, makeUnfilled({
+    reference,
+    evaluation,
+    reasonCode: evaluation.candidates.some(candidate => candidate.eligible)
+      ? SOLVER_REASON_CODES.GLOBAL_OPTIMUM
+      : SOLVER_REASON_CODES.NO_ELIGIBLE_CANDIDATE
+  })]
+})
+
+const recordEvaluation = (diagnostics, evaluation) => {
+  diagnostics.evaluatedCandidates += evaluation.candidates.length
+  diagnostics.rejectedCandidates += evaluation.candidates.filter(
+    candidate => !candidate.eligible
+  ).length
+}
+
+const completeStateGreedily = ({
+  baseInput,
+  initialState,
+  references,
+  startIndex,
+  initialEligibleByVacancy,
+  employeesById,
+  diagnostics,
+  phase
+}) => {
+  let state = initialState
+
+  for (let index = startIndex; index < references.length; index += 1) {
+    const reference = references[index]
+    const evaluation = evaluateVacancyCandidatesFromNormalizedInput(
+      inputForState(baseInput, state),
+      reference
+    )
+    recordEvaluation(diagnostics, evaluation)
+    const eligibleCandidates = evaluation.candidates
+      .filter(candidate => candidate.eligible)
+      .sort((first, second) => compareText(
+        first.employeeId,
+        second.employeeId
+      ))
+
+    if (eligibleCandidates.length === 0) {
+      state = buildUnfilledState({ state, reference, evaluation })
+    } else {
+      state = eligibleCandidates.map(candidate => buildAssignedState({
+        baseInput,
+        state,
+        candidate,
+        reference,
+        remainingVacancies: references.slice(index + 1),
+        initialEligibleByVacancy,
+        employeesById
+      })).sort(compareStates)[0]
+    }
+
+    diagnostics[phase].evaluatedVacancies += 1
+  }
+
+  diagnostics[phase].filledVacancies = state.filledCount
+  diagnostics[phase].unfilledVacancies = state.unfilled.length
+  return state
+}
 
 export const generateScheduleProposal = rawInput => {
   const normalizedInput = normalizeScheduleGeneratorInput(rawInput)
@@ -433,16 +551,27 @@ export const generateScheduleProposal = rawInput => {
     employee
   ]))
   const diagnostics = {
-    strategy: 'deterministic_beam_search',
+    strategy: 'complete_first_deterministic_beam_search',
     evaluatedCandidates: 0,
     rejectedCandidates: 0,
     exploredNodes: 0,
     prunedStates: 0,
     hardViolations: 0,
     searchLimitReached: false,
+    baseline: {
+      evaluatedVacancies: 0,
+      filledVacancies: 0,
+      unfilledVacancies: 0
+    },
+    optimizedCompletion: {
+      evaluatedVacancies: 0,
+      filledVacancies: 0,
+      unfilledVacancies: 0
+    },
+    levels: [],
     tieBreakTrace: []
   }
-  const maxNodes = normalizeLimit(
+  const configuredMaxNodes = normalizeLimit(
     baseInput.engine?.maxNodes,
     DEFAULT_MAX_NODES,
     1,
@@ -454,21 +583,34 @@ export const generateScheduleProposal = rawInput => {
     1,
     2048
   )
+  const hasExplicitNodeLimit = Number.isFinite(Number(
+    baseInput.engine?.maxNodes
+  ))
+  const maxNodes = hasExplicitNodeLimit
+    ? configuredMaxNodes
+    : Math.min(
+        configuredMaxNodes,
+        Math.max(
+          MINIMUM_OPTIMIZATION_NODES,
+          originalDecisionReferences.length * DEFAULT_NODES_PER_VACANCY
+        )
+      )
+  diagnostics.configuredMaxNodes = configuredMaxNodes
   diagnostics.maxNodes = maxNodes
   diagnostics.beamWidth = beamWidth
 
   const initialEligibleByVacancy = new Map()
   originalDecisionReferences.forEach(reference => {
-    const evaluation = evaluateVacancyCandidates(baseInput, reference)
+    const evaluation = evaluateVacancyCandidatesFromNormalizedInput(
+      baseInput,
+      reference
+    )
     const eligible = evaluation.candidates
       .filter(candidate => candidate.eligible)
       .map(candidate => candidate.employeeId)
       .sort(compareText)
     initialEligibleByVacancy.set(shiftKey(reference), eligible)
-    diagnostics.evaluatedCandidates += evaluation.candidates.length
-    diagnostics.rejectedCandidates += evaluation.candidates.filter(
-      candidate => !candidate.eligible
-    ).length
+    recordEvaluation(diagnostics, evaluation)
   })
 
   const orderedReferences = [...originalDecisionReferences].sort(
@@ -479,28 +621,31 @@ export const generateScheduleProposal = rawInput => {
     )
   )
 
-  let beam = [{
-    assignments: [],
-    unfilled: [],
-    filledCount: 0,
-    reserveAssignments: 0,
-    preferencePenalty: 0,
-    profilePenalty: 0,
-    scarcityPenalty: 0,
-    competencyTotal: 0,
-    targetDeviation: getTargetDeviation(baseInput)
-  }]
+  const initialState = createInitialState(baseInput)
+  const baseline = completeStateGreedily({
+    baseInput,
+    initialState,
+    references: orderedReferences,
+    startIndex: 0,
+    initialEligibleByVacancy,
+    employeesById,
+    diagnostics,
+    phase: 'baseline'
+  })
+  let beam = [initialState]
   let processedCount = 0
 
   for (const reference of orderedReferences) {
+    const beamStatesBefore = beam.length
+    const nodesBefore = diagnostics.exploredNodes
     const nextBeam = []
     for (const state of beam) {
       const stateInput = inputForState(baseInput, state)
-      const evaluation = evaluateVacancyCandidates(stateInput, reference)
-      diagnostics.evaluatedCandidates += evaluation.candidates.length
-      diagnostics.rejectedCandidates += evaluation.candidates.filter(
-        candidate => !candidate.eligible
-      ).length
+      const evaluation = evaluateVacancyCandidatesFromNormalizedInput(
+        stateInput,
+        reference
+      )
+      recordEvaluation(diagnostics, evaluation)
       const eligibleCandidates = evaluation.candidates
         .filter(candidate => candidate.eligible)
         .sort((first, second) => compareText(
@@ -510,59 +655,20 @@ export const generateScheduleProposal = rawInput => {
 
       for (const candidate of eligibleCandidates) {
         if (diagnostics.exploredNodes >= maxNodes) break
-        const warningMetrics = getWarningMetrics(candidate.warnings)
-        const assignment = {
-          ...reference,
-          employeeId: candidate.employeeId,
-          employeeNameSnapshot: candidate.employeeNameSnapshot,
-          assignmentSource: ASSIGNMENT_SOURCES.AUTO,
-          competencyStars: candidate.competencyStars,
-          warnings: clonePlain(candidate.warnings),
-          reasons: clonePlain(candidate.warnings),
-          score: {
-            suggestionPenalty: candidate.suggestionPenalty,
-            competencyStars: candidate.competencyStars
-          }
-        }
-        const assignments = [...state.assignments, assignment]
-        const childInput = {
-          ...baseInput,
-          days: materializeDays(baseInput, assignments)
-        }
-        nextBeam.push({
-          ...state,
-          assignments,
-          filledCount: state.filledCount + 1,
-          reserveAssignments: state.reserveAssignments + (
-            candidate.competencyStars === 1 ? 1 : 0
-          ),
-          preferencePenalty: state.preferencePenalty +
-            warningMetrics.preferencePenalty,
-          profilePenalty: state.profilePenalty + warningMetrics.profilePenalty,
-          scarcityPenalty: state.scarcityPenalty + getOpportunityCost({
-            candidate,
-            vacancy: reference,
-            remainingVacancies: orderedReferences.slice(processedCount + 1),
-            initialEligibleByVacancy,
-            employeesById
-          }),
-          competencyTotal: state.competencyTotal + candidate.competencyStars,
-          targetDeviation: getTargetDeviation(childInput)
-        })
+        nextBeam.push(buildAssignedState({
+          baseInput,
+          state,
+          candidate,
+          reference,
+          remainingVacancies: orderedReferences.slice(processedCount + 1),
+          initialEligibleByVacancy,
+          employeesById
+        }))
         diagnostics.exploredNodes += 1
       }
 
       if (diagnostics.exploredNodes < maxNodes) {
-        nextBeam.push({
-          ...state,
-          unfilled: [...state.unfilled, makeUnfilled({
-            reference,
-            evaluation,
-            reasonCode: eligibleCandidates.length > 0
-              ? SOLVER_REASON_CODES.GLOBAL_OPTIMUM
-              : SOLVER_REASON_CODES.NO_ELIGIBLE_CANDIDATE
-          })]
-        })
+        nextBeam.push(buildUnfilledState({ state, reference, evaluation }))
         diagnostics.exploredNodes += 1
       }
       if (diagnostics.exploredNodes >= maxNodes) break
@@ -576,6 +682,17 @@ export const generateScheduleProposal = rawInput => {
     diagnostics.prunedStates += Math.max(0, nextBeam.length - beamWidth)
     beam = nextBeam.slice(0, beamWidth)
     processedCount += 1
+    diagnostics.levels.push({
+      index: processedCount,
+      date: reference.date,
+      shiftId: reference.shiftId,
+      positionId: reference.positionId,
+      beamStatesBefore,
+      generatedStates: nextBeam.length,
+      keptStates: beam.length,
+      exploredNodes: diagnostics.exploredNodes - nodesBefore,
+      cumulativeNodes: diagnostics.exploredNodes
+    })
     if (
       diagnostics.exploredNodes >= maxNodes &&
       processedCount < orderedReferences.length
@@ -585,31 +702,29 @@ export const generateScheduleProposal = rawInput => {
     }
   }
 
-  const remainingReferences = orderedReferences.slice(processedCount)
-  const completeStates = beam.map(state => finalizeState({
-    state,
-    remainingReferences
-  })).sort(compareStates)
-  const best = completeStates[0] || finalizeState({
-    state: {
-      assignments: [],
-      unfilled: [],
-      filledCount: 0,
-      reserveAssignments: 0,
-      preferencePenalty: 0,
-      profilePenalty: 0,
-      scarcityPenalty: 0,
-      competencyTotal: 0,
-      targetDeviation: 0
-    },
-    remainingReferences: orderedReferences
-  })
+  const completeStates = [baseline]
+  if (processedCount === orderedReferences.length) {
+    completeStates.push(...beam)
+  } else if (beam.length > 0) {
+    completeStates.push(completeStateGreedily({
+      baseInput,
+      initialState: [...beam].sort(compareStates)[0],
+      references: orderedReferences,
+      startIndex: processedCount,
+      initialEligibleByVacancy,
+      employeesById,
+      diagnostics,
+      phase: 'optimizedCompletion'
+    }))
+  }
+  completeStates.sort(compareStates)
+  const best = completeStates[0]
   const finalInput = inputForState(baseInput, best)
   const resolvedUnfilled = best.unfilled.map(item => {
-    if (item.reasonCode === SOLVER_REASON_CODES.SEARCH_LIMIT_REACHED) {
-      return item
-    }
-    const evaluation = evaluateVacancyCandidates(finalInput, item)
+    const evaluation = evaluateVacancyCandidatesFromNormalizedInput(
+      finalInput,
+      item
+    )
     const hasEligibleCandidate = evaluation.candidates.some(candidate => (
       candidate.eligible
     ))
@@ -638,10 +753,9 @@ export const generateScheduleProposal = rawInput => {
       .reduce((sum, warning) => sum + Number(warning.penalty || 0), 0))
   }))
   const unfilledCount = resolvedUnfilled.length
-  const status = unfilledCount === 0 && !diagnostics.searchLimitReached
+  const status = unfilledCount === 0
     ? SOLVER_STATUSES.COMPLETE
-    : !diagnostics.searchLimitReached &&
-      best.assignments.length === 0 && orderedReferences.length > 0
+    : best.assignments.length === 0 && orderedReferences.length > 0
       ? SOLVER_STATUSES.INFEASIBLE
       : SOLVER_STATUSES.PARTIAL
 
@@ -672,6 +786,13 @@ export const generateScheduleProposal = rawInput => {
     unfilled: clonePlain(resolvedUnfilled).sort(compareReferences),
     warnings: [
       ...clonePlain(contextWarnings),
+      ...(diagnostics.searchLimitReached ? [{
+        code: SOLVER_REASON_CODES.OPTIMIZATION_LIMIT_REACHED,
+        rule: 'searchOptimization',
+        mode: 'suggestion',
+        severity: 'warning',
+        message: 'Osiągnięto limit optymalizacji. Zwrócono kompletną, bezpiecznie dokończoną propozycję.'
+      }] : []),
       ...best.assignments.flatMap(item => clonePlain(item.warnings))
     ],
     limitations: clonePlain(limitations),
