@@ -22,13 +22,17 @@ import {
 import {
   buildScheduleRangeProblems,
   getDateKeysInRange,
-  getMissingDemandModelDates,
   getOpenAvailabilityPeriodConflicts,
   getPreviousDateKey,
   getScheduleContinuity,
   getScheduleRangeConflicts,
   isValidDateRange
 } from '../utils/scheduleCreationValidation.js'
+import {
+  buildSchedulePeriodCoverageProblems,
+  getDemandModelFromDaySnapshot,
+  validateSchedulePeriodDemandCoverage
+} from '../utils/schedulePeriodDemandLifecycle.js'
 import {
   FIRESTORE_ATOMIC_WRITE_LIMIT,
   assertAtomicScheduleSize,
@@ -137,8 +141,7 @@ export const useScheduleDraftsStore = defineStore(
         schedulesSnapshot,
         periodsSnapshot,
         previousDaySnapshot,
-        availabilityDaysSnapshot,
-        demandModelsSnapshot
+        availabilityDaysSnapshot
       ] =
         await Promise.all([
           getDocs(collection(db, 'users', restaurantId, 'grafiki')),
@@ -149,13 +152,7 @@ export const useScheduleDraftsStore = defineStore(
             'grafik_okresy_dyspozycji'
           )),
           getDoc(previousDayRef),
-          getDocs(availabilityDaysQuery),
-          getDocs(collection(
-            db,
-            'users',
-            restaurantId,
-            'scheduleDemandModels'
-          ))
+          getDocs(availabilityDaysQuery)
         ])
       const existingSchedules = schedulesSnapshot.docs.map(snapshot => ({
         id: snapshot.id,
@@ -175,16 +172,19 @@ export const useScheduleDraftsStore = defineStore(
         id: snapshot.id,
         ...snapshot.data()
       }))
-      const demandModels = demandModelsSnapshot.docs.map(snapshot => ({
-        id: snapshot.id,
-        ...snapshot.data()
-      }))
-      const missingRequiredDataDates = getMissingDemandModelDates({
+      const coverage = validateSchedulePeriodDemandCoverage({
         dateFrom,
         dateTo,
         availabilityDays,
-        demandModels
+        periods: availabilityPeriods
       })
+      const missingRequiredDataDates = [
+        ...coverage.missingPeriodDates,
+        ...coverage.unopenedPeriodDates,
+        ...coverage.openPeriodDates,
+        ...coverage.missingSnapshotDates,
+        ...coverage.inconsistentSnapshotDates
+      ]
       const openAvailabilityConflicts =
         getOpenAvailabilityPeriodConflicts({
           periods: availabilityPeriods,
@@ -196,12 +196,18 @@ export const useScheduleDraftsStore = defineStore(
         dateFrom,
         dateTo
       })
-      const rangeProblems = buildScheduleRangeProblems({
-        missingDates: missingRequiredDataDates,
-        availabilityPeriods,
-        openAvailabilityConflicts,
+      const scheduleRangeProblems = buildScheduleRangeProblems({
         scheduleConflicts
       })
+      const coverageProblems = buildSchedulePeriodCoverageProblems(coverage)
+      const rangeProblems = {
+        hasProblems:
+          coverageProblems.hasProblems || scheduleRangeProblems.hasProblems,
+        sections: [
+          ...coverageProblems.sections,
+          ...scheduleRangeProblems.sections
+        ]
+      }
 
       return {
         availabilityPeriods,
@@ -246,7 +252,7 @@ export const useScheduleDraftsStore = defineStore(
         generatorSettingsSnapshot,
         availabilitySnapshot,
         availabilityDaysSnapshot,
-        demandModelsSnapshot
+        periodsSnapshot
       ] = await Promise.all([
         getDocs(collection(db, 'users', restaurantId, 'employees')),
         getDocs(collection(db, 'users', restaurantId, 'positions')),
@@ -269,7 +275,7 @@ export const useScheduleDraftsStore = defineStore(
           db,
           'users',
           restaurantId,
-          'scheduleDemandModels'
+          'grafik_okresy_dyspozycji'
         ))
       ])
       const employees = employeesSnapshot.docs.map(snapshot => ({
@@ -288,34 +294,37 @@ export const useScheduleDraftsStore = defineStore(
         id: snapshot.id,
         ...snapshot.data()
       }))
-      const demandModelsById = new Map(
-        demandModelsSnapshot.docs.map(snapshot => [
-          snapshot.id,
-          { id: snapshot.id, ...snapshot.data() }
-        ])
+      const availabilityDays = availabilityDaysSnapshot.docs.map(snapshot => ({
+        id: snapshot.id,
+        ...snapshot.data()
+      }))
+      const availabilityDaysByDate = new Map(
+        availabilityDays.map(day => [day.date || day.id, day])
       )
-      const modelIdByDate = new Map(
-        availabilityDaysSnapshot.docs.map(snapshot => {
-          const data = snapshot.data()
-          return [data.date || snapshot.id, data.demandModelId || null]
-        })
-      )
-      const missingDates = dateKeys.filter(dateKey => {
-        const modelId = modelIdByDate.get(dateKey)
-        return !modelId || !demandModelsById.has(modelId)
+      const availabilityPeriods = periodsSnapshot.docs.map(snapshot => ({
+        id: snapshot.id,
+        ...snapshot.data()
+      }))
+      const coverage = validateSchedulePeriodDemandCoverage({
+        dateFrom,
+        dateTo,
+        periods: availabilityPeriods,
+        availabilityDays
       })
 
-      if (missingDates.length) {
+      if (!coverage.isValid) {
         throw createScheduleCreationError(
           SCHEDULE_CREATION_ERROR_CODES.RANGE_PROBLEMS,
           'Dane zakresu zmieniły się przed utworzeniem grafiku.',
-          buildScheduleRangeProblems({ missingDates })
+          buildSchedulePeriodCoverageProblems(coverage)
         )
       }
 
       const preparedDays = dateKeys.map(dateKey => buildDemandDaySnapshot({
         dateKey,
-        demandModel: demandModelsById.get(modelIdByDate.get(dateKey)),
+        demandModel: getDemandModelFromDaySnapshot(
+          availabilityDaysByDate.get(dateKey)
+        ),
         positions
       }))
       const generatorSettings = generatorSettingsSnapshot.exists()

@@ -112,8 +112,8 @@
         <article :ref="element => setSectionElement('permissions', element)" class="accordion-card" :class="{ open: openSections.permissions }">
           <button class="accordion-toggle" type="button" @click="toggleSection('permissions')"><span><b>5</b>Profil uprawnień</span><i>{{ openSections.permissions ? '−' : '+' }}</i></button>
           <section v-if="openSections.permissions" class="accordion-content">
-            <label class="form-field"><span>Profil uprawnień *</span><select v-model="form.permissionProfileId"><option value="" disabled>Wybierz profil…</option><option v-for="profile in availablePermissionProfiles" :key="profile.id" :value="profile.id">{{ profile.nazwa }}</option></select></label>
-            <p class="field-note">Profil określa dostęp pracownika do modułów aplikacji i jest wymagany.</p>
+            <label class="form-field"><span>Profil uprawnień</span><select v-model="form.permissionProfileId"><option value="">Brak profilu uprawnień</option><option v-for="profile in availablePermissionProfiles" :key="profile.id" :value="profile.id">{{ profile.nazwa }}</option></select></label>
+            <p class="field-note">Bez profilu pracownik zachowuje wyłącznie bazowy dostęp i nie otrzymuje dodatkowych uprawnień.</p>
             <div v-if="editingEmployeeId" class="account-access-card">
               <strong>Dostęp pracownika</strong>
               <p v-if="!canUseAccountAccess" class="field-note">Zarządzanie dostępem wymaga zalogowanego konta z uprawnieniem do zespołu. Starsza sesja PIN nie może tworzyć zaproszeń.</p>
@@ -656,7 +656,6 @@ const validateForm = () => {
       return 'Uzupełnij prawidłowe miesięczne wynagrodzenie większe od zera.'
     }
   }
-  if (!form.value.permissionProfileId) { openOnlySection('permissions'); return 'Wybierz wymagany profil uprawnień.' }
   if (form.value.employmentProfileId && (form.value.employmentPercentage < 5 || form.value.employmentPercentage > 200 || form.value.employmentPercentage % 5 !== 0)) { openOnlySection('employment'); return 'Wymiar pracy musi mieścić się w zakresie 5–200% i być wielokrotnością 5%.' }
   return ''
 }
@@ -668,6 +667,8 @@ const saveEmployee = async () => {
   try {
     const payload = {
       ...form.value,
+      permissionProfileId:
+        form.value.permissionProfileId || null,
       employmentPercentage: form.value.employmentProfileId
         ? form.value.employmentPercentage
         : 100,
@@ -679,10 +680,6 @@ const saveEmployee = async () => {
     }
     if (editingEmployeeId.value) {
       await employeesStore.updateEmployee(editingEmployeeId.value, payload)
-      await accountSessionStore.syncEmployeeMembershipProfile({
-        employeeId: editingEmployeeId.value,
-        permissionProfileId: payload.permissionProfileId
-      })
     } else {
       await employeesStore.addEmployee(payload)
     }

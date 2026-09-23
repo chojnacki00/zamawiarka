@@ -7,6 +7,7 @@ import {
   onSnapshot,
   updateDoc,
   deleteDoc,
+  getDoc,
   getDocs,
   query,
   where,
@@ -24,12 +25,20 @@ import {
   isPeriodEffectivelyOpen
 } from '../utils/scheduleCreationValidation.js'
 import {
-  applyAvailabilityPeriodDeletion,
-  buildAvailabilityPeriodDeletePlan
+  applyAvailabilityPeriodDeletion
 } from '../utils/scheduleAvailability.js'
+import {
+  INITIAL_PERIOD_REVISION,
+  buildOpenedPeriodDaySnapshots,
+  buildPeriodDeletionPreview,
+  findAvailabilityPeriodRangeConflicts,
+  getAvailabilityEntryAfterPeriodDeletion,
+  hasAvailabilityPeriodBeenOpened
+} from '../utils/schedulePeriodDemandLifecycle.js'
 
 export const AVAILABILITY_PERIOD_ERROR_CODES = Object.freeze({
-  SCHEDULE_CONFLICT: 'availability-period/schedule-conflict'
+  SCHEDULE_CONFLICT: 'availability-period/schedule-conflict',
+  PERIOD_CONFLICT: 'availability-period/period-conflict'
 })
 
 export const useScheduleAvailabilityPeriodsStore = defineStore(
@@ -99,6 +108,47 @@ export const useScheduleAvailabilityPeriodsStore = defineStore(
         name: schedule.name || 'Grafik bez nazwy',
         dateFrom: schedule.dateFrom || '',
         dateTo: schedule.dateTo || ''
+      }))
+
+      throw error
+    }
+
+    const assertPeriodDoesNotOverlapAnotherPeriod = async ({
+      restaurantId,
+      dateFrom,
+      dateTo,
+      excludedPeriodId = null
+    }) => {
+      const periodsSnapshot = await getDocs(
+        collection(
+          db,
+          'users',
+          restaurantId,
+          'grafik_okresy_dyspozycji'
+        )
+      )
+      const conflicts = findAvailabilityPeriodRangeConflicts({
+        periods: periodsSnapshot.docs.map(documentSnapshot => ({
+          id: documentSnapshot.id,
+          ...documentSnapshot.data()
+        })),
+        dateFrom,
+        dateTo,
+        excludedPeriodId
+      })
+
+      if (!conflicts.length) return
+
+      const error = new Error(
+        'Wybrany zakres nakłada się na istniejący okres dyspozycji.'
+      )
+      error.code = AVAILABILITY_PERIOD_ERROR_CODES.PERIOD_CONFLICT
+      error.conflicts = conflicts.map(period => ({
+        id: period.id,
+        name: period.name || 'Okres bez nazwy',
+        dateFrom: period.dateFrom || '',
+        dateTo: period.dateTo || '',
+        status: period.status || 'draft'
       }))
 
       throw error
@@ -250,7 +300,8 @@ export const useScheduleAvailabilityPeriodsStore = defineStore(
       availabilityStatus,
       closesAt,
       blockedDates,
-      editorData
+      editorData,
+      openedDaySnapshots = null
     }) => {
       const dateKeys = getDateKeysInRange(
         period.dateFrom,
@@ -262,7 +313,13 @@ export const useScheduleAvailabilityPeriodsStore = defineStore(
           : period.blockedDates || []
       )
 
+      const snapshotByDate = new Map(
+        (Array.isArray(openedDaySnapshots) ? openedDaySnapshots : [])
+          .map(day => [day.date, day])
+      )
+
       dateKeys.forEach((dateKey) => {
+        const openedDaySnapshot = snapshotByDate.get(dateKey)
         batch.set(
           doc(
             db,
@@ -273,7 +330,6 @@ export const useScheduleAvailabilityPeriodsStore = defineStore(
           ),
           {
             date: dateKey,
-            demandModelId: period.demandModelId,
             availabilityStatus,
             availabilityClosesAt: closesAt,
             availabilityDisabled:
@@ -281,7 +337,8 @@ export const useScheduleAvailabilityPeriodsStore = defineStore(
             sourcePeriodId: period.id,
             updatedById: editorData?.id || null,
             updatedByName: editorData?.name || '',
-            updatedAt: serverTimestamp()
+            updatedAt: serverTimestamp(),
+            ...(openedDaySnapshot || {})
           },
           { merge: true }
         )
@@ -364,9 +421,10 @@ export const useScheduleAvailabilityPeriodsStore = defineStore(
 
     const addPeriod = async (periodData) => {
       useAuthorizationStore().requirePermission('can_manage_schedule')
+      const restaurantId = await getRestaurantId()
       const periodsRef = await getPeriodsCollectionRef()
 
-      if (!periodsRef) {
+      if (!restaurantId || !periodsRef) {
         throw new Error(
           'Nie udało się rozpoznać restauracji.'
         )
@@ -375,6 +433,12 @@ export const useScheduleAvailabilityPeriodsStore = defineStore(
       isSaving.value = true
 
       try {
+        await assertPeriodDoesNotOverlapAnotherPeriod({
+          restaurantId,
+          dateFrom: periodData.dateFrom,
+          dateTo: periodData.dateTo
+        })
+
         const dataToSave = {
           name: periodData.name,
           dateFrom: periodData.dateFrom,
@@ -474,7 +538,9 @@ export const useScheduleAvailabilityPeriodsStore = defineStore(
 
       if (
         !existingPeriod ||
-        existingPeriod.status !== 'draft'
+        existingPeriod.status !== 'draft' ||
+        Number(existingPeriod.periodRevision) > 0 ||
+        existingPeriod.firstOpenedAt
       ) {
         throw new Error(
           'Można edytować wyłącznie szkic okresu.'
@@ -486,6 +552,13 @@ export const useScheduleAvailabilityPeriodsStore = defineStore(
       isSaving.value = true
 
       try {
+        await assertPeriodDoesNotOverlapAnotherPeriod({
+          restaurantId,
+          dateFrom: periodData.dateFrom,
+          dateTo: periodData.dateTo,
+          excludedPeriodId: periodId
+        })
+
         const periodRef = doc(
           db,
           'users',
@@ -657,7 +730,7 @@ export const useScheduleAvailabilityPeriodsStore = defineStore(
       }
     }
 
-    const deletePeriod = async (periodId) => {
+    const getPeriodDeletionPreview = async periodId => {
       useAuthorizationStore().requirePermission('can_manage_schedule')
       const restaurantId = await getRestaurantId()
 
@@ -683,26 +756,225 @@ export const useScheduleAvailabilityPeriodsStore = defineStore(
         )
       }
 
+      if (!hasAvailabilityPeriodBeenOpened(existingPeriod)) {
+        throw new Error(
+          'Ten szkic nie był jeszcze otwarty i nie ma danych okresu do wyboru.'
+        )
+      }
+
+      const getRangeSnapshot = collectionName => getDocs(query(
+        collection(db, 'users', restaurantId, collectionName),
+        where('date', '>=', existingPeriod.dateFrom),
+        where('date', '<=', existingPeriod.dateTo)
+      ))
+
+      const [availabilityDaysSnapshot, availabilityEntriesSnapshot] =
+        await Promise.all([
+          getRangeSnapshot('dyspozycje_dni'),
+          getRangeSnapshot('grafik_dyspozycyjnosc')
+        ])
+
+      return buildPeriodDeletionPreview({
+        period: existingPeriod,
+        daySnapshots: availabilityDaysSnapshot.docs.map(snapshot => ({
+          id: snapshot.id,
+          ...snapshot.data()
+        })),
+        availabilityEntries: availabilityEntriesSnapshot.docs.map(snapshot => ({
+          id: snapshot.id,
+          ...snapshot.data()
+        }))
+      })
+    }
+
+    const deleteNeverOpenedDraft = async periodId => {
+      useAuthorizationStore().requirePermission('can_manage_schedule')
+      const restaurantId = await getRestaurantId()
+
+      if (!restaurantId || !periodId) {
+        throw new Error(
+          'Brakuje danych potrzebnych do usunięcia szkicu.'
+        )
+      }
+
+      const existingPeriod = periods.value.find(
+        period => period.id === periodId
+      )
+
+      if (!existingPeriod) {
+        throw new Error('Nie znaleziono wybranego szkicu.')
+      }
+
+      if (
+        isPeriodEffectivelyOpen(existingPeriod) ||
+        hasAvailabilityPeriodBeenOpened(existingPeriod)
+      ) {
+        throw new Error(
+          'Proste usunięcie jest dostępne wyłącznie dla nigdy nieotwartego szkicu.'
+        )
+      }
+
       isSaving.value = true
 
       try {
-        const [deleteTarget] =
-          buildAvailabilityPeriodDeletePlan(periodId)
-
-        await deleteDoc(
-          doc(
-            db,
-            'users',
-            restaurantId,
-            deleteTarget.collectionName,
-            deleteTarget.documentId
-          )
-        )
+        await deleteDoc(doc(
+          db,
+          'users',
+          restaurantId,
+          'grafik_okresy_dyspozycji',
+          periodId
+        ))
 
         periods.value = applyAvailabilityPeriodDeletion(
           { periods: periods.value },
           periodId
         ).periods
+
+        return { period: 1 }
+      } finally {
+        isSaving.value = false
+      }
+    }
+
+    const deletePeriod = async (
+      periodId,
+      {
+        removeEmployeeEntries = true,
+        removeManagerEntries = false,
+        removeManagerCorrections = false
+      } = {}
+    ) => {
+      useAuthorizationStore().requirePermission('can_manage_schedule')
+      const restaurantId = await getRestaurantId()
+
+      if (!restaurantId || !periodId) {
+        throw new Error(
+          'Brakuje danych potrzebnych do usunięcia okresu.'
+        )
+      }
+
+      const existingPeriod = periods.value.find(
+        period => period.id === periodId
+      )
+
+      if (!existingPeriod) {
+        throw new Error('Nie znaleziono wybranego okresu.')
+      }
+
+      if (isPeriodEffectivelyOpen(existingPeriod)) {
+        throw new Error('Najpierw zamknij otwarty okres dyspozycji.')
+      }
+
+      if (!hasAvailabilityPeriodBeenOpened(existingPeriod)) {
+        throw new Error(
+          'Nigdy nieotwarty szkic usuń bez czyszczenia danych okresu.'
+        )
+      }
+
+      isSaving.value = true
+
+      try {
+        const preview = await getPeriodDeletionPreview(periodId)
+        const operations = []
+        const changedAvailabilityDates = new Set()
+
+        preview.daySnapshots.forEach(day => {
+          operations.push({
+            type: 'delete',
+            ref: doc(db, 'users', restaurantId, 'dyspozycje_dni', day.id)
+          })
+        })
+
+        preview.availabilityEntries.forEach(entry => {
+          const result = getAvailabilityEntryAfterPeriodDeletion({
+            entry,
+            removeEmployeeEntries,
+            removeManagerEntries,
+            removeManagerCorrections
+          })
+          if (result.action === 'keep') return
+
+          changedAvailabilityDates.add(entry.date)
+          const entryRef = doc(
+            db,
+            'users',
+            restaurantId,
+            'grafik_dyspozycyjnosc',
+            entry.id
+          )
+
+          if (result.action === 'delete') {
+            operations.push({ type: 'delete', ref: entryRef })
+            return
+          }
+
+          const updateData = {
+            ...result.data,
+            updatedAt: serverTimestamp()
+          }
+          if (updateData.removeEmployeeEntry) {
+            delete updateData.removeEmployeeEntry
+            updateData.employeeEntry = deleteField()
+          }
+          if (updateData.removeManagerEntry) {
+            delete updateData.removeManagerEntry
+            updateData.managerEntry = deleteField()
+          }
+          operations.push({
+            type: 'update',
+            ref: entryRef,
+            data: updateData
+          })
+        })
+
+        changedAvailabilityDates.forEach(dateKey => {
+          operations.push({
+            type: 'set',
+            ref: doc(
+              db,
+              'users',
+              restaurantId,
+              'grafik_dyspozycyjnosc_wersje',
+              dateKey
+            ),
+            data: {
+              date: dateKey,
+              version: increment(1),
+              updatedAt: serverTimestamp()
+            },
+            options: { merge: true }
+          })
+        })
+
+        // Nagłówek jest usuwany jako ostatni. Jeżeli wcześniejszy batch zawiedzie,
+        // okres pozostaje widoczny i operację można bezpiecznie ponowić.
+        await commitCleanupOperations(operations)
+        await deleteDoc(doc(
+          db,
+          'users',
+          restaurantId,
+          'grafik_okresy_dyspozycji',
+          periodId
+        ))
+
+        periods.value = applyAvailabilityPeriodDeletion(
+          { periods: periods.value },
+          periodId
+        ).periods
+
+        return {
+          period: 1,
+          daySnapshots: preview.counts.daySnapshots,
+          employeeEntries: removeEmployeeEntries
+            ? preview.counts.employeeEntries
+            : 0,
+          managerEntries: removeManagerEntries
+            ? preview.counts.managerEntries
+            : 0,
+          managerCorrections: removeManagerCorrections
+            ? preview.counts.managerCorrections
+            : 0
+        }
       } catch (error) {
         console.error(
           'Błąd usuwania okresu dyspozycji:',
@@ -966,6 +1238,12 @@ export const useScheduleAvailabilityPeriodsStore = defineStore(
                 ref: documentSnapshot.ref,
                 data: {
                   demandModelId: null,
+                  demandModelNameSnapshot: deleteField(),
+                  demandModelVersionSnapshot: deleteField(),
+                  demandModelSnapshotSchemaVersion: deleteField(),
+                  demandModelSnapshot: deleteField(),
+                  periodId: null,
+                  periodRevision: deleteField(),
                   sourcePeriodId: null,
                   updatedAt: serverTimestamp()
                 }
@@ -1090,6 +1368,37 @@ export const useScheduleAvailabilityPeriodsStore = defineStore(
           periodId
         )
 
+        const [demandModelSnapshot, positionsSnapshot] = await Promise.all([
+          getDoc(doc(
+            db,
+            'users',
+            restaurantId,
+            'scheduleDemandModels',
+            period.demandModelId
+          )),
+          getDocs(collection(db, 'users', restaurantId, 'positions'))
+        ])
+
+        if (!demandModelSnapshot.exists()) {
+          throw new Error(
+            'Wybrany model zapotrzebowania już nie istnieje. Wybierz inny model.'
+          )
+        }
+
+        const periodRevision = INITIAL_PERIOD_REVISION
+        const openedDaySnapshots = buildOpenedPeriodDaySnapshots({
+          period,
+          demandModel: {
+            id: demandModelSnapshot.id,
+            ...demandModelSnapshot.data()
+          },
+          positions: positionsSnapshot.docs.map(snapshot => ({
+            id: snapshot.id,
+            ...snapshot.data()
+          })),
+          periodRevision
+        })
+
         const batch = writeBatch(db)
 
         batch.update(periodRef, {
@@ -1102,6 +1411,16 @@ export const useScheduleAvailabilityPeriodsStore = defineStore(
             editorData?.name || '',
 
           openedAt: serverTimestamp(),
+          firstOpenedAt: serverTimestamp(),
+          periodRevision,
+          demandModelNameSnapshot:
+            openedDaySnapshots[0]?.demandModelNameSnapshot || '',
+          demandModelVersionSnapshot:
+            openedDaySnapshots[0]?.demandModelVersionSnapshot || null,
+          demandModelSnapshotSchemaVersion:
+            openedDaySnapshots[0]?.demandModelSnapshotSchemaVersion || 1,
+          demandModelSnapshot:
+            openedDaySnapshots[0]?.demandModelSnapshot || null,
 
           updatedById:
             editorData?.id || null,
@@ -1119,7 +1438,8 @@ export const useScheduleAvailabilityPeriodsStore = defineStore(
           availabilityStatus: 'open',
           closesAt: period.closesAt,
           blockedDates: period.blockedDates,
-          editorData
+          editorData,
+          openedDaySnapshots
         })
 
         await batch.commit()
@@ -1332,6 +1652,16 @@ export const useScheduleAvailabilityPeriodsStore = defineStore(
         )
       }
 
+      if (
+        !Number(period.periodRevision) ||
+        !period.demandModelSnapshot ||
+        !Number(period.demandModelSnapshotSchemaVersion)
+      ) {
+        throw new Error(
+          'Ten starszy okres nie ma kompletnego snapshotu modelu. Usuń go i utwórz nowy okres.'
+        )
+      }
+
       const todayDateKey = formatLocalDateKey(new Date())
 
       if (!period.dateTo || period.dateTo < todayDateKey) {
@@ -1443,6 +1773,8 @@ export const useScheduleAvailabilityPeriodsStore = defineStore(
       addPeriod,
       updatePeriod,
       updateBlockedDates,
+      getPeriodDeletionPreview,
+      deleteNeverOpenedDraft,
       deletePeriod,
       clearAvailabilityDataRange,
       openPeriod,
