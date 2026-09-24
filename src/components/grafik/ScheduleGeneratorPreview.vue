@@ -35,7 +35,11 @@
           <span>Zaplanowano: {{ employee.assignedHours }} godz.</span>
           <span v-if="employee.targetLabel">{{ employee.targetLabel }}</span>
           <span>Okres: {{ employee.settlementLabel }}</span>
-          <span v-if="employee.suggestionPenalty">Istotne ostrzeżenia: {{ employee.suggestionPenalty }} pkt</span>
+          <span v-if="employee.suggestionCount">{{ getSuggestionViolationsLabel(employee.suggestionCount) }}</span>
+          <details v-if="employee.suggestionPenalty">
+            <summary>Szczegóły techniczne</summary>
+            <code>Punkty sugestii: {{ employee.suggestionPenalty }}</code>
+          </details>
         </article>
       </section>
     </div>
@@ -44,6 +48,7 @@
 
 <script setup>
 import { computed } from 'vue'
+import { getSuggestionViolationsLabel } from '../../utils/scheduleGeneratorPreview.js'
 
 const props = defineProps({
   model: { type: Object, required: true },

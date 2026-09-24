@@ -12,6 +12,7 @@ import {
   getGeneratorTargetLabel,
   getScheduleDayVacancySummary,
   getScheduleVacancyStatus,
+  getSuggestionViolationsLabel,
   getWarningsLabel
 } from '../src/utils/scheduleGeneratorPreview.js'
 import {
@@ -351,6 +352,71 @@ test('odmienia liczbę ostrzeżeń po polsku', () => {
   assert.equal(getWarningsLabel(5), '5 ostrzeżeń')
   assert.equal(getWarningsLabel(12), '12 ostrzeżeń')
   assert.equal(getWarningsLabel(22), '22 ostrzeżenia')
+})
+
+test('raport pokazuje liczbę naruszonych sugestii zamiast punktów', () => {
+  assert.equal(getSuggestionViolationsLabel(1), '1 naruszona sugestia')
+  assert.equal(getSuggestionViolationsLabel(2), '2 naruszone sugestie')
+  assert.equal(getSuggestionViolationsLabel(5), '5 naruszonych sugestii')
+
+  const preview = fs.readFileSync(
+    'src/components/grafik/ScheduleGeneratorPreview.vue',
+    'utf8'
+  )
+  assert.doesNotMatch(preview, /Istotne ostrzeżenia/)
+  assert.match(preview, /getSuggestionViolationsLabel/)
+  assert.match(preview, /Szczegóły techniczne/)
+  assert.match(preview, /Punkty sugestii/)
+})
+
+test('ostrzeżenia celu różnych osób i tygodni nie są scalane', () => {
+  const input = previewInputWithRange(1, 2)
+  input.employees = [employee('employee-1'), employee('employee-2')]
+  const warning = ({ employeeId, employeeName, dateFrom, dateTo }) => ({
+    code: 'TARGET_HOURS_UPPER_BOUND',
+    employeeId,
+    message: `${employeeName}: przekroczona górna granica celu tygodniowego w okresie ${dateFrom}–${dateTo}: 52 h zamiast 48 h.`
+  })
+  const warnings = [
+    warning({
+      employeeId: 'employee-1',
+      employeeName: 'Anna Testowy',
+      dateFrom: '07.09.2026',
+      dateTo: '13.09.2026'
+    }),
+    warning({
+      employeeId: 'employee-2',
+      employeeName: 'Jan Testowy',
+      dateFrom: '07.09.2026',
+      dateTo: '13.09.2026'
+    }),
+    warning({
+      employeeId: 'employee-1',
+      employeeName: 'Anna Testowy',
+      dateFrom: '14.09.2026',
+      dateTo: '20.09.2026'
+    })
+  ]
+  const result = {
+    ...emptyPreviewResult(),
+    warnings,
+    employeeSummaries: [
+      {
+        employeeId: 'employee-1',
+        assignedHours: 52,
+        targetHours: { amount: 40, unit: 'week' },
+        targetMode: 'suggestion',
+        settlementPeriods: [],
+        suggestionCount: 2,
+        suggestionPenalty: 50
+      }
+    ]
+  }
+
+  const model = buildScheduleGeneratorPreviewModel({ input, result })
+  assert.equal(model.warnings.length, 3)
+  assert.match(model.warnings[0].message, /Anna Testowy|Jan Testowy/)
+  assert.equal(model.employees[0].suggestionCount, 2)
 })
 
 test('raport celu rozróżnia wartość profilu i tryb generatora', () => {

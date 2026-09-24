@@ -351,6 +351,30 @@ const getTargetDeviation = input => {
   ))
 }
 
+const getInitialWorkload = input => {
+  // Neutralny tie-breaker korzysta wyłącznie z godzin bieżącego grafiku.
+  // Nie odczytuje wartości celu ani limitów profilu ustawionych na „off”.
+  const hoursByEmployee = Object.fromEntries(
+    input.employees.map(employee => [employee.id, 0])
+  )
+  input.days.forEach(day => {
+    day.shifts.forEach(shift => {
+      if (!shift.employeeId || !(shift.employeeId in hoursByEmployee)) return
+      hoursByEmployee[shift.employeeId] = roundHours(
+        hoursByEmployee[shift.employeeId] + getShiftHours(shift)
+      )
+    })
+  })
+  return hoursByEmployee
+}
+
+const getWorkloadPenalty = hoursByEmployee => roundHours(
+  Object.values(hoursByEmployee).reduce(
+    (sum, hours) => sum + Number(hours || 0) ** 2,
+    0
+  )
+)
+
 const stateTieKey = state => [
   ...state.assignments.map(item => (
     `${item.date}:${item.shiftId}:${item.employeeId}`
@@ -366,6 +390,7 @@ const compareStates = (first, second) => (
   second.competencyTotal - first.competencyTotal ||
   first.targetDeviation - second.targetDeviation ||
   first.profilePenalty - second.profilePenalty ||
+  first.workloadPenalty - second.workloadPenalty ||
   compareText(stateTieKey(first), stateTieKey(second))
 )
 
@@ -416,17 +441,22 @@ const normalizeLimit = (value, fallback, minimum, maximum) => {
   return Math.min(maximum, Math.max(minimum, Math.floor(numeric)))
 }
 
-const createInitialState = input => ({
-  assignments: [],
-  unfilled: [],
-  filledCount: 0,
-  reserveAssignments: 0,
-  preferencePenalty: 0,
-  profilePenalty: 0,
-  scarcityPenalty: 0,
-  competencyTotal: 0,
-  targetDeviation: getTargetDeviation(input)
-})
+const createInitialState = input => {
+  const workloadHours = getInitialWorkload(input)
+  return {
+    assignments: [],
+    unfilled: [],
+    filledCount: 0,
+    reserveAssignments: 0,
+    preferencePenalty: 0,
+    profilePenalty: 0,
+    scarcityPenalty: 0,
+    competencyTotal: 0,
+    targetDeviation: getTargetDeviation(input),
+    workloadHours,
+    workloadPenalty: getWorkloadPenalty(workloadHours)
+  }
+}
 
 const buildAssignedState = ({
   baseInput,
@@ -453,6 +483,12 @@ const buildAssignedState = ({
   }
   const assignments = [...state.assignments, assignment]
   const childInput = inputForState(baseInput, { ...state, assignments })
+  const previousHours = Number(state.workloadHours[candidate.employeeId]) || 0
+  const assignedHours = roundHours(previousHours + getShiftHours(reference))
+  const workloadHours = {
+    ...state.workloadHours,
+    [candidate.employeeId]: assignedHours
+  }
 
   return {
     ...state,
@@ -472,7 +508,11 @@ const buildAssignedState = ({
       employeesById
     }),
     competencyTotal: state.competencyTotal + candidate.competencyStars,
-    targetDeviation: getTargetDeviation(childInput)
+    targetDeviation: getTargetDeviation(childInput),
+    workloadHours,
+    workloadPenalty: roundHours(
+      state.workloadPenalty - previousHours ** 2 + assignedHours ** 2
+    )
   }
 }
 
@@ -747,6 +787,10 @@ export const generateScheduleProposal = rawInput => {
   ))
   const employeeSummaries = buildEmployeeSummaries(finalInput).map(summary => ({
     ...summary,
+    suggestionCount: best.assignments
+      .filter(item => item.employeeId === summary.employeeId)
+      .flatMap(item => item.warnings)
+      .filter(warning => warning.mode === 'suggestion').length,
     suggestionPenalty: roundHours(best.assignments
       .filter(item => item.employeeId === summary.employeeId)
       .flatMap(item => item.warnings)
@@ -770,6 +814,7 @@ export const generateScheduleProposal = rawInput => {
     competencyTotal: best.competencyTotal,
     targetDeviationHours: best.targetDeviation,
     profilePenalty: best.profilePenalty,
+    workloadPenalty: best.workloadPenalty,
     stableKey: stateTieKey(best)
   }]
 

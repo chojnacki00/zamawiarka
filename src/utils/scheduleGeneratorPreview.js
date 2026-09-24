@@ -159,6 +159,17 @@ export const getWarningsLabel = count => {
   return `${value} ostrzeżeń`
 }
 
+export const getSuggestionViolationsLabel = count => {
+  const value = Math.max(0, Number(count) || 0)
+  if (value === 1) return '1 naruszona sugestia'
+  const lastTwo = value % 100
+  const last = value % 10
+  if (last >= 2 && last <= 4 && !(lastTwo >= 12 && lastTwo <= 14)) {
+    return `${value} naruszone sugestie`
+  }
+  return `${value} naruszonych sugestii`
+}
+
 const TARGET_MODE_LABELS = {
   off: 'wyłączony w generatorze',
   suggestion: 'sugestia generatora',
@@ -283,6 +294,7 @@ export const buildScheduleGeneratorPreviewModel = ({ input, result }) => {
       employeeName: assignment.employeeNameSnapshot || employees.get(assignment.employeeId) || 'Nieznany pracownik',
       positionName: source.positionNameSnapshot || positions.get(source.positionId) || 'Nieznane stanowisko',
       mode: 'manual',
+      warningItems: source.warnings || [],
       warnings: (source.warnings || []).map(warning => typeof warning === 'string' ? warning : getGeneratorMessage(warning))
     }
   })
@@ -294,6 +306,7 @@ export const buildScheduleGeneratorPreviewModel = ({ input, result }) => {
       employeeName: assignment.employeeNameSnapshot || employees.get(assignment.employeeId) || 'Nieznany pracownik',
       positionName: source.positionNameSnapshot || positions.get(assignment.positionId) || 'Nieznane stanowisko',
       mode: 'automatic',
+      warningItems: assignment.warnings || [],
       warnings: (assignment.warnings || []).map(getGeneratorMessage)
     }
   })
@@ -305,7 +318,11 @@ export const buildScheduleGeneratorPreviewModel = ({ input, result }) => {
   })
 
   const assignmentWarnings = [...manual, ...automatic].flatMap(assignment => (
-    assignment.warnings.map(message => ({ message }))
+    assignment.warningItems.map(warning => (
+      typeof warning === 'string'
+        ? { message: warning }
+        : { ...warning, message: getGeneratorMessage(warning) }
+    ))
   ))
   const combinedWarnings = [
     ...(result.warnings || []),

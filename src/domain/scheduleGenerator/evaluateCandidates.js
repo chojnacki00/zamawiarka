@@ -34,6 +34,11 @@ const makeReason = ({
   details = {}
 }) => ({ code, rule, mode, severity, message, penalty, details })
 
+const formatDateKey = value => {
+  const [year, month, day] = String(value || '').split('-')
+  return year && month && day ? `${day}.${month}.${year}` : String(value || '')
+}
+
 const getAvailability = (input, employeeId, date) => (
   input.availabilityByDate?.[date]?.[employeeId] || {
     type: 'full',
@@ -157,13 +162,23 @@ const evaluateProfileRules = ({ input, employee, shift, existingShifts }) => {
       : 0
     const upperBound = roundHours(Number(rules.targetHours.amount) + tolerance)
     if (weekHours > upperBound) {
+      const weekFrom = getIsoWeekKey(shift.date)
+      const weekTo = shiftDateKey(weekFrom, 6)
+      const employeeName = employee.fullNameSnapshot || employee.id
       addProfileFinding({
         input,
         findings,
         rule: 'targetHours',
         code: REASON_CODES.TARGET_HOURS_UPPER_BOUND,
-        message: `Przekroczona górna granica celu tygodniowego: ${weekHours} h zamiast ${upperBound} h.`,
-        details: { hours: weekHours, limit: upperBound }
+        message: `${employeeName}: przekroczona górna granica celu tygodniowego w okresie ${formatDateKey(weekFrom)}–${formatDateKey(weekTo)}: ${weekHours} h zamiast ${upperBound} h.`,
+        details: {
+          employeeId: employee.id,
+          employeeName,
+          dateFrom: weekFrom,
+          dateTo: weekTo,
+          hours: weekHours,
+          limit: upperBound
+        }
       })
     }
   }
@@ -368,10 +383,15 @@ const evaluateCandidate = ({ input, employee, shift }) => {
 
   evaluateProfileRules({ input, employee, shift, existingShifts })
     .forEach(finding => {
+      const employeeFinding = {
+        ...finding,
+        employeeId: employee.id,
+        employeeNameSnapshot: employee.fullNameSnapshot || ''
+      }
       if (finding.severity === REASON_SEVERITIES.BLOCKING) {
-        reasons.push(finding)
+        reasons.push(employeeFinding)
       } else {
-        warnings.push(finding)
+        warnings.push(employeeFinding)
       }
     })
 
