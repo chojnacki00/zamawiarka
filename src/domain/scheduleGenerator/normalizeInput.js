@@ -5,6 +5,9 @@ import {
   normalizeSettlementPeriodConfig,
   resolveEmployeeSettlementPeriods
 } from './settlementPeriods.js'
+import {
+  isCurrentPlanningEmployeeRecord
+} from '../../utils/schedulePlanningEmployees.js'
 
 const clonePlain = value => {
   if (value === undefined) return null
@@ -108,6 +111,7 @@ export const normalizeScheduleGeneratorInput = input => {
     .map(normalizeDay)
     .sort((first, second) => first.date.localeCompare(second.date))
   const employees = (Array.isArray(source.employees) ? source.employees : [])
+    .filter(isCurrentPlanningEmployeeRecord)
     .map(normalizeEmployee)
     .filter(employee => employee.id)
   const historyDays = (

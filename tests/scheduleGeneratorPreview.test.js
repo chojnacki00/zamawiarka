@@ -9,6 +9,7 @@ import {
   buildScheduleGeneratorPreviewInput,
   buildScheduleGeneratorPreviewModel,
   buildScheduleGeneratorWorkspaceDays,
+  getGeneratorTargetLabel,
   getScheduleDayVacancySummary,
   getScheduleVacancyStatus,
   getWarningsLabel
@@ -350,6 +351,23 @@ test('odmienia liczbę ostrzeżeń po polsku', () => {
   assert.equal(getWarningsLabel(5), '5 ostrzeżeń')
   assert.equal(getWarningsLabel(12), '12 ostrzeżeń')
   assert.equal(getWarningsLabel(22), '22 ostrzeżenia')
+})
+
+test('raport celu rozróżnia wartość profilu i tryb generatora', () => {
+  const targetHours = { amount: 40, unit: 'week' }
+  assert.equal(
+    getGeneratorTargetLabel({ targetHours, targetMode: 'off' }),
+    'Cel z profilu: 40 godz. / tydzień — wyłączony w generatorze'
+  )
+  assert.equal(
+    getGeneratorTargetLabel({ targetHours, targetMode: 'suggestion' }),
+    'Cel z profilu: 40 godz. / tydzień — sugestia generatora'
+  )
+  assert.equal(
+    getGeneratorTargetLabel({ targetHours, targetMode: 'hard' }),
+    'Cel z profilu: 40 godz. / tydzień — twarda zasada generatora'
+  )
+  assert.equal(getGeneratorTargetLabel({ targetHours: null }), null)
 })
 
 test('wynik częściowy po limicie jest podglądem, a nie błędem', () => {

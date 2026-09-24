@@ -33,7 +33,7 @@
         <article v-for="employee in model.employees" :key="employee.employeeId" class="detail-card employee">
           <strong>{{ employee.employeeName }}</strong>
           <span>Zaplanowano: {{ employee.assignedHours }} godz.</span>
-          <span v-if="employee.targetHours">Cel: {{ employee.targetHours.amount }} godz. / {{ employee.targetHours.unit === 'week' ? 'tydzień' : employee.targetHours.unit }}</span>
+          <span v-if="employee.targetLabel">{{ employee.targetLabel }}</span>
           <span>Okres: {{ employee.settlementLabel }}</span>
           <span v-if="employee.suggestionPenalty">Istotne ostrzeżenia: {{ employee.suggestionPenalty }} pkt</span>
         </article>

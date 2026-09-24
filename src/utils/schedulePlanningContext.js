@@ -7,6 +7,9 @@ import {
 import {
   normalizeSettlementPeriodConfig
 } from '../domain/scheduleGenerator/settlementPeriods.js'
+import {
+  isCurrentPlanningEmployeeRecord
+} from './schedulePlanningEmployees.js'
 
 export const PLANNING_CONTEXT_VERSION = 3
 export const PLANNING_CONTEXT_RECORD_TYPE = 'planning_context'
@@ -309,7 +312,10 @@ export const buildPlanningContextSnapshot = ({
       .map(profile => [normalizeId(profile.id), profile])
   )
   const employeeSnapshots = employees
-    .filter(employee => normalizeId(employee?.id))
+    .filter(employee => (
+      normalizeId(employee?.id) &&
+      isCurrentPlanningEmployeeRecord(employee)
+    ))
     .map(employee => buildEmployeeSnapshot(employee, profilesById))
   const employeeIds = new Set(
     employeeSnapshots.map(employee => employee.employeeId)

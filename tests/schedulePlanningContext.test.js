@@ -114,6 +114,36 @@ test('buduje kompletny, wersjonowany snapshot grafiku', () => {
   assert.equal(hydrated.availabilityDays.length, 2)
 })
 
+test('nowy snapshot pomija technicznie usuniętych pracowników', () => {
+  const context = buildContext({
+    employees: [
+      employee({ id: 'active' }),
+      employee({ id: 'inactive', aktywny: false }),
+      employee({ id: 'archived', archived: true }),
+      employee({ id: 'pending', deletionPending: true }),
+      employee({ id: 'deleted', deleted: true }),
+      employee({ id: 'removed', status: 'removed' })
+    ],
+    availabilityEntries: [
+      availability({ employeeId: 'active' }),
+      availability({ employeeId: 'archived' })
+    ]
+  })
+
+  assert.deepEqual(
+    context.employees.map(item => item.employeeId).sort(),
+    ['active', 'inactive']
+  )
+  assert.deepEqual(
+    context.availabilityDays[0].entries.map(item => item.employeeId),
+    ['active']
+  )
+  assert.equal(context.documents.some(document => (
+    document.data.contextType === 'employee' &&
+    document.data.employee.employeeId === 'archived'
+  )), false)
+})
+
 test('używa stabilnych identyfikatorów dokumentów snapshotu', () => {
   assert.equal(
     getPlanningContextDocumentId('schedule-1', 'employee', 'employee-1'),
