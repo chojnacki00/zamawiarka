@@ -1,6 +1,8 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import fs from 'node:fs'
+import { compile, computed, createSSRApp } from 'vue'
+import { renderToString } from '@vue/server-renderer'
 import {
   buildPlanningContextSnapshot,
   hydratePlanningContext
@@ -12,6 +14,7 @@ import {
   getGeneratorTargetLabel,
   getScheduleDayVacancySummary,
   getScheduleVacancyStatus,
+  getSuggestionViolationsLabel,
   getWarningsLabel
 } from '../src/utils/scheduleGeneratorPreview.js'
 import {
@@ -23,6 +26,49 @@ import {
   SHIFT_ORIGINS
 } from '../src/utils/scheduleAssignments.js'
 import { generateScheduleProposal } from '../src/domain/scheduleGenerator/index.js'
+
+const previewSource = fs.readFileSync(
+  'src/components/grafik/ScheduleGeneratorPreview.vue',
+  'utf8'
+)
+const previewTemplate = previewSource
+  .split('<template>')[1]
+  .split('</template>')[0]
+const previewSections = [
+  { id: 'unfilled', label: 'Braki' },
+  { id: 'warnings', label: 'Ostrzeżenia' },
+  { id: 'employees', label: 'Godziny pracowników' }
+]
+const previewHarness = {
+  props: {
+    model: { type: Object, required: true },
+    activeSection: { type: String, default: 'unfilled' }
+  },
+  emits: ['close', 'select'],
+  setup (props) {
+    return {
+      sections: previewSections,
+      sectionTitle: computed(() => (
+        previewSections.find(section => section.id === props.activeSection)?.label ||
+        'Szczegóły'
+      )),
+      formatDate: value => value,
+      getSuggestionViolationsLabel
+    }
+  },
+  render: compile(previewTemplate)
+}
+
+const renderPreview = ({ activeSection = 'unfilled', model }) => renderToString(
+  createSSRApp(previewHarness, { activeSection, model })
+)
+
+const renderedPreviewModel = (overrides = {}) => ({
+  unfilled: [],
+  warnings: [],
+  employees: [],
+  ...overrides
+})
 
 const employee = (id = 'employee-1') => ({
   id,
@@ -118,6 +164,7 @@ const days = () => [{
 
 test('buduje wejście wyłącznie ze snapshotu i bieżącej wersji roboczej', () => {
   const sourceSchedule = schedule()
+  sourceSchedule.employeeOrder = ['employee-2', 'employee-1']
   const sourceDays = days()
   const sourceContext = planningContext()
   const before = structuredClone({ sourceSchedule, sourceDays, sourceContext })
@@ -133,6 +180,7 @@ test('buduje wejście wyłącznie ze snapshotu i bieżącej wersji roboczej', ()
   assert.equal(input.availabilityByDate['2026-09-20']['employee-2'].type, 'preferred_off')
   assert.deepEqual(input.days[0].shifts, sourceDays[0].workingShifts)
   assert.equal(input.history.isContinuous, false)
+  assert.deepEqual(input.schedule.employeeOrder, ['employee-2', 'employee-1'])
   assert.deepEqual({ sourceSchedule, sourceDays, sourceContext }, before)
   assert.equal('firebase' in input, false)
 })
@@ -353,6 +401,140 @@ test('odmienia liczbę ostrzeżeń po polsku', () => {
   assert.equal(getWarningsLabel(22), '22 ostrzeżenia')
 })
 
+test('raport renderuje poprawną odmianę naruszonych sugestii i nie pokazuje surowych punktów', async () => {
+  assert.equal(getSuggestionViolationsLabel(1), '1 naruszona sugestia')
+  assert.equal(getSuggestionViolationsLabel(2), '2 naruszone sugestie')
+  assert.equal(getSuggestionViolationsLabel(3), '3 naruszone sugestie')
+  assert.equal(getSuggestionViolationsLabel(4), '4 naruszone sugestie')
+  assert.equal(getSuggestionViolationsLabel(5), '5 naruszonych sugestii')
+  assert.equal(getSuggestionViolationsLabel(22), '22 naruszone sugestie')
+
+  for (const count of [1, 2, 3, 4, 5, 22]) {
+    const label = getSuggestionViolationsLabel(count)
+    const html = await renderPreview({
+      activeSection: 'employees',
+      model: renderedPreviewModel({
+        employees: [{
+          employeeId: `employee-${count}`,
+          employeeName: 'Viola Testowa',
+          assignedHours: 8,
+          targetLabel: null,
+          settlementLabel: 'Wrzesień 2026',
+          suggestionCount: count,
+          suggestionWarnings: []
+        }]
+      })
+    })
+    assert.match(html, new RegExp(`>${label}<`))
+    assert.doesNotMatch(html, /suggeste/i)
+  }
+
+  const preview = previewSource
+  assert.doesNotMatch(preview, /Istotne ostrzeżenia/)
+  assert.match(preview, /getSuggestionViolationsLabel/)
+  assert.match(preview, /Pokaż naruszone sugestie/)
+  assert.doesNotMatch(preview, /Punkty sugestii/)
+  assert.doesNotMatch(preview, /suggestionPenalty/)
+})
+
+test('techniczny limit dodatkowej optymalizacji nie trafia do komunikatów podglądu', () => {
+  const input = previewInputWithRange(1, 1)
+  const result = {
+    ...emptyPreviewResult(),
+    status: 'complete',
+    warnings: [
+      {
+        code: 'OPTIMIZATION_LIMIT_REACHED',
+        message: 'Techniczna treść limitu.'
+      },
+      {
+        code: 'HISTORY_CONTINUITY_MISSING',
+        message: 'Brak ciągłości danych historycznych.'
+      }
+    ],
+    diagnostics: { searchLimitReached: true }
+  }
+
+  const model = buildScheduleGeneratorPreviewModel({ input, result })
+  assert.equal(result.warnings[0].code, 'OPTIMIZATION_LIMIT_REACHED')
+  assert.equal(result.diagnostics.searchLimitReached, true)
+  assert.equal('optimizationInfo' in model, false)
+  assert.equal(model.warnings.length, 1)
+  assert.equal(model.warnings[0].code, 'HISTORY_CONTINUITY_MISSING')
+})
+
+test('informacja o zakończeniu ulepszania nie jest renderowana w żadnej sekcji podglądu', async () => {
+  const hiddenMessage = 'Grafik został w pełni obsadzony. Generator zakończył dodatkowe ulepszanie propozycji po wykorzystaniu dostępnego czasu obliczeń.'
+  const model = renderedPreviewModel({ optimizationInfo: hiddenMessage })
+  const unfilledHtml = await renderPreview({ activeSection: 'unfilled', model })
+  const warningsHtml = await renderPreview({ activeSection: 'warnings', model })
+  const employeesHtml = await renderPreview({ activeSection: 'employees', model })
+
+  assert.doesNotMatch(unfilledHtml, new RegExp(hiddenMessage))
+  assert.doesNotMatch(warningsHtml, new RegExp(hiddenMessage))
+  assert.doesNotMatch(employeesHtml, new RegExp(hiddenMessage))
+})
+
+test('ostrzeżenia celu różnych osób i tygodni nie są scalane', () => {
+  const input = previewInputWithRange(1, 2)
+  input.employees = [employee('employee-1'), employee('employee-2')]
+  const warning = ({ employeeId, employeeName, dateFrom, dateTo }) => ({
+    code: 'TARGET_HOURS_UPPER_BOUND',
+    employeeId,
+    rule: 'targetHours',
+    mode: 'suggestion',
+    details: { dateFrom, dateTo },
+    message: `${employeeName}: przekroczona górna granica celu tygodniowego w okresie ${dateFrom}–${dateTo}: 52 h zamiast 48 h.`
+  })
+  const warnings = [
+    warning({
+      employeeId: 'employee-1',
+      employeeName: 'Anna Testowy',
+      dateFrom: '07.09.2026',
+      dateTo: '13.09.2026'
+    }),
+    warning({
+      employeeId: 'employee-2',
+      employeeName: 'Jan Testowy',
+      dateFrom: '07.09.2026',
+      dateTo: '13.09.2026'
+    }),
+    warning({
+      employeeId: 'employee-1',
+      employeeName: 'Anna Testowy',
+      dateFrom: '14.09.2026',
+      dateTo: '20.09.2026'
+    })
+  ]
+  const result = {
+    ...emptyPreviewResult(),
+    warnings,
+    employeeSummaries: [
+      {
+        employeeId: 'employee-1',
+        assignedHours: 52,
+        targetHours: { amount: 40, unit: 'week' },
+        targetMode: 'suggestion',
+        settlementPeriods: [],
+        suggestionCount: 2,
+        suggestionPenalty: 50
+      }
+    ]
+  }
+
+  const model = buildScheduleGeneratorPreviewModel({ input, result })
+  assert.equal(model.warnings.length, 3)
+  assert.match(model.warnings[0].message, /Anna Testowy|Jan Testowy/)
+  assert.equal(model.employees[0].suggestionCount, 2)
+  assert.deepEqual(model.employees[0].suggestionWarnings.map(item => item.dateLabel), [
+    '07.09.2026–13.09.2026',
+    '14.09.2026–20.09.2026'
+  ])
+  assert.ok(model.employees[0].suggestionWarnings.every(item => (
+    item.ruleLabel === 'Cel godzinowy'
+  )))
+})
+
 test('raport celu rozróżnia wartość profilu i tryb generatora', () => {
   const targetHours = { amount: 40, unit: 'week' }
   assert.equal(
@@ -368,6 +550,29 @@ test('raport celu rozróżnia wartość profilu i tryb generatora', () => {
     'Cel z profilu: 40 godz. / tydzień — twarda zasada generatora'
   )
   assert.equal(getGeneratorTargetLabel({ targetHours: null }), null)
+})
+
+test('podgląd generatora używa zapisanej kolejności pracowników grafiku', () => {
+  const input = buildScheduleGeneratorPreviewInput({
+    schedule: {
+      ...schedule(),
+      employeeOrder: ['employee-2', 'employee-1']
+    },
+    days: days(),
+    planningContext: planningContext()
+  })
+  const result = {
+    ...emptyPreviewResult(),
+    employeeSummaries: [
+      { employeeId: 'employee-1', assignedHours: 8, targetHours: null, settlementPeriods: [] },
+      { employeeId: 'employee-2', assignedHours: 8, targetHours: null, settlementPeriods: [] }
+    ]
+  }
+  const model = buildScheduleGeneratorPreviewModel({ input, result })
+  assert.deepEqual(model.employees.map(item => item.employeeId), [
+    'employee-2',
+    'employee-1'
+  ])
 })
 
 test('wynik częściowy po limicie jest podglądem, a nie błędem', () => {

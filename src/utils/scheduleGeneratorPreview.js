@@ -7,6 +7,9 @@ import {
 import {
   PLANNING_CONTEXT_VERSION
 } from './schedulePlanningContext.js'
+import {
+  resolveScheduleEmployeeOrder
+} from './scheduleEmployeeOrder.js'
 
 const clone = value => {
   if (value === undefined) return null
@@ -109,6 +112,9 @@ export const buildScheduleGeneratorPreviewInput = ({
       name: schedule.name || 'Grafik',
       dateFrom: schedule.dateFrom,
       dateTo: schedule.dateTo,
+      employeeOrder: Array.isArray(schedule.employeeOrder)
+        ? [...schedule.employeeOrder]
+        : null,
       workingRevision: Number(schedule.workingRevision) || 0
     },
     days: clone(days).map(day => ({
@@ -133,9 +139,38 @@ const WARNING_LABELS = {
   [REASON_CODES.HISTORY_CONTINUITY_MISSING]: 'Brak ciągłości danych historycznych.',
   [LIMITATION_CODES.TARGET_HOURS_DATA_INCOMPLETE]: 'Brakuje pełnych danych celu godzinowego.',
   [LIMITATION_CODES.SETTLEMENT_PERIOD_RANGE_BEFORE_START]: 'Grafik rozpoczyna się przed początkiem cyklu rozliczeniowego.',
-  [SOLVER_REASON_CODES.SEARCH_LIMIT_REACHED]: 'Osiągnięto limit wyszukiwania.',
-  [SOLVER_REASON_CODES.OPTIMIZATION_LIMIT_REACHED]: 'Osiągnięto limit optymalizacji. Zwrócono kompletną propozycję.'
+  [SOLVER_REASON_CODES.SEARCH_LIMIT_REACHED]: 'Osiągnięto limit wyszukiwania.'
 }
+
+const SUGGESTION_RULE_LABELS = {
+  availability: 'Prośba o wolne',
+  competencyStars: 'Poziom kompetencji',
+  targetHours: 'Cel godzinowy',
+  maxDailyHours: 'Maksymalna liczba godzin dziennie',
+  maxWeeklyHours: 'Maksymalna liczba godzin tygodniowo',
+  maxSettlementPeriodHours: 'Maksymalna liczba godzin w okresie rozliczeniowym',
+  minRestHours: 'Minimalny odpoczynek między zmianami',
+  minimumWeeklyRest: 'Minimalny odpoczynek tygodniowy',
+  maximumConsecutiveDays: 'Maksymalna liczba kolejnych dni pracy',
+  weekendRotation: 'Rotacja weekendów'
+}
+
+const getSuggestionDateLabel = warning => {
+  const dateFrom = warning?.details?.dateFrom || warning?.date || null
+  const dateTo = warning?.details?.dateTo || dateFrom
+  if (!dateFrom) return null
+  return dateFrom === dateTo ? dateFrom : `${dateFrom}–${dateTo}`
+}
+
+const buildSuggestionDetails = warnings => [...new Map(
+  warnings.map(warning => {
+    const dateLabel = getSuggestionDateLabel(warning)
+    const ruleLabel = SUGGESTION_RULE_LABELS[warning?.rule] || 'Sugestia generatora'
+    const message = getGeneratorMessage(warning)
+    const key = [warning?.code, warning?.rule, dateLabel, message].join('::')
+    return [key, { ruleLabel, dateLabel, message }]
+  })
+).values()]
 
 export const getGeneratorMessage = item => (
   String(
@@ -157,6 +192,14 @@ export const getWarningsLabel = count => {
     return `${value} ostrzeżenia`
   }
   return `${value} ostrzeżeń`
+}
+
+export const getSuggestionViolationsLabel = count => {
+  const value = Math.max(0, Number(count) || 0)
+  const form = new Intl.PluralRules('pl-PL').select(value)
+  if (form === 'one') return `${value} naruszona sugestia`
+  if (form === 'few') return `${value} naruszone sugestie`
+  return `${value} naruszonych sugestii`
 }
 
 const TARGET_MODE_LABELS = {
@@ -283,6 +326,7 @@ export const buildScheduleGeneratorPreviewModel = ({ input, result }) => {
       employeeName: assignment.employeeNameSnapshot || employees.get(assignment.employeeId) || 'Nieznany pracownik',
       positionName: source.positionNameSnapshot || positions.get(source.positionId) || 'Nieznane stanowisko',
       mode: 'manual',
+      warningItems: source.warnings || [],
       warnings: (source.warnings || []).map(warning => typeof warning === 'string' ? warning : getGeneratorMessage(warning))
     }
   })
@@ -294,6 +338,7 @@ export const buildScheduleGeneratorPreviewModel = ({ input, result }) => {
       employeeName: assignment.employeeNameSnapshot || employees.get(assignment.employeeId) || 'Nieznany pracownik',
       positionName: source.positionNameSnapshot || positions.get(assignment.positionId) || 'Nieznane stanowisko',
       mode: 'automatic',
+      warningItems: assignment.warnings || [],
       warnings: (assignment.warnings || []).map(getGeneratorMessage)
     }
   })
@@ -305,13 +350,20 @@ export const buildScheduleGeneratorPreviewModel = ({ input, result }) => {
   })
 
   const assignmentWarnings = [...manual, ...automatic].flatMap(assignment => (
-    assignment.warnings.map(message => ({ message }))
+    assignment.warningItems.map(warning => (
+      typeof warning === 'string'
+        ? { message: warning, date: assignment.date }
+        : { ...warning, date: assignment.date, message: getGeneratorMessage(warning) }
+    ))
   ))
   const combinedWarnings = [
     ...(result.warnings || []),
     ...(result.limitations || []),
     ...assignmentWarnings
-  ]
+  ].filter(item => item?.code !== SOLVER_REASON_CODES.OPTIMIZATION_LIMIT_REACHED)
+  const resultSuggestionWarnings = (result.warnings || []).filter(
+    item => item?.mode === 'suggestion'
+  )
   const warnings = [...new Map(combinedWarnings.map(item => [
     `${item.code || ''}::${item.employeeId || ''}::${getGeneratorMessage(item)}`,
     { code: item.code || null, message: getGeneratorMessage(item) }
@@ -320,6 +372,38 @@ export const buildScheduleGeneratorPreviewModel = ({ input, result }) => {
   const requiredManualAssignments = result.protectedAssignments.filter(
     item => item.origin !== 'MANUAL_EXTRA'
   )
+  const employeeModels = result.employeeSummaries.map(summary => {
+    const assignmentSuggestionWarnings = assignmentWarnings.filter(warning => (
+      warning.employeeId === summary.employeeId &&
+      warning.mode === 'suggestion'
+    ))
+    const suggestionWarnings = buildSuggestionDetails(
+      assignmentSuggestionWarnings.length
+        ? assignmentSuggestionWarnings
+        : resultSuggestionWarnings.filter(warning => (
+            warning.employeeId === summary.employeeId
+          ))
+    )
+    return {
+      ...summary,
+      suggestionCount: suggestionWarnings.length,
+      suggestionWarnings,
+      employeeName: employees.get(summary.employeeId) || 'Nieznany pracownik',
+      targetLabel: getGeneratorTargetLabel(summary),
+      settlementLabel: summary.settlementPeriods?.length
+        ? summary.settlementPeriods.map(period => `${period.periodDateFrom}–${period.periodDateTo}`).join(', ')
+        : 'Brak pełnego okresu w zakresie grafiku'
+    }
+  })
+  const employeeModelById = new Map(employeeModels.map(employee => [
+    employee.employeeId,
+    employee
+  ]))
+  const orderedEmployeeIds = resolveScheduleEmployeeOrder({
+    employeeOrder: input.schedule?.employeeOrder,
+    employees: input.employees,
+    positions: input.positions
+  })
 
   return {
     summary: {
@@ -346,13 +430,15 @@ export const buildScheduleGeneratorPreviewModel = ({ input, result }) => {
       explanation: getGeneratorMessage(item)
     })),
     warnings,
-    employees: result.employeeSummaries.map(summary => ({
-      ...summary,
-      employeeName: employees.get(summary.employeeId) || 'Nieznany pracownik',
-      targetLabel: getGeneratorTargetLabel(summary),
-      settlementLabel: summary.settlementPeriods?.length
-        ? summary.settlementPeriods.map(period => `${period.periodDateFrom}–${period.periodDateTo}`).join(', ')
-        : 'Brak pełnego okresu w zakresie grafiku'
-    }))
+    employees: [
+      ...orderedEmployeeIds
+        .map(employeeId => employeeModelById.get(employeeId))
+        .filter(Boolean),
+      ...employeeModels.filter(employee => (
+        !orderedEmployeeIds.includes(employee.employeeId)
+      )).sort((first, second) => (
+        first.employeeName.localeCompare(second.employeeName, 'pl')
+      ))
+    ]
   }
 }

@@ -156,6 +156,39 @@ const solverInput = (overrides = {}) => createGeneratorInputFixture({
   ...overrides
 })
 
+const balancingRules = ({
+  targetHours = 40,
+  maximumWeeklyHours = 1
+} = {}) => ({
+  targetHours: { applies: true, amount: targetHours, unit: 'week' },
+  targetTolerance: { applies: true, minusHours: 0, plusHours: 0 },
+  maximumDailyHours: { applies: true, hours: 1 },
+  maximumWeeklyHours: { applies: true, hours: maximumWeeklyHours },
+  minimumRest: { applies: true, hours: 24 },
+  minimumWeeklyRest: { applies: true, hours: 168 },
+  maximumConsecutiveDays: { applies: true, days: 1 },
+  weekendRotation: { applies: true, maximumConsecutiveWeekends: 1 },
+  breaks: []
+})
+
+const allProfileRules = mode => ({
+  targetHours: { mode },
+  maximumDailyHours: { mode: 'off' },
+  maximumWeeklyHours: { mode: 'off' },
+  minimumRest: { mode: 'off' },
+  minimumWeeklyRest: { mode: 'off' },
+  maximumConsecutiveDays: { mode: 'off' },
+  weekendRotation: { mode: 'off' },
+  breaks: { mode: 'off' }
+})
+
+const scheduledHours = result => Object.fromEntries(
+  result.employeeSummaries.map(summary => [
+    summary.employeeId,
+    summary.assignedHours
+  ])
+)
+
 const assignmentFor = (result, shiftId) => result.assignments.find(item => (
   item.shiftId === shiftId
 ))
@@ -565,6 +598,197 @@ test('pełne dane celu godzinowego kierują zmianę do bardziej niedociążonej 
 
   const result = generateScheduleProposal(input)
   assert.equal(result.assignments[0].employeeId, 'underloaded')
+})
+
+test('neutralny rozkład godzin działa przy wyłączonym celu i maksimum tygodniowym', () => {
+  const rules = balancingRules({ targetHours: 2, maximumWeeklyHours: 1 })
+  const input = solverInput({
+    schedule: {
+      id: 'neutral-workload',
+      dateFrom: '2026-09-01',
+      dateTo: '2026-09-15',
+      workingRevision: 1
+    },
+    days: Array.from({ length: 15 }, (_, index) => {
+      const date = new Date(Date.UTC(2026, 8, index + 1))
+        .toISOString().slice(0, 10)
+      return day(date, [vacancy(`shift-${date}`, 'cook')])
+    }),
+    employees: [
+      employee('worker-a', [positionAssignment('cook', 5)], {
+        effectiveEmploymentRules: rules
+      }),
+      employee('worker-b', [positionAssignment('cook', 5)], {
+        effectiveEmploymentRules: rules
+      })
+    ],
+    generatorSettings: {
+      ...createGeneratorInputFixture().generatorSettings,
+      profileRules: allProfileRules('off')
+    }
+  })
+
+  const result = generateScheduleProposal(input)
+  const hours = Object.values(scheduledHours(result))
+  assert.equal(result.status, 'complete')
+  assert.equal(result.assignments.length, 15)
+  assert.ok(Math.max(...hours) - Math.min(...hours) <= 8)
+  assert.equal(result.warnings.some(item => (
+    item.code === REASON_CODES.MAXIMUM_WEEKLY_HOURS ||
+    item.code === REASON_CODES.TARGET_HOURS_UPPER_BOUND
+  )), false)
+})
+
+test('indywidualne cele w trybie suggestion są ważniejsze od surowego wyrównania godzin', () => {
+  const highTargetRules = balancingRules({ targetHours: 40 })
+  const lowTargetRules = balancingRules({ targetHours: 20 })
+  const shifts = Array.from({ length: 5 }, (_, index) => {
+    const date = `2026-09-${String(index + 7).padStart(2, '0')}`
+    return day(date, [
+      vacancy(`early-${date}`, 'cook', { from: '09:00', to: '15:00' }),
+      vacancy(`late-${date}`, 'cook', { from: '15:00', to: '21:00' })
+    ])
+  })
+  const input = solverInput({
+    schedule: {
+      id: 'individual-targets',
+      dateFrom: '2026-09-07',
+      dateTo: '2026-09-13',
+      workingRevision: 1
+    },
+    days: shifts,
+    employees: [
+      employee('high-target', [positionAssignment('cook', 5)], {
+        effectiveEmploymentRules: highTargetRules
+      }),
+      employee('low-target', [positionAssignment('cook', 5)], {
+        effectiveEmploymentRules: lowTargetRules
+      })
+    ],
+    generatorSettings: {
+      ...createGeneratorInputFixture().generatorSettings,
+      profileRules: allProfileRules('suggestion')
+    }
+  })
+
+  const result = generateScheduleProposal(input)
+  const hours = scheduledHours(result)
+  assert.equal(result.status, 'complete')
+  assert.equal(result.assignments.length, 10)
+  assert.ok(hours['high-target'] > hours['low-target'])
+  assert.ok(
+    Math.abs(hours['high-target'] - 40) / 40 <=
+    Math.abs(hours['low-target'] - 20) / 20
+  )
+
+  const reordered = structuredClone(input)
+  reordered.days.reverse()
+  reordered.days.forEach(item => item.shifts.reverse())
+  reordered.employees.reverse()
+  assert.deepEqual(
+    generateScheduleProposal(reordered).assignments,
+    result.assignments
+  )
+})
+
+test('progresywna ocena celu rozkłada obciążenie kilku równoważnych pracowników', () => {
+  const rules = balancingRules({ targetHours: 40 })
+  const input = solverInput({
+    schedule: {
+      id: 'progressive-target',
+      dateFrom: '2026-09-07',
+      dateTo: '2026-09-13',
+      workingRevision: 1
+    },
+    days: Array.from({ length: 7 }, (_, dayIndex) => {
+      const date = `2026-09-${String(dayIndex + 7).padStart(2, '0')}`
+      return day(date, Array.from({ length: 4 }, (_, shiftIndex) => (
+        vacancy(`waiter-${date}-${shiftIndex}`, 'waiter', {
+          from: `${String(shiftIndex * 6).padStart(2, '0')}:00`,
+          to: shiftIndex === 3
+            ? '00:00'
+            : `${String((shiftIndex + 1) * 6).padStart(2, '0')}:00`
+        })
+      )))
+    }),
+    employees: ['a', 'b', 'c', 'd'].map(id => employee(
+      `waiter-${id}`,
+      [positionAssignment('waiter', 5)],
+      { effectiveEmploymentRules: rules }
+    )),
+    positions: [{ id: 'waiter', name: 'Kelner', active: true }],
+    generatorSettings: {
+      ...createGeneratorInputFixture().generatorSettings,
+      profileRules: allProfileRules('suggestion')
+    }
+  })
+
+  const result = generateScheduleProposal(input)
+  const hours = Object.values(scheduledHours(result))
+  assert.equal(result.assignments.length, 28)
+  assert.ok(Math.max(...hours) - Math.min(...hours) <= 6)
+})
+
+test('wartość wyłączonego maksimum tygodniowego nie wpływa na wynik', () => {
+  const makeInput = maximumWeeklyHours => solverInput({
+    schedule: {
+      id: 'weekly-maximum-off',
+      dateFrom: '2026-09-07',
+      dateTo: '2026-09-13',
+      workingRevision: 1
+    },
+    days: Array.from({ length: 7 }, (_, index) => {
+      const date = `2026-09-${String(index + 7).padStart(2, '0')}`
+      return day(date, [vacancy(`shift-${date}`, 'cook')])
+    }),
+    employees: ['a', 'b'].map(id => employee(id, [
+      positionAssignment('cook', 5)
+    ], {
+      effectiveEmploymentRules: balancingRules({
+        targetHours: id === 'a' ? 1 : 999,
+        maximumWeeklyHours
+      })
+    })),
+    generatorSettings: {
+      ...createGeneratorInputFixture().generatorSettings,
+      profileRules: allProfileRules('off')
+    }
+  })
+
+  const veryLow = generateScheduleProposal(makeInput(1))
+  const veryHigh = generateScheduleProposal(makeInput(999))
+  assert.deepEqual(veryLow.assignments, veryHigh.assignments)
+  assert.equal(veryLow.warnings.some(item => (
+    item.code === REASON_CODES.MAXIMUM_WEEKLY_HOURS ||
+    item.code === REASON_CODES.TARGET_HOURS_UPPER_BOUND
+  )), false)
+  assert.equal(
+    veryLow.diagnostics.tieBreakTrace[0].workloadPenalty,
+    veryHigh.diagnostics.tieBreakTrace[0].workloadPenalty
+  )
+})
+
+test('pełna obsada pozostaje ważniejsza od sugestii celu', () => {
+  const input = solverInput({
+    employees: [employee('only-worker', [positionAssignment('cook', 5)], {
+      effectiveEmploymentRules: balancingRules({ targetHours: 1 })
+    })],
+    generatorSettings: {
+      ...createGeneratorInputFixture().generatorSettings,
+      profileRules: allProfileRules('suggestion')
+    }
+  })
+
+  const result = generateScheduleProposal(input)
+  assert.equal(result.status, 'complete')
+  assert.equal(result.assignments.length, 1)
+  assert.equal(result.unfilled.length, 0)
+  assert.match(
+    result.warnings.find(item => (
+      item.code === REASON_CODES.TARGET_HOURS_UPPER_BOUND
+    ))?.message || '',
+    /only-worker.*07\.09\.2026–13\.09\.2026/
+  )
 })
 
 test('grafik przed początkiem cyklu zwraca ograniczenie z profilem', () => {

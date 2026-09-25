@@ -143,6 +143,9 @@ const buildPositionSnapshot = position => {
     scheduleColor: normalizeSchedulePositionColor(
       position?.scheduleColor
     ),
+    displayOrder: Number(position?.displayOrder) > 0
+      ? Number(position.displayOrder)
+      : null,
     active: position?.active !== false
   }
 }
