@@ -120,6 +120,7 @@ const days = () => [{
 
 test('buduje wejście wyłącznie ze snapshotu i bieżącej wersji roboczej', () => {
   const sourceSchedule = schedule()
+  sourceSchedule.employeeOrder = ['employee-2', 'employee-1']
   const sourceDays = days()
   const sourceContext = planningContext()
   const before = structuredClone({ sourceSchedule, sourceDays, sourceContext })
@@ -135,6 +136,7 @@ test('buduje wejście wyłącznie ze snapshotu i bieżącej wersji roboczej', ()
   assert.equal(input.availabilityByDate['2026-09-20']['employee-2'].type, 'preferred_off')
   assert.deepEqual(input.days[0].shifts, sourceDays[0].workingShifts)
   assert.equal(input.history.isContinuous, false)
+  assert.deepEqual(input.schedule.employeeOrder, ['employee-2', 'employee-1'])
   assert.deepEqual({ sourceSchedule, sourceDays, sourceContext }, before)
   assert.equal('firebase' in input, false)
 })
@@ -472,6 +474,29 @@ test('raport celu rozróżnia wartość profilu i tryb generatora', () => {
     'Cel z profilu: 40 godz. / tydzień — twarda zasada generatora'
   )
   assert.equal(getGeneratorTargetLabel({ targetHours: null }), null)
+})
+
+test('podgląd generatora używa zapisanej kolejności pracowników grafiku', () => {
+  const input = buildScheduleGeneratorPreviewInput({
+    schedule: {
+      ...schedule(),
+      employeeOrder: ['employee-2', 'employee-1']
+    },
+    days: days(),
+    planningContext: planningContext()
+  })
+  const result = {
+    ...emptyPreviewResult(),
+    employeeSummaries: [
+      { employeeId: 'employee-1', assignedHours: 8, targetHours: null, settlementPeriods: [] },
+      { employeeId: 'employee-2', assignedHours: 8, targetHours: null, settlementPeriods: [] }
+    ]
+  }
+  const model = buildScheduleGeneratorPreviewModel({ input, result })
+  assert.deepEqual(model.employees.map(item => item.employeeId), [
+    'employee-2',
+    'employee-1'
+  ])
 })
 
 test('wynik częściowy po limicie jest podglądem, a nie błędem', () => {

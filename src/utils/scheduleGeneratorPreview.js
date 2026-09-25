@@ -7,6 +7,9 @@ import {
 import {
   PLANNING_CONTEXT_VERSION
 } from './schedulePlanningContext.js'
+import {
+  resolveScheduleEmployeeOrder
+} from './scheduleEmployeeOrder.js'
 
 const clone = value => {
   if (value === undefined) return null
@@ -109,6 +112,9 @@ export const buildScheduleGeneratorPreviewInput = ({
       name: schedule.name || 'Grafik',
       dateFrom: schedule.dateFrom,
       dateTo: schedule.dateTo,
+      employeeOrder: Array.isArray(schedule.employeeOrder)
+        ? [...schedule.employeeOrder]
+        : null,
       workingRevision: Number(schedule.workingRevision) || 0
     },
     days: clone(days).map(day => ({
@@ -372,6 +378,38 @@ export const buildScheduleGeneratorPreviewModel = ({ input, result }) => {
   const requiredManualAssignments = result.protectedAssignments.filter(
     item => item.origin !== 'MANUAL_EXTRA'
   )
+  const employeeModels = result.employeeSummaries.map(summary => {
+    const assignmentSuggestionWarnings = assignmentWarnings.filter(warning => (
+      warning.employeeId === summary.employeeId &&
+      warning.mode === 'suggestion'
+    ))
+    const suggestionWarnings = buildSuggestionDetails(
+      assignmentSuggestionWarnings.length
+        ? assignmentSuggestionWarnings
+        : resultSuggestionWarnings.filter(warning => (
+            warning.employeeId === summary.employeeId
+          ))
+    )
+    return {
+      ...summary,
+      suggestionCount: suggestionWarnings.length,
+      suggestionWarnings,
+      employeeName: employees.get(summary.employeeId) || 'Nieznany pracownik',
+      targetLabel: getGeneratorTargetLabel(summary),
+      settlementLabel: summary.settlementPeriods?.length
+        ? summary.settlementPeriods.map(period => `${period.periodDateFrom}–${period.periodDateTo}`).join(', ')
+        : 'Brak pełnego okresu w zakresie grafiku'
+    }
+  })
+  const employeeModelById = new Map(employeeModels.map(employee => [
+    employee.employeeId,
+    employee
+  ]))
+  const orderedEmployeeIds = resolveScheduleEmployeeOrder({
+    employeeOrder: input.schedule?.employeeOrder,
+    employees: input.employees,
+    positions: input.positions
+  })
 
   return {
     summary: {
@@ -406,28 +444,15 @@ export const buildScheduleGeneratorPreviewModel = ({ input, result }) => {
           item?.code === SOLVER_REASON_CODES.OPTIMIZATION_LIMIT_REACHED
         )))
     ) ? OPTIMIZATION_COMPLETED_INFO : null,
-    employees: result.employeeSummaries.map(summary => {
-      const assignmentSuggestionWarnings = assignmentWarnings.filter(warning => (
-        warning.employeeId === summary.employeeId &&
-        warning.mode === 'suggestion'
+    employees: [
+      ...orderedEmployeeIds
+        .map(employeeId => employeeModelById.get(employeeId))
+        .filter(Boolean),
+      ...employeeModels.filter(employee => (
+        !orderedEmployeeIds.includes(employee.employeeId)
+      )).sort((first, second) => (
+        first.employeeName.localeCompare(second.employeeName, 'pl')
       ))
-      const suggestionWarnings = buildSuggestionDetails(
-        assignmentSuggestionWarnings.length
-          ? assignmentSuggestionWarnings
-          : resultSuggestionWarnings.filter(warning => (
-              warning.employeeId === summary.employeeId
-            ))
-      )
-      return {
-        ...summary,
-        suggestionCount: suggestionWarnings.length,
-        suggestionWarnings,
-        employeeName: employees.get(summary.employeeId) || 'Nieznany pracownik',
-        targetLabel: getGeneratorTargetLabel(summary),
-        settlementLabel: summary.settlementPeriods?.length
-          ? summary.settlementPeriods.map(period => `${period.periodDateFrom}–${period.periodDateTo}`).join(', ')
-          : 'Brak pełnego okresu w zakresie grafiku'
-      }
-    })
+    ]
   }
 }

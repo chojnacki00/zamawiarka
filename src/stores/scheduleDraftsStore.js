@@ -73,6 +73,9 @@ import {
   preparePublicScheduleProjection
 } from '../utils/schedulePublicProjection.js'
 import {
+  buildDefaultScheduleEmployeeOrder
+} from '../utils/scheduleEmployeeOrder.js'
+import {
   assertAtomicUnpublicationSize,
   assertPublicProjectionOwnership,
   canUnpublishSchedule,
@@ -479,6 +482,12 @@ export const useScheduleDraftsStore = defineStore(
           planningContextDocumentsCount:
             planningContext.documents.length,
           planningContextCollection: PLANNING_CONTEXT_COLLECTION,
+          employeeOrder: buildDefaultScheduleEmployeeOrder({
+            employees: planningContext.employees.filter(
+              employee => employee.aktywny !== false
+            ),
+            positions: planningContext.positions
+          }),
           schemaVersion: 1,
           createdAt,
           updatedAt: createdAt
@@ -913,6 +922,56 @@ export const useScheduleDraftsStore = defineStore(
         .sort((first, second) => first.date.localeCompare(second.date))
 
       return currentDays.value
+    }
+
+    const saveEmployeeOrder = async ({ scheduleId, employeeOrder }) => {
+      useAuthorizationStore().requirePermission('can_manage_schedule')
+      const restaurantId = await getRestaurantId()
+
+      if (!restaurantId || !scheduleId) {
+        throw new Error('Brak danych grafiku do zapisania kolejności pracowników.')
+      }
+
+      const normalizedOrder = [...new Set(
+        (Array.isArray(employeeOrder) ? employeeOrder : [])
+          .map(employeeId => String(employeeId || '').trim())
+          .filter(Boolean)
+      )]
+      const scheduleRef = doc(
+        db,
+        'users',
+        restaurantId,
+        'grafiki',
+        scheduleId
+      )
+
+      const result = await runTransaction(db, async transaction => {
+        const scheduleSnapshot = await transaction.get(scheduleRef)
+        if (!scheduleSnapshot.exists()) {
+          throw new Error('Grafik nie istnieje.')
+        }
+
+        const nextSchedule = {
+          id: scheduleSnapshot.id,
+          ...scheduleSnapshot.data(),
+          employeeOrder: normalizedOrder,
+          updatedAt: serverTimestamp()
+        }
+        transaction.update(scheduleRef, {
+          employeeOrder: normalizedOrder,
+          updatedAt: nextSchedule.updatedAt
+        })
+        return nextSchedule
+      })
+
+      if (currentSchedule.value?.id === result.id) {
+        currentSchedule.value = result
+      }
+      const scheduleIndex = schedules.value.findIndex(
+        item => item.id === result.id
+      )
+      if (scheduleIndex !== -1) schedules.value[scheduleIndex] = result
+      return result
     }
 
     const publishSchedule = async ({
@@ -2407,6 +2466,7 @@ export const useScheduleDraftsStore = defineStore(
       deleteSchedule,
       fetchSchedule,
       fetchScheduleDays,
+      saveEmployeeOrder,
       publishSchedule,
       publishScheduleChanges,
       unpublishSchedule,

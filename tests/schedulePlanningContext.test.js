@@ -67,6 +67,7 @@ const position = (overrides = {}) => ({
   scheduleColor: '#FDBA74',
   ikona: 'pizza',
   active: true,
+  displayOrder: 7,
   defaultHourlyRate: 35,
   ...overrides
 })
@@ -240,6 +241,7 @@ test('zmiana nazwy i koloru stanowiska nie zmienia snapshotu', () => {
   assert.equal(context.positions[0].nazwa, 'Pizzer')
   assert.equal(context.positions[0].kolor, '#ff9500')
   assert.equal(context.positions[0].scheduleColor, '#FDBA74')
+  assert.equal(context.positions[0].displayOrder, 7)
 })
 
 test('kolor kalendarza trafia do snapshotu stanowiska', () => {
