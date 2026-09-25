@@ -15,7 +15,6 @@ import {
   getScheduleDayVacancySummary,
   getScheduleVacancyStatus,
   getSuggestionViolationsLabel,
-  OPTIMIZATION_COMPLETED_INFO,
   getWarningsLabel
 } from '../src/utils/scheduleGeneratorPreview.js'
 import {
@@ -65,7 +64,6 @@ const renderPreview = ({ activeSection = 'unfilled', model }) => renderToString(
 )
 
 const renderedPreviewModel = (overrides = {}) => ({
-  optimizationInfo: null,
   unfilled: [],
   warnings: [],
   employees: [],
@@ -439,7 +437,7 @@ test('raport renderuje poprawną odmianę naruszonych sugestii i nie pokazuje su
   assert.doesNotMatch(preview, /suggestionPenalty/)
 })
 
-test('limit dodatkowej optymalizacji jest informacją poza listą ostrzeżeń', () => {
+test('techniczny limit dodatkowej optymalizacji nie trafia do komunikatów podglądu', () => {
   const input = previewInputWithRange(1, 1)
   const result = {
     ...emptyPreviewResult(),
@@ -458,20 +456,23 @@ test('limit dodatkowej optymalizacji jest informacją poza listą ostrzeżeń', 
   }
 
   const model = buildScheduleGeneratorPreviewModel({ input, result })
-  assert.equal(model.optimizationInfo, OPTIMIZATION_COMPLETED_INFO)
+  assert.equal(result.warnings[0].code, 'OPTIMIZATION_LIMIT_REACHED')
+  assert.equal(result.diagnostics.searchLimitReached, true)
+  assert.equal('optimizationInfo' in model, false)
   assert.equal(model.warnings.length, 1)
   assert.equal(model.warnings[0].code, 'HISTORY_CONTINUITY_MISSING')
 })
 
-test('informacja o zakończeniu ulepszania jest renderowana tylko w ogólnym podglądzie braków', async () => {
-  const model = renderedPreviewModel({ optimizationInfo: OPTIMIZATION_COMPLETED_INFO })
+test('informacja o zakończeniu ulepszania nie jest renderowana w żadnej sekcji podglądu', async () => {
+  const hiddenMessage = 'Grafik został w pełni obsadzony. Generator zakończył dodatkowe ulepszanie propozycji po wykorzystaniu dostępnego czasu obliczeń.'
+  const model = renderedPreviewModel({ optimizationInfo: hiddenMessage })
   const unfilledHtml = await renderPreview({ activeSection: 'unfilled', model })
   const warningsHtml = await renderPreview({ activeSection: 'warnings', model })
   const employeesHtml = await renderPreview({ activeSection: 'employees', model })
 
-  assert.match(unfilledHtml, new RegExp(OPTIMIZATION_COMPLETED_INFO))
-  assert.doesNotMatch(warningsHtml, new RegExp(OPTIMIZATION_COMPLETED_INFO))
-  assert.doesNotMatch(employeesHtml, new RegExp(OPTIMIZATION_COMPLETED_INFO))
+  assert.doesNotMatch(unfilledHtml, new RegExp(hiddenMessage))
+  assert.doesNotMatch(warningsHtml, new RegExp(hiddenMessage))
+  assert.doesNotMatch(employeesHtml, new RegExp(hiddenMessage))
 })
 
 test('ostrzeżenia celu różnych osób i tygodni nie są scalane', () => {

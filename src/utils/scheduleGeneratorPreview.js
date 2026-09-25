@@ -142,9 +142,6 @@ const WARNING_LABELS = {
   [SOLVER_REASON_CODES.SEARCH_LIMIT_REACHED]: 'Osiągnięto limit wyszukiwania.'
 }
 
-export const OPTIMIZATION_COMPLETED_INFO =
-  'Grafik został w pełni obsadzony. Generator zakończył dodatkowe ulepszanie propozycji po wykorzystaniu dostępnego czasu obliczeń.'
-
 const SUGGESTION_RULE_LABELS = {
   availability: 'Prośba o wolne',
   competencyStars: 'Poziom kompetencji',
@@ -433,14 +430,6 @@ export const buildScheduleGeneratorPreviewModel = ({ input, result }) => {
       explanation: getGeneratorMessage(item)
     })),
     warnings,
-    optimizationInfo: (
-      result.status === 'complete' &&
-      result.unfilled.length === 0 &&
-      (result.diagnostics?.searchLimitReached === true ||
-        (result.warnings || []).some(item => (
-          item?.code === SOLVER_REASON_CODES.OPTIMIZATION_LIMIT_REACHED
-        )))
-    ) ? OPTIMIZATION_COMPLETED_INFO : null,
     employees: [
       ...orderedEmployeeIds
         .map(employeeId => employeeModelById.get(employeeId))
