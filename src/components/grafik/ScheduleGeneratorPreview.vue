@@ -14,6 +14,7 @@
       >{{ section.label }}</button>
     </nav>
     <div class="details-scroll">
+      <p v-if="model.optimizationInfo" class="optimization-info">{{ model.optimizationInfo }}</p>
       <section v-if="activeSection === 'unfilled'">
         <div v-if="!model.unfilled.length" class="details-empty">Wszystkie wymagane wakaty zostały obsadzone.</div>
         <article v-for="vacancy in model.unfilled" :key="`${vacancy.date}-${vacancy.shiftId}`" class="detail-card missing">
@@ -36,9 +37,15 @@
           <span v-if="employee.targetLabel">{{ employee.targetLabel }}</span>
           <span>Okres: {{ employee.settlementLabel }}</span>
           <span v-if="employee.suggestionCount">{{ getSuggestionViolationsLabel(employee.suggestionCount) }}</span>
-          <details v-if="employee.suggestionPenalty">
-            <summary>Szczegóły techniczne</summary>
-            <code>Punkty sugestii: {{ employee.suggestionPenalty }}</code>
+          <details v-if="employee.suggestionWarnings?.length">
+            <summary>Pokaż naruszone sugestie</summary>
+            <ul class="suggestion-list">
+              <li v-for="(warning, index) in employee.suggestionWarnings" :key="`${employee.employeeId}-${index}`">
+                <strong>{{ warning.ruleLabel }}</strong>
+                <span v-if="warning.dateLabel">{{ warning.dateLabel }}</span>
+                <p>{{ warning.message }}</p>
+              </li>
+            </ul>
           </details>
         </article>
       </section>
@@ -82,5 +89,6 @@ const formatDate = value => {
 header{display:flex;padding:15px 16px 11px;align-items:flex-start;justify-content:space-between;gap:12px}header div{display:flex;flex-direction:column;gap:3px}header span{color:#4f46e5;font-size:9px;font-weight:900;letter-spacing:.08em}header strong{color:#172554;font-size:17px}header button{display:grid;width:38px;height:38px;padding:0;place-items:center;border:1px solid #fecaca;border-radius:50%;color:#dc2626;background:#fff1f2;font-size:25px}
 nav{display:flex;padding:0 12px 10px;gap:5px;overflow-x:auto}nav button{min-height:34px;padding:0 9px;border:1px solid #cbd5e1;border-radius:10px;color:#475569;background:#f8fafc;font-size:10px;font-weight:800;white-space:nowrap}nav button.active{border-color:#818cf8;color:#3730a3;background:#eef2ff}
 .details-scroll{min-height:0;padding:4px 12px 16px;flex:1;overflow-y:auto}.detail-card{margin-bottom:8px;padding:11px;border:1px solid #e2e8f0;border-radius:12px;background:#fff}.detail-card strong,.detail-card>span{display:block}.detail-card span{color:#64748b;font-size:11px}.detail-card p{margin:6px 0;color:#475569;font-size:11px;line-height:1.45}.detail-card code{font-size:10px}.detail-card.missing{border-color:#fecaca;background:#fff7f7}.detail-card.warning{display:flex;gap:8px;border-color:#fde68a;background:#fffbeb}.detail-card.warning>span{color:#d97706}.detail-card.employee{display:flex;flex-direction:column;gap:4px}.details-empty{padding:18px 12px;color:#64748b;font-size:12px;text-align:center}
+.optimization-info{margin:0 0 10px;padding:10px 12px;border:1px solid #bfdbfe;border-radius:12px;color:#1e3a8a;background:#eff6ff;font-size:11px;line-height:1.45}.suggestion-list{display:flex;margin:8px 0 0;padding:0;flex-direction:column;gap:8px;list-style:none}.suggestion-list li{padding-top:8px;border-top:1px solid #e2e8f0}.suggestion-list strong{font-size:11px}.suggestion-list span{margin-top:2px}.suggestion-list p{margin:3px 0 0}
 @media(max-width:540px){.generator-details-panel{top:0;right:0;bottom:0;left:0;width:100%;border:0;border-radius:0}}
 </style>

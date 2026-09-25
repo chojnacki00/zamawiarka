@@ -13,6 +13,7 @@ import {
   getScheduleDayVacancySummary,
   getScheduleVacancyStatus,
   getSuggestionViolationsLabel,
+  OPTIMIZATION_COMPLETED_INFO,
   getWarningsLabel
 } from '../src/utils/scheduleGeneratorPreview.js'
 import {
@@ -354,10 +355,12 @@ test('odmienia liczbę ostrzeżeń po polsku', () => {
   assert.equal(getWarningsLabel(22), '22 ostrzeżenia')
 })
 
-test('raport pokazuje liczbę naruszonych sugestii zamiast punktów', () => {
+test('raport poprawnie odmienia naruszone sugestie i nie pokazuje surowych punktów', () => {
   assert.equal(getSuggestionViolationsLabel(1), '1 naruszona sugestia')
   assert.equal(getSuggestionViolationsLabel(2), '2 naruszone sugestie')
+  assert.equal(getSuggestionViolationsLabel(4), '4 naruszone sugestie')
   assert.equal(getSuggestionViolationsLabel(5), '5 naruszonych sugestii')
+  assert.equal(getSuggestionViolationsLabel(12), '12 naruszonych sugestii')
 
   const preview = fs.readFileSync(
     'src/components/grafik/ScheduleGeneratorPreview.vue',
@@ -365,8 +368,33 @@ test('raport pokazuje liczbę naruszonych sugestii zamiast punktów', () => {
   )
   assert.doesNotMatch(preview, /Istotne ostrzeżenia/)
   assert.match(preview, /getSuggestionViolationsLabel/)
-  assert.match(preview, /Szczegóły techniczne/)
-  assert.match(preview, /Punkty sugestii/)
+  assert.match(preview, /Pokaż naruszone sugestie/)
+  assert.doesNotMatch(preview, /Punkty sugestii/)
+  assert.doesNotMatch(preview, /suggestionPenalty/)
+})
+
+test('limit dodatkowej optymalizacji jest informacją poza listą ostrzeżeń', () => {
+  const input = previewInputWithRange(1, 1)
+  const result = {
+    ...emptyPreviewResult(),
+    status: 'complete',
+    warnings: [
+      {
+        code: 'OPTIMIZATION_LIMIT_REACHED',
+        message: 'Techniczna treść limitu.'
+      },
+      {
+        code: 'HISTORY_CONTINUITY_MISSING',
+        message: 'Brak ciągłości danych historycznych.'
+      }
+    ],
+    diagnostics: { searchLimitReached: true }
+  }
+
+  const model = buildScheduleGeneratorPreviewModel({ input, result })
+  assert.equal(model.optimizationInfo, OPTIMIZATION_COMPLETED_INFO)
+  assert.equal(model.warnings.length, 1)
+  assert.equal(model.warnings[0].code, 'HISTORY_CONTINUITY_MISSING')
 })
 
 test('ostrzeżenia celu różnych osób i tygodni nie są scalane', () => {
@@ -375,6 +403,9 @@ test('ostrzeżenia celu różnych osób i tygodni nie są scalane', () => {
   const warning = ({ employeeId, employeeName, dateFrom, dateTo }) => ({
     code: 'TARGET_HOURS_UPPER_BOUND',
     employeeId,
+    rule: 'targetHours',
+    mode: 'suggestion',
+    details: { dateFrom, dateTo },
     message: `${employeeName}: przekroczona górna granica celu tygodniowego w okresie ${dateFrom}–${dateTo}: 52 h zamiast 48 h.`
   })
   const warnings = [
@@ -417,6 +448,13 @@ test('ostrzeżenia celu różnych osób i tygodni nie są scalane', () => {
   assert.equal(model.warnings.length, 3)
   assert.match(model.warnings[0].message, /Anna Testowy|Jan Testowy/)
   assert.equal(model.employees[0].suggestionCount, 2)
+  assert.deepEqual(model.employees[0].suggestionWarnings.map(item => item.dateLabel), [
+    '07.09.2026–13.09.2026',
+    '14.09.2026–20.09.2026'
+  ])
+  assert.ok(model.employees[0].suggestionWarnings.every(item => (
+    item.ruleLabel === 'Cel godzinowy'
+  )))
 })
 
 test('raport celu rozróżnia wartość profilu i tryb generatora', () => {
