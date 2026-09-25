@@ -1,6 +1,8 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import fs from 'node:fs'
+import { compile, computed, createSSRApp } from 'vue'
+import { renderToString } from '@vue/server-renderer'
 import {
   buildPlanningContextSnapshot,
   hydratePlanningContext
@@ -25,6 +27,50 @@ import {
   SHIFT_ORIGINS
 } from '../src/utils/scheduleAssignments.js'
 import { generateScheduleProposal } from '../src/domain/scheduleGenerator/index.js'
+
+const previewSource = fs.readFileSync(
+  'src/components/grafik/ScheduleGeneratorPreview.vue',
+  'utf8'
+)
+const previewTemplate = previewSource
+  .split('<template>')[1]
+  .split('</template>')[0]
+const previewSections = [
+  { id: 'unfilled', label: 'Braki' },
+  { id: 'warnings', label: 'Ostrzeżenia' },
+  { id: 'employees', label: 'Godziny pracowników' }
+]
+const previewHarness = {
+  props: {
+    model: { type: Object, required: true },
+    activeSection: { type: String, default: 'unfilled' }
+  },
+  emits: ['close', 'select'],
+  setup (props) {
+    return {
+      sections: previewSections,
+      sectionTitle: computed(() => (
+        previewSections.find(section => section.id === props.activeSection)?.label ||
+        'Szczegóły'
+      )),
+      formatDate: value => value,
+      getSuggestionViolationsLabel
+    }
+  },
+  render: compile(previewTemplate)
+}
+
+const renderPreview = ({ activeSection = 'unfilled', model }) => renderToString(
+  createSSRApp(previewHarness, { activeSection, model })
+)
+
+const renderedPreviewModel = (overrides = {}) => ({
+  optimizationInfo: null,
+  unfilled: [],
+  warnings: [],
+  employees: [],
+  ...overrides
+})
 
 const employee = (id = 'employee-1') => ({
   id,
@@ -357,17 +403,35 @@ test('odmienia liczbę ostrzeżeń po polsku', () => {
   assert.equal(getWarningsLabel(22), '22 ostrzeżenia')
 })
 
-test('raport poprawnie odmienia naruszone sugestie i nie pokazuje surowych punktów', () => {
+test('raport renderuje poprawną odmianę naruszonych sugestii i nie pokazuje surowych punktów', async () => {
   assert.equal(getSuggestionViolationsLabel(1), '1 naruszona sugestia')
   assert.equal(getSuggestionViolationsLabel(2), '2 naruszone sugestie')
+  assert.equal(getSuggestionViolationsLabel(3), '3 naruszone sugestie')
   assert.equal(getSuggestionViolationsLabel(4), '4 naruszone sugestie')
   assert.equal(getSuggestionViolationsLabel(5), '5 naruszonych sugestii')
-  assert.equal(getSuggestionViolationsLabel(12), '12 naruszonych sugestii')
+  assert.equal(getSuggestionViolationsLabel(22), '22 naruszone sugestie')
 
-  const preview = fs.readFileSync(
-    'src/components/grafik/ScheduleGeneratorPreview.vue',
-    'utf8'
-  )
+  for (const count of [1, 2, 3, 4, 5, 22]) {
+    const label = getSuggestionViolationsLabel(count)
+    const html = await renderPreview({
+      activeSection: 'employees',
+      model: renderedPreviewModel({
+        employees: [{
+          employeeId: `employee-${count}`,
+          employeeName: 'Viola Testowa',
+          assignedHours: 8,
+          targetLabel: null,
+          settlementLabel: 'Wrzesień 2026',
+          suggestionCount: count,
+          suggestionWarnings: []
+        }]
+      })
+    })
+    assert.match(html, new RegExp(`>${label}<`))
+    assert.doesNotMatch(html, /suggeste/i)
+  }
+
+  const preview = previewSource
   assert.doesNotMatch(preview, /Istotne ostrzeżenia/)
   assert.match(preview, /getSuggestionViolationsLabel/)
   assert.match(preview, /Pokaż naruszone sugestie/)
@@ -397,6 +461,17 @@ test('limit dodatkowej optymalizacji jest informacją poza listą ostrzeżeń', 
   assert.equal(model.optimizationInfo, OPTIMIZATION_COMPLETED_INFO)
   assert.equal(model.warnings.length, 1)
   assert.equal(model.warnings[0].code, 'HISTORY_CONTINUITY_MISSING')
+})
+
+test('informacja o zakończeniu ulepszania jest renderowana tylko w ogólnym podglądzie braków', async () => {
+  const model = renderedPreviewModel({ optimizationInfo: OPTIMIZATION_COMPLETED_INFO })
+  const unfilledHtml = await renderPreview({ activeSection: 'unfilled', model })
+  const warningsHtml = await renderPreview({ activeSection: 'warnings', model })
+  const employeesHtml = await renderPreview({ activeSection: 'employees', model })
+
+  assert.match(unfilledHtml, new RegExp(OPTIMIZATION_COMPLETED_INFO))
+  assert.doesNotMatch(warningsHtml, new RegExp(OPTIMIZATION_COMPLETED_INFO))
+  assert.doesNotMatch(employeesHtml, new RegExp(OPTIMIZATION_COMPLETED_INFO))
 })
 
 test('ostrzeżenia celu różnych osób i tygodni nie są scalane', () => {

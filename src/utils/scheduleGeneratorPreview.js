@@ -199,12 +199,9 @@ export const getWarningsLabel = count => {
 
 export const getSuggestionViolationsLabel = count => {
   const value = Math.max(0, Number(count) || 0)
-  if (value === 1) return '1 naruszona sugestia'
-  const lastTwo = value % 100
-  const last = value % 10
-  if (last >= 2 && last <= 4 && !(lastTwo >= 12 && lastTwo <= 14)) {
-    return `${value} naruszone sugestie`
-  }
+  const form = new Intl.PluralRules('pl-PL').select(value)
+  if (form === 'one') return `${value} naruszona sugestia`
+  if (form === 'few') return `${value} naruszone sugestie`
   return `${value} naruszonych sugestii`
 }
 

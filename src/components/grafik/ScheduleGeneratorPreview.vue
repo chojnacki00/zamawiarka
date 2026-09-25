@@ -14,7 +14,10 @@
       >{{ section.label }}</button>
     </nav>
     <div class="details-scroll">
-      <p v-if="model.optimizationInfo" class="optimization-info">{{ model.optimizationInfo }}</p>
+      <p
+        v-if="model.optimizationInfo && activeSection === 'unfilled'"
+        class="optimization-info"
+      >{{ model.optimizationInfo }}</p>
       <section v-if="activeSection === 'unfilled'">
         <div v-if="!model.unfilled.length" class="details-empty">Wszystkie wymagane wakaty zostały obsadzone.</div>
         <article v-for="vacancy in model.unfilled" :key="`${vacancy.date}-${vacancy.shiftId}`" class="detail-card missing">
