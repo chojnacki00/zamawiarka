@@ -64,6 +64,7 @@ import {
   assertAtomicPublicationSize,
   canPublishSchedule,
   getPublicationDateKeys,
+  hasUnpublishedPublicChangesForDay,
   getWorkingEditPublicationState,
   prepareSchedulePublication,
   prepareSchedulePublicationChanges
@@ -83,6 +84,13 @@ import {
   prepareScheduleDeletion,
   prepareScheduleUnpublication
 } from '../utils/schedulePublicationWithdrawal.js'
+import {
+  GENERATOR_APPLICATION_ERROR_CODES,
+  assertGeneratorProposalRevision,
+  buildGeneratorApplicationPlan,
+  createGeneratorApplicationError,
+  restoreGeneratorApplicationDay
+} from '../utils/scheduleGeneratorApplication.js'
 
 export const SCHEDULE_CREATION_ERROR_CODES = {
   RANGE_PROBLEMS: 'schedule/range-problems',
@@ -2224,6 +2232,321 @@ export const useScheduleDraftsStore = defineStore(
       return result
     }
 
+    const applyGeneratorProposal = async ({
+      scheduleId,
+      sourceScheduleId,
+      expectedScheduleRevision,
+      expectedDayRevisions,
+      proposalDays
+    }) => {
+      useAuthorizationStore().requirePermission('can_manage_schedule')
+      const restaurantId = await getRestaurantId()
+      if (!restaurantId || !scheduleId || sourceScheduleId !== scheduleId) {
+        throw createGeneratorApplicationError(
+          GENERATOR_APPLICATION_ERROR_CODES.INVALID_PROPOSAL,
+          'Propozycja nie należy do tego grafiku.'
+        )
+      }
+
+      const dateKeys = Object.keys(expectedDayRevisions || {}).sort()
+      if (!dateKeys.length) {
+        throw createGeneratorApplicationError(
+          GENERATOR_APPLICATION_ERROR_CODES.INVALID_PROPOSAL,
+          'Propozycja nie zawiera dni grafiku.'
+        )
+      }
+      const scheduleRef = doc(db, 'users', restaurantId, 'grafiki', scheduleId)
+      const dayRefs = dateKeys.map(dateKey => doc(
+        db, 'users', restaurantId, 'grafik_dni', getScheduleDayDocumentId(dateKey)
+      ))
+      const operationId = createFragmentId()
+
+      const result = await runTransaction(db, async transaction => {
+        const scheduleSnapshot = await transaction.get(scheduleRef)
+        const daySnapshots = []
+        for (const dayRef of dayRefs) daySnapshots.push(await transaction.get(dayRef))
+
+        if (!scheduleSnapshot.exists() || daySnapshots.some(snapshot => !snapshot.exists())) {
+          throw createGeneratorApplicationError(
+            GENERATOR_APPLICATION_ERROR_CODES.STALE_PROPOSAL,
+            'Grafik zmienił się od czasu wygenerowania propozycji. Wygeneruj ją ponownie.'
+          )
+        }
+        const scheduleData = scheduleSnapshot.data()
+        const expectedDates = getDateKeysInRange(scheduleData.dateFrom, scheduleData.dateTo)
+        if (JSON.stringify(expectedDates) !== JSON.stringify(dateKeys)) {
+          throw createGeneratorApplicationError(
+            GENERATOR_APPLICATION_ERROR_CODES.STALE_PROPOSAL,
+            'Zakres grafiku zmienił się. Wygeneruj propozycję ponownie.'
+          )
+        }
+        const sourceDays = daySnapshots.map(snapshot => ({
+          id: snapshot.id,
+          ...snapshot.data()
+        }))
+        assertGeneratorProposalRevision({
+          schedule: scheduleData,
+          days: sourceDays,
+          expectedScheduleRevision,
+          expectedDayRevisions
+        })
+        const plan = buildGeneratorApplicationPlan({ sourceDays, proposalDays })
+        if (!plan.hasChanges) {
+          return {
+            changed: false,
+            summary: plan,
+            days: sourceDays,
+            schedule: { id: scheduleSnapshot.id, ...scheduleData }
+          }
+        }
+
+        const previousUndoIds = Array.isArray(
+          scheduleData.lastGeneratorApplication?.undoDocumentIds
+        ) ? scheduleData.lastGeneratorApplication.undoDocumentIds : []
+        const undoEntries = plan.changedDays.map(change => {
+          const undoId = `generator_${operationId}_${change.dayId}`
+          return {
+            change,
+            undoId,
+            ref: doc(db, 'users', restaurantId, 'grafik_aktualizacje', undoId)
+          }
+        })
+        const writesCount = plan.changedDays.length * 2 + previousUndoIds.length + 1
+        if (writesCount > FIRESTORE_ATOMIC_WRITE_LIMIT) {
+          throw new Error('Grafik jest zbyt duży, aby atomowo zastosować propozycję.')
+        }
+
+        const nextByDate = new Map(plan.days.map(day => [day.date, day]))
+        const nextDays = sourceDays.map(sourceDay => {
+          const planned = nextByDate.get(sourceDay.date)
+          const changed = plan.changedDays.some(item => item.dayId === sourceDay.date)
+          if (!changed) return sourceDay
+          const workingRevision = (Number(sourceDay.workingRevision) || 0) + 1
+          return {
+            ...planned,
+            id: sourceDay.id,
+            workingRevision,
+            employeeIds: [...new Set(
+              planned.workingShifts.map(shift => shift.employeeId).filter(Boolean)
+            )],
+            hasUnpublishedChanges: hasUnpublishedPublicChangesForDay({
+              day: sourceDay,
+              workingShifts: planned.workingShifts
+            })
+          }
+        })
+        const unpublishedChangedDayIds = nextDays
+          .filter(day => day.hasUnpublishedChanges === true)
+          .map(day => day.date)
+          .sort()
+        const nextWorkingRevision = (Number(scheduleData.workingRevision) || 0) + 1
+        const lastGeneratorApplication = {
+          operationId,
+          sourceWorkingRevision: Number(scheduleData.workingRevision) || 0,
+          appliedWorkingRevision: nextWorkingRevision,
+          publishedRevisionAtApply: Number(scheduleData.publishedRevision) || 0,
+          changedDayIds: undoEntries.map(entry => entry.change.dayId),
+          undoDocumentIds: undoEntries.map(entry => entry.undoId),
+          beforeAssignedCount: Number(scheduleData.assignedCount) || 0,
+          beforeUnfilledCount: Number(scheduleData.unfilledCount) || 0,
+          beforeHasUnpublishedChanges: scheduleData.hasUnpublishedChanges === true,
+          beforeUnpublishedChangedDayIds: Array.isArray(scheduleData.unpublishedChangedDayIds)
+            ? [...scheduleData.unpublishedChangedDayIds]
+            : []
+        }
+
+        previousUndoIds.forEach(undoId => transaction.delete(doc(
+          db, 'users', restaurantId, 'grafik_aktualizacje', undoId
+        )))
+        undoEntries.forEach(({ change, ref }) => transaction.set(ref, {
+          type: 'GENERATOR_APPLICATION_UNDO',
+          scheduleId,
+          operationId,
+          dayId: change.dayId,
+          previousAssignments: change.previousAssignments,
+          beforeWorkingRevision: change.beforeWorkingRevision,
+          afterWorkingRevision: change.beforeWorkingRevision + 1,
+          beforeHasUnpublishedChanges: change.beforeHasUnpublishedChanges,
+          createdAt: serverTimestamp()
+        }))
+        nextDays.forEach((nextDay, index) => {
+          if (!plan.changedDays.some(item => item.dayId === nextDay.date)) return
+          transaction.update(daySnapshots[index].ref, {
+            workingShifts: nextDay.workingShifts,
+            employeeIds: nextDay.employeeIds,
+            workingRevision: nextDay.workingRevision,
+            hasUnpublishedChanges: nextDay.hasUnpublishedChanges,
+            updatedAt: serverTimestamp()
+          })
+        })
+        transaction.update(scheduleRef, {
+          assignedCount: plan.assignedCount,
+          unfilledCount: plan.unfilledCount,
+          workingRevision: nextWorkingRevision,
+          hasUnpublishedChanges: unpublishedChangedDayIds.length > 0,
+          unpublishedChangedDayIds,
+          lastGeneratorApplication,
+          updatedAt: serverTimestamp()
+        })
+
+        return {
+          changed: true,
+          summary: plan,
+          days: nextDays,
+          schedule: {
+            id: scheduleSnapshot.id,
+            ...scheduleData,
+            assignedCount: plan.assignedCount,
+            unfilledCount: plan.unfilledCount,
+            workingRevision: nextWorkingRevision,
+            hasUnpublishedChanges: unpublishedChangedDayIds.length > 0,
+            unpublishedChangedDayIds,
+            lastGeneratorApplication
+          }
+        }
+      })
+
+      currentDays.value = result.days
+      if (currentSchedule.value?.id === result.schedule.id) {
+        currentSchedule.value = result.schedule
+      }
+      return result
+    }
+
+    const undoLastGeneratorApplication = async ({ scheduleId }) => {
+      useAuthorizationStore().requirePermission('can_manage_schedule')
+      const restaurantId = await getRestaurantId()
+      if (!restaurantId || !scheduleId) {
+        throw createGeneratorApplicationError(
+          GENERATOR_APPLICATION_ERROR_CODES.UNDO_UNAVAILABLE,
+          'Brak grafiku do cofnięcia.'
+        )
+      }
+      const scheduleRef = doc(db, 'users', restaurantId, 'grafiki', scheduleId)
+
+      const result = await runTransaction(db, async transaction => {
+        const scheduleSnapshot = await transaction.get(scheduleRef)
+        if (!scheduleSnapshot.exists()) {
+          throw createGeneratorApplicationError(
+            GENERATOR_APPLICATION_ERROR_CODES.UNDO_UNAVAILABLE,
+            'Grafik nie istnieje.'
+          )
+        }
+        const scheduleData = scheduleSnapshot.data()
+        const undo = scheduleData.lastGeneratorApplication
+        const undoIds = Array.isArray(undo?.undoDocumentIds)
+          ? undo.undoDocumentIds
+          : []
+        const dayIds = Array.isArray(undo?.changedDayIds) ? undo.changedDayIds : []
+        if (!undo?.operationId || !undoIds.length || undoIds.length !== dayIds.length) {
+          throw createGeneratorApplicationError(
+            GENERATOR_APPLICATION_ERROR_CODES.UNDO_UNAVAILABLE,
+            'Nie ma operacji generatora do cofnięcia.'
+          )
+        }
+        if (
+          Number(scheduleData.workingRevision) !== Number(undo.appliedWorkingRevision) ||
+          Number(scheduleData.publishedRevision || 0) !== Number(undo.publishedRevisionAtApply || 0)
+        ) {
+          throw createGeneratorApplicationError(
+            GENERATOR_APPLICATION_ERROR_CODES.UNDO_STALE,
+            'Po zastosowaniu generatora grafik został ponownie zmieniony lub opublikowany. Cofnięcie nie jest już bezpieczne.'
+          )
+        }
+
+        const undoRefs = undoIds.map(undoId => doc(
+          db, 'users', restaurantId, 'grafik_aktualizacje', undoId
+        ))
+        const dayRefs = dayIds.map(dayId => doc(
+          db, 'users', restaurantId, 'grafik_dni', getScheduleDayDocumentId(dayId)
+        ))
+        const undoSnapshots = []
+        for (const undoRef of undoRefs) undoSnapshots.push(await transaction.get(undoRef))
+        const daySnapshots = []
+        for (const dayRef of dayRefs) daySnapshots.push(await transaction.get(dayRef))
+        if (
+          undoSnapshots.some(snapshot => !snapshot.exists()) ||
+          daySnapshots.some(snapshot => !snapshot.exists())
+        ) {
+          throw createGeneratorApplicationError(
+            GENERATOR_APPLICATION_ERROR_CODES.UNDO_STALE,
+            'Brakuje danych potrzebnych do bezpiecznego cofnięcia generatora.'
+          )
+        }
+
+        const restoredDays = daySnapshots.map((daySnapshot, index) => {
+          const undoData = undoSnapshots[index].data()
+          const dayData = daySnapshot.data()
+          if (
+            undoData.scheduleId !== scheduleId ||
+            undoData.operationId !== undo.operationId ||
+            Number(dayData.workingRevision) !== Number(undoData.afterWorkingRevision)
+          ) {
+            throw createGeneratorApplicationError(
+              GENERATOR_APPLICATION_ERROR_CODES.UNDO_STALE,
+              'Dzień grafiku został później zmieniony. Cofnięcie nie jest już bezpieczne.'
+            )
+          }
+          const restored = restoreGeneratorApplicationDay({
+            currentDay: { id: daySnapshot.id, ...dayData },
+            previousAssignments: undoData.previousAssignments
+          })
+          return {
+            ...restored,
+            workingRevision: (Number(dayData.workingRevision) || 0) + 1,
+            employeeIds: [...new Set(
+              restored.workingShifts.map(shift => shift.employeeId).filter(Boolean)
+            )],
+            hasUnpublishedChanges: undoData.beforeHasUnpublishedChanges === true
+          }
+        })
+        restoredDays.forEach((day, index) => transaction.update(daySnapshots[index].ref, {
+          workingShifts: day.workingShifts,
+          employeeIds: day.employeeIds,
+          workingRevision: day.workingRevision,
+          hasUnpublishedChanges: day.hasUnpublishedChanges,
+          updatedAt: serverTimestamp()
+        }))
+        undoSnapshots.forEach(snapshot => transaction.delete(snapshot.ref))
+        const nextWorkingRevision = (Number(scheduleData.workingRevision) || 0) + 1
+        transaction.update(scheduleRef, {
+          assignedCount: Number(undo.beforeAssignedCount) || 0,
+          unfilledCount: Number(undo.beforeUnfilledCount) || 0,
+          workingRevision: nextWorkingRevision,
+          hasUnpublishedChanges: undo.beforeHasUnpublishedChanges === true,
+          unpublishedChangedDayIds: Array.isArray(undo.beforeUnpublishedChangedDayIds)
+            ? undo.beforeUnpublishedChangedDayIds
+            : [],
+          lastGeneratorApplication: null,
+          updatedAt: serverTimestamp()
+        })
+        return {
+          days: restoredDays,
+          schedule: {
+            id: scheduleSnapshot.id,
+            ...scheduleData,
+            assignedCount: Number(undo.beforeAssignedCount) || 0,
+            unfilledCount: Number(undo.beforeUnfilledCount) || 0,
+            workingRevision: nextWorkingRevision,
+            hasUnpublishedChanges: undo.beforeHasUnpublishedChanges === true,
+            unpublishedChangedDayIds: Array.isArray(undo.beforeUnpublishedChangedDayIds)
+              ? undo.beforeUnpublishedChangedDayIds
+              : [],
+            lastGeneratorApplication: null
+          }
+        }
+      })
+
+      result.days.forEach(restoredDay => {
+        const index = currentDays.value.findIndex(day => day.id === restoredDay.id)
+        if (index !== -1) currentDays.value[index] = restoredDay
+      })
+      if (currentSchedule.value?.id === result.schedule.id) {
+        currentSchedule.value = result.schedule
+      }
+      return result
+    }
+
     const updateWorkingShiftAssessments = async ({
       scheduleId,
       assessments
@@ -2474,6 +2797,8 @@ export const useScheduleDraftsStore = defineStore(
       updateWorkingShift,
       addExtraShift,
       removeExtraShift,
+      applyGeneratorProposal,
+      undoLastGeneratorApplication,
       updateWorkingShiftAssessments,
       clearSensitiveData
     }
