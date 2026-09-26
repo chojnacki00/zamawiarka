@@ -299,6 +299,46 @@ test('publishedShifts jest niezależną, pełną kopią workingShifts', () => {
   assert.equal(publishedDay.publishedShifts[0].employeeId, null)
 })
 
+test('publikacja zachowuje podział wymagania i godziny każdej części', () => {
+  const source = createDay('2026-09-01')
+  source.workingShifts = [{
+    ...source.workingShifts[0],
+    id: 'slot__segment_1',
+    requirementId: 'slot',
+    requirementFrom: '09:00',
+    requirementTo: '22:00',
+    segmentIndex: 1,
+    segmentCount: 2,
+    from: '09:00',
+    to: '16:00'
+  }, {
+    ...source.workingShifts[0],
+    id: 'slot__segment_2',
+    requirementId: 'slot',
+    requirementFrom: '09:00',
+    requirementTo: '22:00',
+    segmentIndex: 2,
+    segmentCount: 2,
+    from: '16:00',
+    to: '22:00'
+  }]
+  const result = prepare({
+    days: [source, ...dates.slice(1).map(date => createDay(date))]
+  })
+  assert.deepEqual(
+    result.days[0].publishedShifts.map(shift => ({
+      id: shift.id,
+      requirementId: shift.requirementId,
+      from: shift.from,
+      to: shift.to
+    })),
+    [
+      { id: 'slot__segment_1', requirementId: 'slot', from: '09:00', to: '16:00' },
+      { id: 'slot__segment_2', requirementId: 'slot', from: '16:00', to: '22:00' }
+    ]
+  )
+})
+
 test('dane zmian przygotowane do Firestore nie zawierają undefined', () => {
   const day = createDay('2026-09-01')
   day.workingShifts[0].optionalValue = undefined

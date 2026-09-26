@@ -109,6 +109,14 @@ const buildComparablePublicShift = shift => {
     )
   }
 
+  if (String(shift?.requirementId || '').trim()) {
+    comparableShift.requirementId = normalizeNullableText(shift.requirementId)
+    comparableShift.requirementFrom = normalizeNullableText(shift.requirementFrom)
+    comparableShift.requirementTo = normalizeNullableText(shift.requirementTo)
+    comparableShift.segmentIndex = Number(shift.segmentIndex)
+    comparableShift.segmentCount = Number(shift.segmentCount)
+  }
+
   return comparableShift
 }
 

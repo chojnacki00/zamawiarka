@@ -10,6 +10,12 @@ import {
 import {
   resolveScheduleEmployeeOrder
 } from './scheduleEmployeeOrder.js'
+import {
+  REQUIREMENT_STATUSES,
+  getShiftRequirementId,
+  getWorkingRequirementSummaries,
+  getWorkingShiftCounters
+} from './scheduleAssignments.js'
 
 const clone = value => {
   if (value === undefined) return null
@@ -319,7 +325,27 @@ export const getGeneratorTargetLabel = employee => {
   return `Cel z profilu: ${amount} godz. / ${unit} — ${mode}`
 }
 
-export const getScheduleVacancyStatus = shift => {
+const formatMissingDuration = minutes => {
+  const hours = Math.floor(minutes / 60)
+  const remainingMinutes = minutes % 60
+  if (!remainingMinutes) return `${hours} godz.`
+  if (!hours) return `${remainingMinutes} min`
+  return `${hours} godz. ${remainingMinutes} min`
+}
+
+export const getScheduleVacancyStatus = (shift, shifts = [shift]) => {
+  const requirement = getWorkingRequirementSummaries(shifts).find(
+    item => item.requirementId === getShiftRequirementId(shift)
+  )
+  if (requirement?.status === REQUIREMENT_STATUSES.PARTIAL) {
+    const missing = formatMissingDuration(requirement.missingMinutes)
+    return {
+      className: 'vacancy-partial',
+      label: `Częściowo obsadzony · brak ${missing}`,
+      ariaLabel: `Wakat częściowo obsadzony, brakuje ${missing}`
+    }
+  }
+
   if (!shift?.employeeId) {
     return {
       className: 'vacancy-unfilled',
@@ -344,17 +370,23 @@ export const getScheduleVacancyStatus = shift => {
 }
 
 export const getScheduleDayVacancySummary = day => (
-  (day?.workingShifts || [])
-    .filter(shift => (
-      shift.origin !== 'MANUAL_EXTRA' && shift.shiftType !== 'EXTRA'
-    ))
-    .reduce((summary, shift) => {
-      const status = getScheduleVacancyStatus(shift)
-      if (status.className === 'vacancy-unfilled') summary.unfilled += 1
-      if (status.className === 'vacancy-warning') summary.warning += 1
-      if (status.className === 'vacancy-filled') summary.filled += 1
+  getWorkingRequirementSummaries(day?.workingShifts || [])
+    .reduce((summary, requirement) => {
+      if (requirement.status === REQUIREMENT_STATUSES.UNFILLED) summary.unfilled += 1
+      if (requirement.status === REQUIREMENT_STATUSES.PARTIAL) {
+        summary.partial += 1
+        summary.unfilled += 1
+      }
+      if (
+        requirement.status === REQUIREMENT_STATUSES.FILLED &&
+        requirement.hasWarnings
+      ) summary.warning += 1
+      if (
+        requirement.status === REQUIREMENT_STATUSES.FILLED &&
+        !requirement.hasWarnings
+      ) summary.filled += 1
       return summary
-    }, { unfilled: 0, warning: 0, filled: 0 })
+    }, { unfilled: 0, partial: 0, warning: 0, filled: 0 })
 )
 
 export const buildScheduleGeneratorWorkspaceDays = ({ input, result }) => {
@@ -400,6 +432,7 @@ export const buildScheduleGeneratorWorkspaceDays = ({ input, result }) => {
 }
 
 export const buildScheduleGeneratorPreviewModel = ({ input, result }) => {
+  const workspaceDays = buildScheduleGeneratorWorkspaceDays({ input, result })
   const employees = new Map(input.employees.map(employee => [
     employee.id,
     employee.fullNameSnapshot || `${employee.imie || ''} ${employee.nazwisko || ''}`.trim() || 'Nieznany pracownik'
@@ -499,19 +532,25 @@ export const buildScheduleGeneratorPreviewModel = ({ input, result }) => {
     positions: input.positions
   })
 
+  const requirementCounters = workspaceDays.reduce((summary, day) => {
+    const counters = getWorkingShiftCounters(day.workingShifts)
+    summary.vacancies += counters.vacanciesCount
+    summary.assigned += counters.assignedCount
+    summary.unfilled += counters.unfilledCount
+    return summary
+  }, { vacancies: 0, assigned: 0, unfilled: 0 })
+
   return {
     summary: {
-      vacancies: result.assignments.length + result.unfilled.length +
-        requiredManualAssignments.length,
-      assigned: result.assignments.length +
-        requiredManualAssignments.length,
-      unfilled: result.unfilled.length,
+      vacancies: requirementCounters.vacancies,
+      assigned: requirementCounters.assigned,
+      unfilled: requirementCounters.unfilled,
       manual: requiredManualAssignments.length,
       automatic: result.assignments.length,
       warnings: warnings.length,
       searchLimitReached: result.diagnostics?.searchLimitReached === true
     },
-    workspaceDays: buildScheduleGeneratorWorkspaceDays({ input, result }),
+    workspaceDays,
     days: input.days.map(day => ({
       date: day.date,
       assignments: (assignmentsByDate.get(day.date) || []).sort((first, second) => (

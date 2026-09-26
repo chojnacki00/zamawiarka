@@ -134,16 +134,16 @@
                         v-for="shift in getRequiredShifts(day)"
                         :key="shift.id"
                         class="shift-pill vacancy-pill"
-                        :class="getVacancyStatus(shift).className"
+                        :class="getVacancyStatus(shift, day).className"
                         type="button"
                         :style="getShiftStyle(shift)"
                         :disabled="isGeneratorPreview"
-                        :aria-label="getVacancyStatus(shift).ariaLabel"
+                        :aria-label="getVacancyStatus(shift, day).ariaLabel"
                         @click="!isGeneratorPreview && openShift(day, shift)"
                       >
                         <strong>{{ shift.from }}–{{ shift.to }}</strong>
                         <span>{{ getPositionName(shift) }}</span>
-                        <em>{{ getVacancyStatus(shift).label }}</em>
+                        <em>{{ getVacancyStatus(shift, day).label }}</em>
                       </button>
                       <span v-if="getRequiredShifts(day).length === 0" class="empty-mark">—</span>
                     </div>
@@ -544,6 +544,13 @@
 
           <template v-else>
             <div class="section-title">{{ selectedShift.employeeId ? 'Wybierz nowego pracownika' : 'Wybierz pracownika' }}</div>
+            <button
+              v-if="!selectedShift.employeeId && !isExtraShift(selectedShift) && !isSplitShiftSegment(selectedShift)"
+              class="split-shift-button"
+              type="button"
+              :disabled="isSaving"
+              @click="openSplitShiftModal"
+            >Podziel zmianę</button>
             <div v-if="candidateList.length" class="candidate-list">
               <article v-for="candidate in candidateList" :key="candidate.employee.id" class="candidate-card">
                 <div class="candidate-main">
@@ -679,6 +686,35 @@
       </div>
     </div>
 
+    <div v-if="showSplitShiftModal && selectedShift" class="app-dialog-overlay" @click.self="closeSplitShiftModal">
+      <div class="app-dialog-card split-shift-dialog">
+        <button class="modal-close-button" type="button" aria-label="Zamknij" :disabled="isSaving" @click="closeSplitShiftModal">×</button>
+        <div class="app-dialog-title">Podziel zmianę</div>
+        <div class="app-dialog-message">
+          {{ selectedShift.from }}–{{ selectedShift.to }} pozostanie jednym wymaganiem zapotrzebowania. Każdą część będzie można obsadzić osobno.
+        </div>
+        <label class="split-parts-field">
+          <span>Liczba części</span>
+          <select v-model.number="splitPartCount" :disabled="isSaving" @change="resetSplitBoundaries">
+            <option :value="2">2</option>
+            <option :value="3">3</option>
+            <option :value="4">4</option>
+          </select>
+        </label>
+        <div class="split-boundaries">
+          <label v-for="(_, index) in splitBoundaryTimes" :key="index">
+            <span>Granica {{ index + 1 }}</span>
+            <input v-model="splitBoundaryTimes[index]" type="time" :disabled="isSaving">
+          </label>
+        </div>
+        <div v-if="splitError" class="modal-error">{{ splitError }}</div>
+        <div class="app-dialog-actions">
+          <button class="app-dialog-button app-dialog-cancel" type="button" :disabled="isSaving" @click="closeSplitShiftModal">Anuluj</button>
+          <button class="app-dialog-button app-dialog-ok" type="button" :disabled="isSaving" @click="confirmSplitShift">{{ isSaving ? 'Zapisywanie...' : 'Podziel' }}</button>
+        </div>
+      </div>
+    </div>
+
     <div v-if="showRemoveConfirm && selectedShift" class="app-dialog-overlay confirm-overlay">
       <div class="app-dialog-card confirm-dialog">
         <button
@@ -779,8 +815,10 @@ import {
 import { getEmploymentRuleWarnings } from '../../utils/employmentRules.js'
 import { shouldShowEmployeeDayQuickAdd } from '../../utils/scheduleStructure.js'
 import {
+  getWorkingShiftCounters,
   isAutomaticAssignment,
-  isExtraShift
+  isExtraShift,
+  isSplitShiftSegment
 } from '../../utils/scheduleAssignments.js'
 import {
   hasAvailabilityRangeWarning,
@@ -828,6 +866,10 @@ const selectedEmployee = ref(null)
 const showCandidates = ref(false)
 const showOverrideConfirm = ref(false)
 const showRemoveConfirm = ref(false)
+const showSplitShiftModal = ref(false)
+const splitPartCount = ref(2)
+const splitBoundaryTimes = ref([])
+const splitError = ref('')
 const pendingAssignment = ref(null)
 const isSaving = ref(false)
 const saveState = ref('')
@@ -986,10 +1028,9 @@ const publicationUnfilledCount = computed(() => {
 
   return days.value
     .filter(day => dateKeys.has(day.date))
-    .reduce(
-      (sum, day) => sum + getUnfilledShifts(day).length,
-      0
-    )
+    .reduce((sum, day) => (
+      sum + getWorkingShiftCounters(day.workingShifts).unfilledCount
+    ), 0)
 })
 const activeEmployees = computed(() => [...(
   scheduleDraftsStore.planningEmployees || []
@@ -1056,7 +1097,9 @@ const availabilityByDateEmployee = computed(() => {
   return map
 })
 const totalUnfilled = computed(() => workspaceDays.value.reduce(
-  (sum, day) => sum + getUnfilledShifts(day).length,
+  (sum, day) => (
+    sum + getWorkingShiftCounters(day.workingShifts).unfilledCount
+  ),
   0
 ))
 const candidateList = computed(() => {
@@ -1408,12 +1451,17 @@ const getRequiredShifts = day => (day?.workingShifts || []).filter(
 const getUnfilledShifts = day => getRequiredShifts(day).filter(
   shift => !shift.employeeId
 )
-const hasUnfilledShifts = day => getUnfilledShifts(day).length > 0
-const getVacancyStatus = shift => getScheduleVacancyStatus(shift)
+const hasUnfilledShifts = day => getWorkingShiftCounters(
+  day?.workingShifts
+).unfilledCount > 0
+const getVacancyStatus = (shift, day) => getScheduleVacancyStatus(
+  shift,
+  day?.workingShifts || []
+)
 const getVacancySummary = day => getScheduleDayVacancySummary(day)
 const getVacancySummaryLabel = day => {
   const summary = getVacancySummary(day)
-  return `Brak obsady: ${summary.unfilled}. Obsadzono z ostrzeżeniem: ${summary.warning}. Obsadzono prawidłowo: ${summary.filled}.`
+  return `Brak obsady: ${summary.unfilled}. Częściowo obsadzono: ${summary.partial}. Obsadzono z ostrzeżeniem: ${summary.warning}. Obsadzono prawidłowo: ${summary.filled}.`
 }
 const getEmployeeShifts = (day, employeeId) => (day?.workingShifts || []).filter(shift => shift.employeeId === employeeId)
 const hasAssignableUnfilledShift = (employee, day) => (
@@ -1663,6 +1711,68 @@ const openShift = (day, shift) => {
     : null
   showCandidates.value = !shift.employeeId; editorMode.value = 'shift'
 }
+const timeToMinutes = value => {
+  const [hour, minute] = String(value || '').split(':').map(Number)
+  return (hour * 60) + minute
+}
+const minutesToTime = value => {
+  const normalized = ((value % 1440) + 1440) % 1440
+  return `${String(Math.floor(normalized / 60)).padStart(2, '0')}:${String(normalized % 60).padStart(2, '0')}`
+}
+const resetSplitBoundaries = () => {
+  if (!selectedShift.value) return
+  const start = timeToMinutes(selectedShift.value.from)
+  let end = timeToMinutes(selectedShift.value.to)
+  if (end <= start) end += 1440
+  splitBoundaryTimes.value = Array.from(
+    { length: splitPartCount.value - 1 },
+    (_, index) => {
+      const raw = start + ((end - start) * (index + 1) / splitPartCount.value)
+      return minutesToTime(Math.round(raw))
+    }
+  )
+  splitError.value = ''
+}
+const openSplitShiftModal = () => {
+  splitPartCount.value = 2
+  resetSplitBoundaries()
+  showSplitShiftModal.value = true
+}
+const closeSplitShiftModal = () => {
+  if (isSaving.value) return
+  showSplitShiftModal.value = false
+  splitError.value = ''
+}
+const confirmSplitShift = async () => {
+  if (
+    isSaving.value ||
+    !schedule.value ||
+    !selectedDay.value ||
+    !selectedShift.value
+  ) return
+  isSaving.value = true
+  splitError.value = ''
+  setSaveState('saving')
+  try {
+    await scheduleDraftsStore.splitWorkingShift({
+      scheduleId: schedule.value.id,
+      dayId: selectedDay.value.id,
+      shiftId: selectedShift.value.id,
+      boundaryTimes: [...splitBoundaryTimes.value],
+      expectedScheduleRevision: schedule.value.workingRevision,
+      expectedDayRevision: selectedDay.value.workingRevision
+    })
+    showSplitShiftModal.value = false
+    closeEditorModalAfterSave()
+    setSaveState('saved')
+  } catch (error) {
+    console.error('Błąd podziału wakatu:', error)
+    splitError.value = error?.message || 'Nie udało się podzielić wakatu.'
+    setSaveState('error')
+  } finally {
+    isSaving.value = false
+  }
+}
 const openEmployeeDay = (employee, day) => {
   editorError.value = ''; selectedEmployee.value = employee; selectedDay.value = day; selectedShift.value = null
   showCandidates.value = false; editorMode.value = 'employeeDay'
@@ -1684,11 +1794,13 @@ const openExtraShift = (employee, day) => {
 }
 const closeEditorModal = () => {
   if (isSaving.value) return
+  showSplitShiftModal.value = false; splitError.value = ''
   editorMode.value = null; selectedDay.value = null; selectedShift.value = null; selectedEmployee.value = null
   showCandidates.value = false; editorError.value = ''; extraMode.value = 'template'
   showTimePickerModal.value = false; activeTimeField.value = null
 }
 const closeEditorModalAfterSave = () => {
+  showSplitShiftModal.value = false; splitError.value = ''
   editorMode.value = null; selectedDay.value = null; selectedShift.value = null; selectedEmployee.value = null
   showCandidates.value = false; editorError.value = ''; extraMode.value = 'template'
   showTimePickerModal.value = false; activeTimeField.value = null
@@ -2744,6 +2856,61 @@ const formatDayMonth = key => {
   background: #d97706;
 }
 
+.vacancy-pill.vacancy-partial {
+  border-color: #93c5fd;
+  color: #1e40af;
+  background: #dbeafe;
+}
+
+.split-shift-button {
+  width: 100%;
+  min-height: 42px;
+  margin-bottom: 10px;
+  border: 1px solid #93c5fd;
+  border-radius: 12px;
+  color: #1d4ed8;
+  background: #eff6ff;
+  font-size: 13px;
+  font-weight: 800;
+}
+
+.split-shift-dialog {
+  width: min(92vw, 460px);
+}
+
+.split-parts-field,
+.split-boundaries label {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  color: #475569;
+  font-size: 12px;
+  font-weight: 800;
+}
+
+.split-parts-field {
+  margin-top: 18px;
+}
+
+.split-parts-field select,
+.split-boundaries input {
+  min-height: 48px;
+  box-sizing: border-box;
+  padding: 9px 12px;
+  border: 1px solid #cbd5e1;
+  border-radius: 12px;
+  color: #111827;
+  background: #fff;
+  font-size: 17px;
+}
+
+.split-boundaries {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+  margin-top: 12px;
+}
+
 .vacancy-dot.filled,
 .vacancy-pill.vacancy-filled {
   border-color: #86efac;
@@ -2783,6 +2950,9 @@ const formatDayMonth = key => {
 }
 
 @media (max-width: 760px) {
+  .split-boundaries {
+    grid-template-columns: 1fr;
+  }
   .schedule-workspace-screen .editor-header {
     padding: 7px;
   }

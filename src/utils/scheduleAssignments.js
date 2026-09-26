@@ -7,6 +7,50 @@ export const SHIFT_ORIGINS = Object.freeze({
   MANUAL_EXTRA: 'MANUAL_EXTRA'
 })
 
+export const REQUIREMENT_STATUSES = Object.freeze({
+  UNFILLED: 'unfilled',
+  PARTIAL: 'partial',
+  FILLED: 'filled'
+})
+
+export const SHIFT_SPLIT_ERROR_CODES = Object.freeze({
+  STALE_SCHEDULE: 'schedule/stale-shift-split'
+})
+
+const MINUTES_PER_DAY = 24 * 60
+
+const parseTimeMinutes = value => {
+  const match = /^(\d{2}):(\d{2})$/.exec(String(value || ''))
+  if (!match) return null
+  const hour = Number(match[1])
+  const minute = Number(match[2])
+  if (hour > 23 || minute > 59) return null
+  return (hour * 60) + minute
+}
+
+const formatTimeMinutes = value => {
+  const normalized = ((value % MINUTES_PER_DAY) + MINUTES_PER_DAY) % MINUTES_PER_DAY
+  return `${String(Math.floor(normalized / 60)).padStart(2, '0')}:${String(normalized % 60).padStart(2, '0')}`
+}
+
+export const getShiftDurationMinutes = shift => {
+  const start = parseTimeMinutes(shift?.from)
+  let end = parseTimeMinutes(shift?.to)
+  if (start === null || end === null || start === end) return 0
+  if (end <= start) end += MINUTES_PER_DAY
+  return end - start
+}
+
+export const getShiftRequirementId = shift => String(
+  shift?.requirementId || shift?.id || ''
+).trim()
+
+export const isSplitShiftSegment = shift => (
+  Boolean(String(shift?.requirementId || '').trim()) &&
+  Number.isInteger(Number(shift?.segmentIndex)) &&
+  Number(shift?.segmentCount) > 1
+)
+
 const normalizeWarnings = warnings => [...new Set(
   (Array.isArray(warnings) ? warnings : [])
     .filter(Boolean)
@@ -63,6 +107,120 @@ export const createEmptyRegularVacancy = shift => ({
   warnings: []
 })
 
+export const splitRegularVacancy = ({
+  shift,
+  boundaryTimes = []
+} = {}) => {
+  if (!shift || isExtraShift(shift)) {
+    throw new Error('Podzielić można wyłącznie wymagany wakat.')
+  }
+  if (shift.employeeId) {
+    throw new Error('Najpierw usuń obsadę wakatu, a następnie podziel zmianę.')
+  }
+  if (isSplitShiftSegment(shift)) {
+    throw new Error('Ten wakat został już podzielony.')
+  }
+  if (!Array.isArray(boundaryTimes) || boundaryTimes.length < 1 || boundaryTimes.length > 3) {
+    throw new Error('Wakat można podzielić na od 2 do 4 części.')
+  }
+
+  const start = parseTimeMinutes(shift.from)
+  let end = parseTimeMinutes(shift.to)
+  if (start === null || end === null || start === end) {
+    throw new Error('Godziny wakatu są nieprawidłowe.')
+  }
+  if (end <= start) end += MINUTES_PER_DAY
+
+  const boundaries = boundaryTimes.map(value => {
+    const parsed = parseTimeMinutes(value)
+    if (parsed === null) throw new Error('Granica podziału ma nieprawidłową godzinę.')
+    return parsed <= start ? parsed + MINUTES_PER_DAY : parsed
+  })
+  const points = [start, ...boundaries, end]
+  if (points.some((point, index) => index > 0 && point <= points[index - 1]) ||
+    boundaries.some(point => point <= start || point >= end)) {
+    throw new Error('Części muszą być ciągłe, mieć dodatnią długość i mieścić się w godzinach wakatu.')
+  }
+
+  const requirementId = getShiftRequirementId(shift)
+  if (!requirementId) throw new Error('Wakat nie ma trwałego identyfikatora.')
+  const segmentCount = points.length - 1
+
+  return Array.from({ length: segmentCount }, (_, index) => createEmptyRegularVacancy({
+    ...shift,
+    id: `${requirementId}__segment_${index + 1}`,
+    requirementId,
+    requirementFrom: shift.from,
+    requirementTo: shift.to,
+    segmentIndex: index + 1,
+    segmentCount,
+    from: formatTimeMinutes(points[index]),
+    to: formatTimeMinutes(points[index + 1])
+  }))
+}
+
+export const assertShiftSplitRevision = ({
+  schedule,
+  day,
+  expectedScheduleRevision,
+  expectedDayRevision
+} = {}) => {
+  const currentScheduleRevision = Number(schedule?.workingRevision) || 0
+  const currentDayRevision = Number(day?.workingRevision) || 0
+  if (
+    currentScheduleRevision !== Number(expectedScheduleRevision) ||
+    currentDayRevision !== Number(expectedDayRevision)
+  ) {
+    const error = new Error(
+      'Grafik zmienił się od otwarcia widoku. Odśwież go i spróbuj ponownie.'
+    )
+    error.code = SHIFT_SPLIT_ERROR_CODES.STALE_SCHEDULE
+    throw error
+  }
+  return true
+}
+
+export const getWorkingRequirementSummaries = shifts => {
+  const regularShifts = (Array.isArray(shifts) ? shifts : []).filter(
+    shift => !isExtraShift(shift)
+  )
+  const grouped = new Map()
+  regularShifts.forEach(shift => {
+    const requirementId = getShiftRequirementId(shift)
+    if (!requirementId) return
+    const summary = grouped.get(requirementId) || {
+      requirementId,
+      segments: [],
+      totalMinutes: 0,
+      assignedMinutes: 0,
+      missingMinutes: 0,
+      hasWarnings: false,
+      status: REQUIREMENT_STATUSES.UNFILLED
+    }
+    const duration = getShiftDurationMinutes(shift)
+    summary.segments.push(shift)
+    summary.totalMinutes += duration
+    if (shift.employeeId) {
+      summary.assignedMinutes += duration
+      summary.hasWarnings = summary.hasWarnings || Boolean(shift.warnings?.length)
+    }
+    grouped.set(requirementId, summary)
+  })
+
+  return [...grouped.values()].map(summary => {
+    const missingMinutes = Math.max(0, summary.totalMinutes - summary.assignedMinutes)
+    return {
+      ...summary,
+      missingMinutes,
+      status: summary.assignedMinutes === 0
+        ? REQUIREMENT_STATUSES.UNFILLED
+        : missingMinutes > 0
+          ? REQUIREMENT_STATUSES.PARTIAL
+          : REQUIREMENT_STATUSES.FILLED
+    }
+  })
+}
+
 export const assignShiftManually = (
   shift,
   {
@@ -118,16 +276,18 @@ export const replaceShiftWarnings = (shift, warnings = []) => ({
 
 export const getWorkingShiftCounters = shifts => {
   const normalizedShifts = Array.isArray(shifts) ? shifts : []
-  const regularShifts = normalizedShifts.filter(
-    shift => !isExtraShift(shift)
-  )
+  const requirements = getWorkingRequirementSummaries(normalizedShifts)
 
   return {
-    assignedCount: regularShifts.filter(
-      shift => Boolean(shift?.employeeId)
+    vacanciesCount: requirements.length,
+    assignedCount: requirements.filter(
+      requirement => requirement.status === REQUIREMENT_STATUSES.FILLED
     ).length,
-    unfilledCount: regularShifts.filter(
-      shift => !shift?.employeeId
+    partiallyAssignedCount: requirements.filter(
+      requirement => requirement.status === REQUIREMENT_STATUSES.PARTIAL
+    ).length,
+    unfilledCount: requirements.filter(
+      requirement => requirement.status !== REQUIREMENT_STATUSES.FILLED
     ).length,
     extraShiftsCount: normalizedShifts.filter(isExtraShift).length
   }

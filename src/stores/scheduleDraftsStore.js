@@ -52,10 +52,13 @@ import {
 } from '../utils/schedulePlanningContext.js'
 import {
   assignShiftManually,
+  assertShiftSplitRevision,
   clearRegularVacancyAssignment,
   createManualExtraShift,
+  getWorkingShiftCounters,
   isExtraShift,
-  replaceShiftWarnings
+  replaceShiftWarnings,
+  splitRegularVacancy
 } from '../utils/scheduleAssignments.js'
 import {
   normalizeSchedulePositionColor
@@ -1782,8 +1785,6 @@ export const useScheduleDraftsStore = defineStore(
           throw new Error('Nie znaleziono wybranego wakatu.')
         }
 
-        const previousShift = workingShifts[shiftIndex]
-        const previousEmployeeId = previousShift.employeeId || null
         const nextEmployeeId = employeeId || null
         const nextShifts = workingShifts.map((shift, index) => {
           if (index !== shiftIndex) {
@@ -1806,15 +1807,20 @@ export const useScheduleDraftsStore = defineStore(
               .filter(Boolean)
           )
         ]
+        const previousCounters = getWorkingShiftCounters(workingShifts)
+        const nextCounters = getWorkingShiftCounters(nextShifts)
         const assignedDelta =
-          (nextEmployeeId ? 1 : 0) -
-          (previousEmployeeId ? 1 : 0)
+          nextCounters.assignedCount - previousCounters.assignedCount
+        const unfilledDelta =
+          nextCounters.unfilledCount - previousCounters.unfilledCount
         const nextAssignedCount = Math.max(
           0,
           (Number(scheduleData.assignedCount) || 0) + assignedDelta
         )
-        const vacanciesCount =
-          Number(scheduleData.vacanciesCount) || 0
+        const nextUnfilledCount = Math.max(
+          0,
+          (Number(scheduleData.unfilledCount) || 0) + unfilledDelta
+        )
         const publicationState = getWorkingEditPublicationState({
           day: dayData,
           schedule: scheduleData,
@@ -1835,10 +1841,7 @@ export const useScheduleDraftsStore = defineStore(
           ...scheduleData,
           id: scheduleSnapshot.id,
           assignedCount: nextAssignedCount,
-          unfilledCount: Math.max(
-            0,
-            vacanciesCount - nextAssignedCount
-          ),
+          unfilledCount: nextUnfilledCount,
           workingRevision:
             (Number(scheduleData.workingRevision) || 0) + 1,
           hasUnpublishedChanges:
@@ -1885,6 +1888,124 @@ export const useScheduleDraftsStore = defineStore(
         currentSchedule.value = result.schedule
       }
 
+      return result
+    }
+
+    const splitWorkingShift = async ({
+      scheduleId,
+      dayId,
+      shiftId,
+      boundaryTimes,
+      expectedScheduleRevision,
+      expectedDayRevision
+    }) => {
+      useAuthorizationStore().requirePermission('can_manage_schedule')
+      const restaurantId = await getRestaurantId()
+      if (!restaurantId) {
+        throw new Error('Nie udało się rozpoznać restauracji.')
+      }
+      if (!scheduleId || !dayId || !shiftId) {
+        throw new Error('Brak danych wakatu do podziału.')
+      }
+
+      const scheduleRef = doc(db, 'users', restaurantId, 'grafiki', scheduleId)
+      const dayRef = doc(
+        db,
+        'users',
+        restaurantId,
+        'grafik_dni',
+        getScheduleDayDocumentId(dayId)
+      )
+
+      const result = await runTransaction(db, async transaction => {
+        const daySnapshot = await transaction.get(dayRef)
+        const scheduleSnapshot = await transaction.get(scheduleRef)
+        if (!daySnapshot.exists()) throw new Error('Nie znaleziono dnia grafiku.')
+        if (!scheduleSnapshot.exists()) throw new Error('Nie znaleziono nagłówka grafiku.')
+
+        const dayData = daySnapshot.data()
+        const scheduleData = scheduleSnapshot.data()
+        assertScheduleDayBelongsToSchedule(dayData, scheduleId)
+        assertShiftSplitRevision({
+          schedule: scheduleData,
+          day: dayData,
+          expectedScheduleRevision,
+          expectedDayRevision
+        })
+
+        const workingShifts = Array.isArray(dayData.workingShifts)
+          ? dayData.workingShifts
+          : []
+        const shiftIndex = workingShifts.findIndex(shift => shift.id === shiftId)
+        if (shiftIndex === -1) throw new Error('Nie znaleziono wybranego wakatu.')
+
+        const segments = splitRegularVacancy({
+          shift: workingShifts[shiftIndex],
+          boundaryTimes
+        })
+        const nextShifts = [
+          ...workingShifts.slice(0, shiftIndex),
+          ...segments,
+          ...workingShifts.slice(shiftIndex + 1)
+        ]
+        const previousCounters = getWorkingShiftCounters(workingShifts)
+        const nextCounters = getWorkingShiftCounters(nextShifts)
+        const employeeIds = [...new Set(
+          nextShifts.map(shift => shift.employeeId).filter(Boolean)
+        )]
+        const publicationState = getWorkingEditPublicationState({
+          day: dayData,
+          schedule: scheduleData,
+          nextWorkingShifts: nextShifts,
+          knownDays: currentDays.value
+        })
+        const nextDay = {
+          ...dayData,
+          id: daySnapshot.id,
+          workingShifts: nextShifts,
+          employeeIds,
+          workingRevision: (Number(dayData.workingRevision) || 0) + 1,
+          hasUnpublishedChanges: publicationState.dayHasUnpublishedChanges
+        }
+        const nextSchedule = {
+          ...scheduleData,
+          id: scheduleSnapshot.id,
+          assignedCount: Math.max(0,
+            (Number(scheduleData.assignedCount) || 0) +
+            nextCounters.assignedCount - previousCounters.assignedCount
+          ),
+          unfilledCount: Math.max(0,
+            (Number(scheduleData.unfilledCount) || 0) +
+            nextCounters.unfilledCount - previousCounters.unfilledCount
+          ),
+          workingRevision: (Number(scheduleData.workingRevision) || 0) + 1,
+          hasUnpublishedChanges: publicationState.scheduleHasUnpublishedChanges,
+          unpublishedChangedDayIds: publicationState.unpublishedChangedDayIds
+        }
+
+        transaction.update(dayRef, {
+          workingShifts: nextShifts,
+          employeeIds,
+          workingRevision: nextDay.workingRevision,
+          hasUnpublishedChanges: nextDay.hasUnpublishedChanges,
+          updatedAt: serverTimestamp()
+        })
+        transaction.update(scheduleRef, {
+          assignedCount: nextSchedule.assignedCount,
+          unfilledCount: nextSchedule.unfilledCount,
+          workingRevision: nextSchedule.workingRevision,
+          hasUnpublishedChanges: nextSchedule.hasUnpublishedChanges,
+          unpublishedChangedDayIds: nextSchedule.unpublishedChangedDayIds,
+          updatedAt: serverTimestamp()
+        })
+        return { day: nextDay, schedule: nextSchedule, segments }
+      })
+
+      const dayIndex = currentDays.value.findIndex(day => day.id === result.day.id)
+      if (dayIndex !== -1) currentDays.value[dayIndex] = result.day
+      if (currentSchedule.value?.id === result.schedule.id) {
+        currentSchedule.value = result.schedule
+      }
       return result
     }
 
@@ -2795,6 +2916,7 @@ export const useScheduleDraftsStore = defineStore(
       unpublishSchedule,
       fetchPlanningContext,
       updateWorkingShift,
+      splitWorkingShift,
       addExtraShift,
       removeExtraShift,
       applyGeneratorProposal,

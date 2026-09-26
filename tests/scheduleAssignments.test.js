@@ -4,16 +4,20 @@ import {
   ASSIGNMENT_SOURCES,
   SHIFT_ORIGINS,
   assignShiftManually,
+  assertShiftSplitRevision,
   canGeneratorModifyShift,
   clearRegularVacancyAssignment,
   createEmptyRegularVacancy,
   createManualExtraShift,
+  getShiftRequirementId,
+  getWorkingRequirementSummaries,
   getWorkingShiftCounters,
   isAutomaticAssignment,
   isEmptyRegularVacancy,
   isExtraShift,
   isManualAssignment,
-  replaceShiftWarnings
+  replaceShiftWarnings,
+  splitRegularVacancy
 } from '../src/utils/scheduleAssignments.js'
 import { getEmploymentRuleWarnings } from '../src/utils/employmentRules.js'
 
@@ -234,8 +238,113 @@ test('liczniki oddzielają wakaty od zmian dodatkowych', () => {
     })
   ]
   assert.deepEqual(getWorkingShiftCounters(shifts), {
+    vacanciesCount: 3,
     assignedCount: 2,
+    partiallyAssignedCount: 0,
     unfilledCount: 1,
     extraShiftsCount: 1
   })
+})
+
+test('podział tworzy ciągłe części jednego wymagania bez podwójnego liczenia', () => {
+  const source = vacancy({ id: 'cook-slot', from: '09:00', to: '22:00' })
+  const segments = splitRegularVacancy({
+    shift: source,
+    boundaryTimes: ['16:00']
+  })
+
+  assert.deepEqual(segments.map(segment => ({
+    id: segment.id,
+    requirementId: getShiftRequirementId(segment),
+    from: segment.from,
+    to: segment.to,
+    segmentIndex: segment.segmentIndex,
+    segmentCount: segment.segmentCount
+  })), [
+    {
+      id: 'cook-slot__segment_1', requirementId: 'cook-slot',
+      from: '09:00', to: '16:00', segmentIndex: 1, segmentCount: 2
+    },
+    {
+      id: 'cook-slot__segment_2', requirementId: 'cook-slot',
+      from: '16:00', to: '22:00', segmentIndex: 2, segmentCount: 2
+    }
+  ])
+  assert.deepEqual(getWorkingShiftCounters(segments), {
+    vacanciesCount: 1,
+    assignedCount: 0,
+    partiallyAssignedCount: 0,
+    unfilledCount: 1,
+    extraShiftsCount: 0
+  })
+})
+
+test('jedna obsadzona część daje częściową obsadę i liczbę brakujących godzin', () => {
+  const segments = splitRegularVacancy({
+    shift: vacancy({ id: 'cook-slot', from: '09:00', to: '22:00' }),
+    boundaryTimes: ['16:00']
+  })
+  segments[0] = assignShiftManually(segments[0], {
+    employeeId: 'employee-1',
+    employeeNameSnapshot: 'Jan Kowalski'
+  })
+
+  const [requirement] = getWorkingRequirementSummaries(segments)
+  assert.equal(requirement.status, 'partial')
+  assert.equal(requirement.missingMinutes, 6 * 60)
+  assert.equal(getWorkingShiftCounters(segments).unfilledCount, 1)
+})
+
+test('pierwszy etap nie dzieli wakatu z istniejącą obsadą ani ponownie podzielonego', () => {
+  assert.throws(() => splitRegularVacancy({
+    shift: assignShiftManually(vacancy({ id: 'filled' }), {
+      employeeId: 'employee-1',
+      employeeNameSnapshot: 'Jan Kowalski'
+    }),
+    boundaryTimes: ['12:00']
+  }), /Najpierw usuń obsadę/)
+  const [segment] = splitRegularVacancy({
+    shift: vacancy({ id: 'split', from: '09:00', to: '17:00' }),
+    boundaryTimes: ['13:00']
+  })
+  assert.throws(() => splitRegularVacancy({
+    shift: segment,
+    boundaryTimes: ['11:00']
+  }), /już podzielony/)
+})
+
+test('podział zmiany przechodzącej przez północ zachowuje ciągłość', () => {
+  const segments = splitRegularVacancy({
+    shift: vacancy({ id: 'night-slot', from: '20:00', to: '00:00' }),
+    boundaryTimes: ['22:00']
+  })
+  assert.deepEqual(segments.map(segment => [segment.from, segment.to]), [
+    ['20:00', '22:00'],
+    ['22:00', '00:00']
+  ])
+  assert.throws(() => splitRegularVacancy({
+    shift: vacancy({ id: 'invalid-slot', from: '20:00', to: '00:00' }),
+    boundaryTimes: ['20:00']
+  }), /dodatnią długość/)
+})
+
+test('podział odrzuca nieaktualną rewizję nagłówka lub dnia', () => {
+  assert.equal(assertShiftSplitRevision({
+    schedule: { workingRevision: 4 },
+    day: { workingRevision: 2 },
+    expectedScheduleRevision: 4,
+    expectedDayRevision: 2
+  }), true)
+  assert.throws(() => assertShiftSplitRevision({
+    schedule: { workingRevision: 5 },
+    day: { workingRevision: 2 },
+    expectedScheduleRevision: 4,
+    expectedDayRevision: 2
+  }), /Grafik zmienił się/)
+  assert.throws(() => assertShiftSplitRevision({
+    schedule: { workingRevision: 4 },
+    day: { workingRevision: 3 },
+    expectedScheduleRevision: 4,
+    expectedDayRevision: 2
+  }), /Grafik zmienił się/)
 })

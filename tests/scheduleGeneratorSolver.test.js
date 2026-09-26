@@ -510,6 +510,44 @@ test('przydział MANUAL pozostaje chroniony i niezmieniony', () => {
   })
 })
 
+test('generator zachowuje ręcznie obsadzoną część i traktuje wolną część jako wakat', () => {
+  const relation = {
+    requirementId: 'split-shift',
+    requirementFrom: '09:00',
+    requirementTo: '22:00',
+    segmentCount: 2
+  }
+  const input = solverInput({
+    days: [day('2026-09-07', [
+      vacancy('split-shift__segment_1', 'cook', {
+        ...relation,
+        segmentIndex: 1,
+        from: '09:00',
+        to: '16:00',
+        employeeId: 'manual-worker',
+        employeeNameSnapshot: 'Pracownik ręczny',
+        assignmentSource: ASSIGNMENT_SOURCES.MANUAL
+      }),
+      vacancy('split-shift__segment_2', 'cook', {
+        ...relation,
+        segmentIndex: 2,
+        from: '16:00',
+        to: '22:00'
+      })
+    ])],
+    employees: [
+      employee('manual-worker', [positionAssignment('cook', 5)]),
+      employee('auto-worker', [positionAssignment('cook', 5)])
+    ]
+  })
+
+  const result = generateScheduleProposal(input)
+  assert.equal(result.protectedAssignments.length, 1)
+  assert.equal(result.protectedAssignments[0].shiftId, 'split-shift__segment_1')
+  assert.equal(result.assignments.length, 1)
+  assert.equal(result.assignments[0].shiftId, 'split-shift__segment_2')
+})
+
 test('istniejące AUTO zostaje usunięte i przeliczone', () => {
   const input = solverInput({
     days: [day('2026-09-07', [vacancy('auto-shift', 'cook', {

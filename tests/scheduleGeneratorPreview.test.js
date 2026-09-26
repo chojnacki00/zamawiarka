@@ -405,12 +405,32 @@ test('status wakatu ma tekst oraz czerwony, żółty lub zielony wariant', () =>
 
   assert.deepEqual(getScheduleDayVacancySummary({
     workingShifts: [
-      { employeeId: null },
-      { employeeId: 'e1', warnings: ['Uwaga'] },
-      { employeeId: 'e2', warnings: [] },
-      { employeeId: 'e3', origin: 'MANUAL_EXTRA', warnings: [] }
+      { id: 'empty', from: '09:00', to: '17:00', employeeId: null },
+      { id: 'warning', from: '09:00', to: '17:00', employeeId: 'e1', warnings: ['Uwaga'] },
+      { id: 'filled', from: '09:00', to: '17:00', employeeId: 'e2', warnings: [] },
+      { id: 'extra', from: '09:00', to: '17:00', employeeId: 'e3', origin: 'MANUAL_EXTRA', warnings: [] }
     ]
-  }), { unfilled: 1, warning: 1, filled: 1 })
+  }), { unfilled: 1, partial: 0, warning: 1, filled: 1 })
+})
+
+test('podzielony wakat ma jeden status częściowy i nie podwaja liczników', () => {
+  const workingShifts = [
+    {
+      id: 'slot__segment_1', requirementId: 'slot', segmentIndex: 1,
+      segmentCount: 2, from: '09:00', to: '16:00', employeeId: 'e1', warnings: []
+    },
+    {
+      id: 'slot__segment_2', requirementId: 'slot', segmentIndex: 2,
+      segmentCount: 2, from: '16:00', to: '22:00', employeeId: null, warnings: []
+    }
+  ]
+  assert.match(
+    getScheduleVacancyStatus(workingShifts[1], workingShifts).label,
+    /Częściowo obsadzony.*6 godz\./
+  )
+  assert.deepEqual(getScheduleDayVacancySummary({ workingShifts }), {
+    unfilled: 1, partial: 1, warning: 0, filled: 0
+  })
 })
 
 test('odmienia liczbę ostrzeżeń po polsku', () => {
