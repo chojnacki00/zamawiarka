@@ -262,6 +262,161 @@ test('wszechstronny Sebastian jest używany tam, gdzie zwiększa pełną obsadę
   assert.equal(assignmentFor(result, 'pizza-shift').employeeId, 'sebastian')
 })
 
+test('końcowa korekta częściowej propozycji nie pozostawia słabszej zamiany stanowisk po przycięciu wyszukiwania', () => {
+  const base = createGeneratorInputFixture()
+  const positions = ['a', 'b', 'c', 'd']
+  const competencies = [
+    [5, 5, 5],
+    [5, 3, 3],
+    [5, 3, 4]
+  ]
+  const input = solverInput({
+    days: [day('2026-10-06', positions.map(positionId => (
+      vacancy(positionId, positionId)
+    )))],
+    employees: competencies.map((stars, employeeIndex) => employee(
+      `employee-${employeeIndex}`,
+      stars.map((competencyStars, positionIndex) => positionAssignment(
+        positions[positionIndex],
+        competencyStars
+      ))
+    )),
+    positions: positions.map(id => ({ id, name: id, active: true })),
+    generatorSettings: {
+      ...base.generatorSettings,
+      profileRules: allProfileRules('off'),
+      competenceStars: { enabled: true, minimumAutomaticStars: 2 }
+    },
+    engine: { beamWidth: 1, maxNodes: 1000 }
+  })
+
+  const result = generateScheduleProposal(input)
+
+  assert.deepEqual(result.assignments.map(item => [
+    item.shiftId,
+    item.employeeId,
+    item.competencyStars
+  ]), [
+    ['a', 'employee-1', 5],
+    ['b', 'employee-0', 5],
+    ['c', 'employee-2', 4]
+  ])
+  assert.equal(result.unfilled[0].shiftId, 'd')
+  assert.equal(result.diagnostics.tieBreakTrace[0].competencyTotal, 14)
+  assert.equal(result.diagnostics.localRoleSwapImprovements, 1)
+})
+
+test('wtorkowa zamiana Marzeny i Violi przechodzi twarde reguły i wybiera 5★ oraz 3★', () => {
+  const base = createGeneratorInputFixture()
+  const rules = {
+    targetHours: { applies: true, amount: 40, unit: 'week' },
+    targetTolerance: { applies: false, minusHours: 0, plusHours: 0 },
+    maximumDailyHours: { applies: true, hours: 14 },
+    maximumWeeklyHours: { applies: true, hours: 48 },
+    minimumRest: { applies: true, hours: 11 },
+    minimumWeeklyRest: { applies: true, hours: 35 },
+    maximumConsecutiveDays: { applies: true, days: 6 },
+    weekendRotation: { applies: false },
+    breaks: []
+  }
+  const fixed = (id, positionId, employeeId, from, to) => vacancy(
+    id,
+    positionId,
+    {
+      from,
+      to,
+      employeeId,
+      employeeNameSnapshot: employeeId,
+      assignmentSource: ASSIGNMENT_SOURCES.MANUAL
+    }
+  )
+  const input = createGeneratorInputFixture({
+    schedule: {
+      id: 'week-2026-10-05',
+      dateFrom: '2026-10-05',
+      dateTo: '2026-10-11',
+      workingRevision: 1
+    },
+    days: [
+      day('2026-10-05', [fixed('viola-mon', 'leader', 'viola', '09:00', '22:00')]),
+      day('2026-10-06', [
+        vacancy('leader-tue', 'leader', { from: '09:00', to: '22:00' }),
+        vacancy('waiter-tue', 'waiter', { from: '10:00', to: '22:00' })
+      ]),
+      day('2026-10-07', [
+        fixed('marzena-wed', 'cook', 'marzena', '09:00', '22:00'),
+        fixed('viola-wed', 'leader', 'viola', '09:00', '22:00')
+      ]),
+      day('2026-10-08', []),
+      day('2026-10-09', [
+        fixed('marzena-fri', 'cook', 'marzena', '10:00', '22:00'),
+        fixed('viola-fri', 'leader', 'viola', '12:00', '20:00')
+      ]),
+      day('2026-10-10', [
+        fixed('marzena-sat', 'cook', 'marzena', '10:00', '19:00')
+      ]),
+      day('2026-10-11', [])
+    ],
+    employees: [
+      employee('marzena', [
+        positionAssignment('leader', 5),
+        positionAssignment('waiter', 2),
+        positionAssignment('cook', 5)
+      ], { employmentProfileId: 'profile', effectiveEmploymentRules: rules }),
+      employee('viola', [
+        positionAssignment('leader', 5),
+        positionAssignment('waiter', 3)
+      ], { employmentProfileId: 'profile', effectiveEmploymentRules: rules })
+    ],
+    positions: [
+      { id: 'leader', name: 'Prowadzący zmianę', active: true },
+      { id: 'waiter', name: 'Kelner', active: true },
+      { id: 'cook', name: 'Kucharz', active: true }
+    ],
+    availabilityByDate: {
+      '2026-10-05': { marzena: { type: 'unavailable', source: 'employee' } },
+      '2026-10-08': { viola: { type: 'unavailable', source: 'employee' } }
+    },
+    generatorSettings: {
+      ...base.generatorSettings,
+      profileRules: {
+        targetHours: { mode: 'suggestion' },
+        maximumDailyHours: { mode: 'hard' },
+        maximumWeeklyHours: { mode: 'hard' },
+        minimumRest: { mode: 'hard' },
+        minimumWeeklyRest: { mode: 'hard' },
+        maximumConsecutiveDays: { mode: 'hard' },
+        weekendRotation: { mode: 'off' },
+        breaks: { mode: 'off' }
+      },
+      competenceStars: { enabled: true, minimumAutomaticStars: 2 }
+    },
+    history: {
+      isContinuous: true,
+      dateFrom: '2026-09-28',
+      dateTo: '2026-10-04',
+      days: [day('2026-10-04', [
+        fixed('marzena-sun-history', 'cook', 'marzena', '10:00', '22:00')
+      ])]
+    }
+  })
+
+  const result = generateScheduleProposal(input)
+
+  assert.equal(assignmentFor(result, 'leader-tue').employeeId, 'marzena')
+  assert.equal(assignmentFor(result, 'waiter-tue').employeeId, 'viola')
+  assert.equal(assignmentFor(result, 'leader-tue').competencyStars, 5)
+  assert.equal(assignmentFor(result, 'waiter-tue').competencyStars, 3)
+  assert.deepEqual(Object.fromEntries(result.employeeSummaries.map(summary => [
+    summary.employeeId,
+    summary.targetPeriods.find(period => (
+      period.dateFrom === '2026-10-05'
+    ))?.assignedHours
+  ])), { marzena: 47, viola: 46 })
+  assert.equal(result.unfilled.length, 0)
+  assert.equal(result.diagnostics.tieBreakTrace[0].competencyTotal, 8)
+})
+
 test('dostępny kandydat 3★ wygrywa z kandydatem 5★ proszącym o wolne', () => {
   const input = solverInput({
     employees: [

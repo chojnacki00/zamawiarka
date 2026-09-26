@@ -246,9 +246,10 @@
         </h3>
 
         <p class="schedule-create-description">
-          To jest kontrola możliwości obsady. Na tym etapie żaden
-          pracownik nie jest jeszcze przypisywany i grafik nie jest
-          zapisywany.
+          To jest kontrola możliwości obsady poszczególnych dni. Na tym
+          etapie żaden pracownik nie jest jeszcze przypisywany i grafik nie
+          jest zapisywany. Pełny grafik może nadal zawierać braki po
+          uwzględnieniu limitów godzin, odpoczynków i pozostałych zasad.
         </p>
 
         <div class="schedule-generator-summary-grid">

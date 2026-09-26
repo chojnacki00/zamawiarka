@@ -11,6 +11,7 @@ import {
   buildScheduleGeneratorPreviewInput,
   buildScheduleGeneratorPreviewModel,
   buildScheduleGeneratorWorkspaceDays,
+  getCandidateFailureMessage,
   getGeneratorTargetLabel,
   getScheduleDayVacancySummary,
   getScheduleVacancyStatus,
@@ -61,6 +62,26 @@ const previewHarness = {
 
 const renderPreview = ({ activeSection = 'unfilled', model }) => renderToString(
   createSSRApp(previewHarness, { activeSection, model })
+)
+
+const previewBarSource = fs.readFileSync(
+  'src/components/grafik/ScheduleGeneratorPreviewBar.vue',
+  'utf8'
+)
+const previewBarTemplate = previewBarSource
+  .split('<template>')[1]
+  .split('</template>')[0]
+const previewBarHarness = {
+  props: {
+    summary: { type: Object, required: true },
+    warningsLabel: { type: String, required: true },
+    showPublicationNotice: { type: Boolean, default: false }
+  },
+  emits: ['select'],
+  render: compile(previewBarTemplate)
+}
+const renderPreviewBar = props => renderToString(
+  createSSRApp(previewBarHarness, props)
 )
 
 const renderedPreviewModel = (overrides = {}) => ({
@@ -592,6 +613,144 @@ test('wynik częściowy po limicie jest podglądem, a nie błędem', () => {
   assert.equal(model.unfilled[0].explanation, 'Osiągnięto limit wyszukiwania.')
 })
 
+test('brak obsady pokazuje faktyczne odmowy kandydatów bez twierdzenia o wszystkich układach', async () => {
+  const input = buildScheduleGeneratorPreviewInput({
+    schedule: schedule(), days: days(), planningContext: planningContext()
+  })
+  const model = buildScheduleGeneratorPreviewModel({
+    input,
+    result: {
+      assignments: [],
+      protectedAssignments: [],
+      unfilled: [{
+        date: '2026-09-20',
+        shiftId: 'automatic',
+        positionId: 'position-1',
+        from: '09:00',
+        to: '17:00',
+        reasonCode: 'NO_ELIGIBLE_CANDIDATE',
+        hardRuleFailures: [
+          { employeeId: 'employee-1', code: 'AVAILABILITY_UNAVAILABLE', message: 'Pracownik nie może pracować.' },
+          { employeeId: 'employee-2', code: 'MAXIMUM_WEEKLY_HOURS', message: 'Przekroczony limit tygodniowy.' }
+        ]
+      }],
+      warnings: [],
+      limitations: [],
+      employeeSummaries: [],
+      diagnostics: {}
+    }
+  })
+  const html = await renderPreview({ activeSection: 'unfilled', model })
+
+  assert.match(model.unfilled[0].explanation, /W obecnej propozycji/)
+  assert.deepEqual(model.unfilled[0].candidateFailures.map(item => ({
+    employeeName: item.employeeName,
+    reasons: item.reasons
+  })), [
+    { employeeName: 'Anna Testowy', reasons: ['Przydział byłby poza zadeklarowaną dyspozycyjnością.'] },
+    { employeeName: 'Jan Testowy', reasons: ['Limit tygodniowy zostałby przekroczony.'] }
+  ])
+  assert.match(html, /Dlaczego pracownicy z kompetencją nie pasują do obecnej propozycji/)
+  assert.match(html, /Anna Testowy/)
+  assert.match(html, /Limit tygodniowy zostałby przekroczony/)
+  assert.doesNotMatch(html, /żaden inny układ/)
+  assert.doesNotMatch(html, /class="detail-card missing missing-vacancy" open/)
+})
+
+test('przyczyny braku opisują hipotetyczny przydział na podstawie obliczonych wartości', () => {
+  assert.equal(getCandidateFailureMessage({
+    code: 'MAXIMUM_WEEKLY_HOURS',
+    message: 'Przekroczony limit tygodniowy: 51 h zamiast 43.2 h.'
+  }), 'Limit tygodniowy zostałby przekroczony: 51 h przy maksimum 43,2 h.')
+  assert.equal(getCandidateFailureMessage({
+    code: 'MINIMUM_REST',
+    message: 'Odpoczynek między zmianami wynosi 11 h zamiast co najmniej 20 h.'
+  }), 'Przerwa między zmianami wyniosłaby 11 h przy wymaganych 20 h.')
+  assert.equal(getCandidateFailureMessage({
+    code: 'SHIFT_OVERLAP',
+    message: 'Pracownik ma już zmianę nakładającą się godzinowo.'
+  }), 'Zmiana nakładałaby się na inną zmianę.')
+})
+
+test('lista wielu braków jest zwinięta i oddziela osoby bez kompetencji', async () => {
+  const input = buildScheduleGeneratorPreviewInput({
+    schedule: schedule(), days: days(), planningContext: planningContext()
+  })
+  const model = buildScheduleGeneratorPreviewModel({
+    input,
+    result: {
+      assignments: [],
+      protectedAssignments: [],
+      unfilled: [
+        {
+          date: '2026-09-20', shiftId: 'shift-1', positionId: 'position-1',
+          from: '09:00', to: '17:00', reasonCode: 'NO_ELIGIBLE_CANDIDATE',
+          hardRuleFailures: [
+            {
+              employeeId: 'employee-1', code: 'MAXIMUM_WEEKLY_HOURS',
+              message: 'Przekroczony limit tygodniowy: 51 h zamiast 48 h.'
+            },
+            {
+              employeeId: 'employee-2', code: 'POSITION_COMPETENCY_MISSING',
+              message: 'Pracownik nie ma kompetencji na tym stanowisku.'
+            }
+          ]
+        },
+        {
+          date: '2026-09-20', shiftId: 'shift-2', positionId: 'position-1',
+          from: '17:00', to: '22:00', reasonCode: 'NO_ELIGIBLE_CANDIDATE',
+          hardRuleFailures: []
+        }
+      ],
+      warnings: [], limitations: [], employeeSummaries: [], diagnostics: {}
+    }
+  })
+  const html = await renderPreview({ activeSection: 'unfilled', model })
+
+  assert.equal(model.unfilled[0].candidateFailures[0].employeeName, 'Anna Testowy')
+  assert.equal(model.unfilled[0].candidateTechnicalFailures[0].employeeName, 'Jan Testowy')
+  assert.match(html, /2026-09-20 — Kucharz/)
+  assert.match(html, /09:00–17:00/)
+  assert.match(html, /Limit tygodniowy zostałby przekroczony: 51 h przy maksimum 48 h/)
+  assert.match(html, /Osoby bez kompetencji na tym stanowisku/)
+  assert.doesNotMatch(html, /class="detail-card missing missing-vacancy" open/)
+})
+
+test('pasek podglądu renderuje nieklikalne liczniki i trzy właściwe akcje raportu', async () => {
+  const html = await renderPreviewBar({
+    summary: {
+      vacancies: 44,
+      assigned: 43,
+      unfilled: 1,
+      manual: 0,
+      automatic: 43,
+      warnings: 2,
+      searchLimitReached: true
+    },
+    warningsLabel: '2 ostrzeżenia',
+    showPublicationNotice: true
+  })
+
+  assert.match(html, /<div><b>44<\/b><span>Wakaty<\/span><\/div>/)
+  assert.match(html, /<div><b>43<\/b><span>Obsadzono<\/span><\/div>/)
+  assert.match(html, /<div><b>1<\/b><span>Braki<\/span><\/div>/)
+  assert.match(html, /<div><b>0<\/b><span>Ręczne<\/span><\/div>/)
+  assert.match(html, /<div><b>43<\/b><span>Automatyczne<\/span><\/div>/)
+  assert.equal((html.match(/<button/g) || []).length, 3)
+  assert.match(html, /<button type="button">Braki<\/button>/)
+  assert.match(html, /Ostrzeżenia <span>\(2 ostrzeżenia\)<\/span>/)
+  assert.match(html, /<button type="button">Godziny pracowników<\/button>/)
+  assert.doesNotMatch(html, /Limit wyszukiwania/)
+  assert.doesNotMatch(html, /<button[^>]*><b>44<\/b>/)
+})
+
+test('kontrola obsady przed utworzeniem wyjaśnia ograniczony zakres sprawdzenia', () => {
+  const view = fs.readFileSync('src/views/grafik/GrafikTworzenieView.vue', 'utf8')
+  assert.match(view, /kontrola możliwości obsady poszczególnych dni/)
+  assert.match(view, /Pełny grafik może nadal zawierać braki/)
+  assert.match(view, /limitów godzin, odpoczynków i pozostałych zasad/)
+})
+
 class FakeWorker {
   constructor() {
     this.messages = []
@@ -655,7 +814,8 @@ test('edytor i podgląd używają jednego pełnozakresowego obszaru roboczego', 
   assert.match(view, /Zwiń listę wakatów/)
   assert.match(view, /@click="!isGeneratorPreview && openShift\(day, shift\)"/)
   assert.match(view, /v-if="!isGeneratorPreview && shouldShowQuickAdd/)
-  assert.match(view, /Podgląd propozycji — zmiany nie są zapisane/)
+  assert.match(view, /<ScheduleGeneratorPreviewBar/)
+  assert.match(previewBarSource, /Podgląd propozycji — zmiany nie są zapisane/)
   assert.match(view, /Wróć bez zmian/)
   assert.match(view, /previewScrollPosition/)
   assert.match(view, /generatorPreviewModel\.value\?\.workspaceDays \|\| days\.value/)

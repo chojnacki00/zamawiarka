@@ -69,21 +69,13 @@
             <div><strong>{{ schedule.extraShiftsCount || 0 }}</strong><span>Dodatkowych</span></div>
           </div>
 
-          <div v-if="isGeneratorPreview" class="generator-preview-bar">
-            <div class="preview-bar-heading">
-              <strong>Podgląd propozycji — zmiany nie są zapisane</strong>
-              <span v-if="schedule.publicationStatus !== PUBLICATION_STATUSES.UNPUBLISHED">Analizujesz wersję roboczą. Grafik widoczny dla pracowników pozostaje bez zmian.</span>
-            </div>
-            <div class="preview-bar-stats">
-              <button type="button" @click="openPreviewDetails('unfilled')"><b>{{ generatorPreviewModel.summary.vacancies }}</b><span>Wakaty</span></button>
-              <button type="button" @click="openPreviewDetails('unfilled')"><b>{{ generatorPreviewModel.summary.assigned }}</b><span>Obsadzono</span></button>
-              <button type="button" @click="openPreviewDetails('unfilled')"><b>{{ generatorPreviewModel.summary.unfilled }}</b><span>Braki</span></button>
-              <button type="button" @click="openPreviewDetails('employees')"><b>{{ generatorPreviewModel.summary.manual }}</b><span>Ręczne</span></button>
-              <button type="button" @click="openPreviewDetails('employees')"><b>{{ generatorPreviewModel.summary.automatic }}</b><span>Automatyczne</span></button>
-              <button type="button" @click="openPreviewDetails('warnings')"><b>{{ warningsLabel }}</b></button>
-              <span v-if="generatorPreviewModel.summary.searchLimitReached" class="search-limit-label">Limit wyszukiwania</span>
-            </div>
-          </div>
+          <ScheduleGeneratorPreviewBar
+            v-if="isGeneratorPreview"
+            :summary="generatorPreviewModel.summary"
+            :warnings-label="warningsLabel"
+            :show-publication-notice="schedule.publicationStatus !== PUBLICATION_STATUSES.UNPUBLISHED"
+            @select="openPreviewDetails"
+          />
         </section>
 
         <section class="matrix-card">
@@ -776,6 +768,7 @@
 import { computed, nextTick, onBeforeUnmount, onMounted, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import ScheduleGeneratorPreview from '../../components/grafik/ScheduleGeneratorPreview.vue'
+import ScheduleGeneratorPreviewBar from '../../components/grafik/ScheduleGeneratorPreviewBar.vue'
 import { useScheduleDraftsStore } from '../../stores/scheduleDraftsStore.js'
 import { useAuthorizationStore } from '../../stores/authorizationStore.js'
 import {
@@ -2620,65 +2613,6 @@ const formatDayMonth = key => {
   font-size: 10px;
 }
 
-.generator-preview-bar {
-  display: flex;
-  margin-top: 7px;
-  padding: 6px 8px;
-  border: 1px solid #c7d2fe;
-  border-radius: 10px;
-  align-items: center;
-  justify-content: space-between;
-  gap: 10px;
-  background: #eef2ff;
-}
-
-.preview-bar-heading {
-  display: flex;
-  min-width: 190px;
-  flex-direction: column;
-  gap: 1px;
-}
-
-.preview-bar-heading strong {
-  color: #312e81;
-  font-size: 11px;
-}
-
-.preview-bar-heading span {
-  color: #6366f1;
-  font-size: 9px;
-}
-
-.preview-bar-stats {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  justify-content: flex-end;
-  gap: 4px 10px;
-  color: #475569;
-  font-size: 10px;
-  font-weight: 750;
-}
-
-.preview-bar-stats button,
-.preview-bar-stats > span {
-  min-height: 26px;
-  padding: 3px 7px;
-  border: 1px solid #c7d2fe;
-  border-radius: 8px;
-  color: #3730a3;
-  background: #fff;
-  font: inherit;
-}
-
-.preview-bar-stats button {
-  cursor: pointer;
-}
-
-.preview-bar-stats button span {
-  margin-left: 3px;
-}
-
 .schedule-workspace-screen .matrix-card {
   display: flex;
   min-height: 0;
@@ -2853,14 +2787,12 @@ const formatDayMonth = key => {
     padding: 7px;
   }
 
-  .schedule-workspace-screen .heading-row,
-  .generator-preview-bar {
+  .schedule-workspace-screen .heading-row {
     align-items: stretch;
     flex-direction: column;
   }
 
-  .schedule-workspace-screen .header-actions,
-  .preview-bar-stats {
+  .schedule-workspace-screen .header-actions {
     justify-content: flex-start;
   }
 

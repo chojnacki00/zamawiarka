@@ -184,6 +184,99 @@ export const getGeneratorMessage = item => (
   )
 )
 
+const buildCandidateFailureSummary = ({ failures = [], employees }) => {
+  const grouped = new Map()
+  failures.forEach(failure => {
+    const employeeId = String(failure?.employeeId || '')
+    if (!employeeId) return
+    const current = grouped.get(employeeId) || {
+      employeeId,
+      employeeName: employees.get(employeeId) || 'Nieznany pracownik',
+      hasPositionCompetency: true,
+      reasons: []
+    }
+    if (failure.code === REASON_CODES.POSITION_COMPETENCY_MISSING) {
+      current.hasPositionCompetency = false
+    }
+    const reason = getCandidateFailureMessage(failure)
+    if (!current.reasons.includes(reason)) current.reasons.push(reason)
+    grouped.set(employeeId, current)
+  })
+  return [...grouped.values()].sort((first, second) => (
+    first.employeeName.localeCompare(second.employeeName, 'pl')
+  ))
+}
+
+const getMessageNumbers = message => (
+  [...String(message || '').matchAll(/\d+(?:[.,]\d+)?/g)]
+    .map(match => match[0].replace(',', '.'))
+)
+
+const getMessageHours = message => (
+  [...String(message || '').matchAll(/(\d+(?:[.,]\d+)?)\s*h/g)]
+    .map(match => match[1])
+)
+
+const formatPolishNumber = value => {
+  const number = Number(String(value ?? '').replace(',', '.'))
+  return Number.isFinite(number)
+    ? new Intl.NumberFormat('pl-PL', { maximumFractionDigits: 2 }).format(number)
+    : String(value || '')
+}
+
+export const getCandidateFailureMessage = failure => {
+  const message = getGeneratorMessage(failure)
+  const [value, limit] = [
+    REASON_CODES.MAXIMUM_CONSECUTIVE_DAYS,
+    REASON_CODES.WEEKEND_ROTATION
+  ].includes(failure?.code)
+    ? getMessageNumbers(message)
+    : getMessageHours(message)
+
+  switch (failure?.code) {
+    case REASON_CODES.EMPLOYEE_INACTIVE:
+      return 'Przydział nie byłby możliwy, ponieważ pracownik jest nieaktywny.'
+    case REASON_CODES.POSITION_COMPETENCY_MISSING:
+      return 'Nie ma kompetencji na tym stanowisku.'
+    case REASON_CODES.AVAILABILITY_UNAVAILABLE:
+      return 'Przydział byłby poza zadeklarowaną dyspozycyjnością.'
+    case REASON_CODES.AVAILABILITY_OUTSIDE_HOURS:
+      return 'Zmiana wykraczałaby poza zadeklarowane godziny dyspozycyjności.'
+    case REASON_CODES.SHIFT_OVERLAP:
+      return 'Zmiana nakładałaby się na inną zmianę.'
+    case REASON_CODES.MAXIMUM_DAILY_HOURS:
+      return value && limit
+        ? `Limit dzienny zostałby przekroczony: ${formatPolishNumber(value)} h przy maksimum ${formatPolishNumber(limit)} h.`
+        : 'Limit dzienny zostałby przekroczony.'
+    case REASON_CODES.MAXIMUM_WEEKLY_HOURS:
+      return value && limit
+        ? `Limit tygodniowy zostałby przekroczony: ${formatPolishNumber(value)} h przy maksimum ${formatPolishNumber(limit)} h.`
+        : 'Limit tygodniowy zostałby przekroczony.'
+    case REASON_CODES.TARGET_HOURS_UPPER_BOUND:
+      return value && limit
+        ? `Górna granica celu godzinowego zostałaby przekroczona: ${formatPolishNumber(value)} h przy maksimum ${formatPolishNumber(limit)} h.`
+        : 'Górna granica celu godzinowego zostałaby przekroczona.'
+    case REASON_CODES.MINIMUM_REST:
+      return value && limit
+        ? `Przerwa między zmianami wyniosłaby ${formatPolishNumber(value)} h przy wymaganych ${formatPolishNumber(limit)} h.`
+        : 'Przerwa między zmianami byłaby zbyt krótka.'
+    case REASON_CODES.MINIMUM_WEEKLY_REST:
+      return value && limit
+        ? `Najdłuższy odpoczynek tygodniowy wyniósłby ${formatPolishNumber(value)} h przy wymaganych ${formatPolishNumber(limit)} h.`
+        : 'Nie zostałby zachowany minimalny odpoczynek tygodniowy.'
+    case REASON_CODES.MAXIMUM_CONSECUTIVE_DAYS:
+      return value && limit
+        ? `Limit kolejnych dni pracy zostałby przekroczony: ${formatPolishNumber(value)} dni przy maksimum ${formatPolishNumber(limit)}.`
+        : 'Limit kolejnych dni pracy zostałby przekroczony.'
+    case REASON_CODES.WEEKEND_ROTATION:
+      return value && limit
+        ? `Limit kolejnych weekendów zostałby przekroczony: ${formatPolishNumber(value)} przy maksimum ${formatPolishNumber(limit)}.`
+        : 'Limit kolejnych weekendów zostałby przekroczony.'
+    default:
+      return message
+  }
+}
+
 export const getWarningsLabel = count => {
   const value = Math.max(0, Number(count) || 0)
   const lastTwo = value % 100
@@ -425,11 +518,25 @@ export const buildScheduleGeneratorPreviewModel = ({ input, result }) => {
         first.from.localeCompare(second.from) || first.id.localeCompare(second.id)
       ))
     })).filter(day => day.assignments.length),
-    unfilled: result.unfilled.map(item => ({
-      ...item,
-      positionName: positions.get(item.positionId) || 'Nieznane stanowisko',
-      explanation: getGeneratorMessage(item)
-    })),
+    unfilled: result.unfilled.map(item => {
+      const candidateFailures = buildCandidateFailureSummary({
+        failures: item.hardRuleFailures,
+        employees
+      })
+      return {
+        ...item,
+        positionName: positions.get(item.positionId) || 'Nieznane stanowisko',
+        explanation: item.reasonCode === SOLVER_REASON_CODES.NO_ELIGIBLE_CANDIDATE
+          ? 'W obecnej propozycji żaden pracownik nie spełnia wszystkich twardych warunków tego wakatu.'
+          : getGeneratorMessage(item),
+        candidateFailures: candidateFailures.filter(candidate => (
+          candidate.hasPositionCompetency
+        )),
+        candidateTechnicalFailures: candidateFailures.filter(candidate => (
+          !candidate.hasPositionCompetency
+        ))
+      }
+    }),
     warnings,
     employees: [
       ...orderedEmployeeIds
