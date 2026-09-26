@@ -20,7 +20,6 @@
           v-for="vacancy in model.unfilled"
           :key="`${vacancy.date}-${vacancy.shiftId}`"
           class="detail-card missing missing-vacancy"
-          :open="model.unfilled.length === 1"
         >
           <summary class="missing-vacancy-summary">
             <strong>{{ formatDate(vacancy.date) }} — {{ vacancy.positionName }}</strong>

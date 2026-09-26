@@ -214,8 +214,15 @@ const getMessageNumbers = message => (
 
 const getMessageHours = message => (
   [...String(message || '').matchAll(/(\d+(?:[.,]\d+)?)\s*h/g)]
-    .map(match => match[1].replace(',', '.'))
+    .map(match => match[1])
 )
+
+const formatPolishNumber = value => {
+  const number = Number(String(value ?? '').replace(',', '.'))
+  return Number.isFinite(number)
+    ? new Intl.NumberFormat('pl-PL', { maximumFractionDigits: 2 }).format(number)
+    : String(value || '')
+}
 
 export const getCandidateFailureMessage = failure => {
   const message = getGeneratorMessage(failure)
@@ -228,43 +235,43 @@ export const getCandidateFailureMessage = failure => {
 
   switch (failure?.code) {
     case REASON_CODES.EMPLOYEE_INACTIVE:
-      return 'Nie mógłby zostać przydzielony, ponieważ jest nieaktywny.'
+      return 'Przydział nie byłby możliwy, ponieważ pracownik jest nieaktywny.'
     case REASON_CODES.POSITION_COMPETENCY_MISSING:
       return 'Nie ma kompetencji na tym stanowisku.'
     case REASON_CODES.AVAILABILITY_UNAVAILABLE:
-      return 'Nie mógłby pracować — zaznaczył brak dyspozycyjności.'
+      return 'Przydział byłby poza zadeklarowaną dyspozycyjnością.'
     case REASON_CODES.AVAILABILITY_OUTSIDE_HOURS:
       return 'Zmiana wykraczałaby poza zadeklarowane godziny dyspozycyjności.'
     case REASON_CODES.SHIFT_OVERLAP:
-      return 'Miałby inną zmianę nakładającą się godzinowo.'
+      return 'Zmiana nakładałaby się na inną zmianę.'
     case REASON_CODES.MAXIMUM_DAILY_HOURS:
       return value && limit
-        ? `Przekroczyłby limit dzienny: ${value} h przy maksimum ${limit} h.`
-        : 'Przekroczyłby maksymalną liczbę godzin dziennie.'
+        ? `Limit dzienny zostałby przekroczony: ${formatPolishNumber(value)} h przy maksimum ${formatPolishNumber(limit)} h.`
+        : 'Limit dzienny zostałby przekroczony.'
     case REASON_CODES.MAXIMUM_WEEKLY_HOURS:
       return value && limit
-        ? `Przekroczyłby limit tygodniowy: ${value} h przy maksimum ${limit} h.`
-        : 'Przekroczyłby maksymalną liczbę godzin tygodniowo.'
+        ? `Limit tygodniowy zostałby przekroczony: ${formatPolishNumber(value)} h przy maksimum ${formatPolishNumber(limit)} h.`
+        : 'Limit tygodniowy zostałby przekroczony.'
     case REASON_CODES.TARGET_HOURS_UPPER_BOUND:
       return value && limit
-        ? `Przekroczyłby górną granicę celu godzinowego: ${value} h przy maksimum ${limit} h.`
-        : 'Przekroczyłby górną granicę celu godzinowego.'
+        ? `Górna granica celu godzinowego zostałaby przekroczona: ${formatPolishNumber(value)} h przy maksimum ${formatPolishNumber(limit)} h.`
+        : 'Górna granica celu godzinowego zostałaby przekroczona.'
     case REASON_CODES.MINIMUM_REST:
       return value && limit
-        ? `Przerwa wyniosłaby ${value} h, wymagane jest ${limit} h.`
+        ? `Przerwa między zmianami wyniosłaby ${formatPolishNumber(value)} h przy wymaganych ${formatPolishNumber(limit)} h.`
         : 'Przerwa między zmianami byłaby zbyt krótka.'
     case REASON_CODES.MINIMUM_WEEKLY_REST:
       return value && limit
-        ? `Najdłuższy odpoczynek tygodniowy wyniósłby ${value} h, wymagane jest ${limit} h.`
+        ? `Najdłuższy odpoczynek tygodniowy wyniósłby ${formatPolishNumber(value)} h przy wymaganych ${formatPolishNumber(limit)} h.`
         : 'Nie zostałby zachowany minimalny odpoczynek tygodniowy.'
     case REASON_CODES.MAXIMUM_CONSECUTIVE_DAYS:
       return value && limit
-        ? `Pracowałby ${value} kolejnych dni przy maksimum ${limit}.`
-        : 'Przekroczyłby limit kolejnych dni pracy.'
+        ? `Limit kolejnych dni pracy zostałby przekroczony: ${formatPolishNumber(value)} dni przy maksimum ${formatPolishNumber(limit)}.`
+        : 'Limit kolejnych dni pracy zostałby przekroczony.'
     case REASON_CODES.WEEKEND_ROTATION:
       return value && limit
-        ? `Pracowałby ${value} kolejnych weekendów przy maksimum ${limit}.`
-        : 'Przekroczyłby limit kolejnych weekendów.'
+        ? `Limit kolejnych weekendów zostałby przekroczony: ${formatPolishNumber(value)} przy maksimum ${formatPolishNumber(limit)}.`
+        : 'Limit kolejnych weekendów zostałby przekroczony.'
     default:
       return message
   }
