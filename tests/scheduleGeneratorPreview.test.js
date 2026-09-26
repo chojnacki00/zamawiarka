@@ -11,6 +11,7 @@ import {
   buildScheduleGeneratorPreviewInput,
   buildScheduleGeneratorPreviewModel,
   buildScheduleGeneratorWorkspaceDays,
+  getCandidateFailureMessage,
   getGeneratorTargetLabel,
   getScheduleDayVacancySummary,
   getScheduleVacancyStatus,
@@ -626,13 +627,68 @@ test('brak obsady pokazuje faktyczne odmowy kandydatów bez twierdzenia o wszyst
     employeeName: item.employeeName,
     reasons: item.reasons
   })), [
-    { employeeName: 'Anna Testowy', reasons: ['Pracownik nie może pracować.'] },
-    { employeeName: 'Jan Testowy', reasons: ['Przekroczony limit tygodniowy.'] }
+    { employeeName: 'Anna Testowy', reasons: ['Nie mógłby pracować — zaznaczył brak dyspozycyjności.'] },
+    { employeeName: 'Jan Testowy', reasons: ['Przekroczyłby maksymalną liczbę godzin tygodniowo.'] }
   ])
-  assert.match(html, /Dlaczego kandydaci nie pasują do obecnej propozycji/)
+  assert.match(html, /Dlaczego pracownicy z kompetencją nie pasują do obecnej propozycji/)
   assert.match(html, /Anna Testowy/)
-  assert.match(html, /Przekroczony limit tygodniowy/)
+  assert.match(html, /Przekroczyłby maksymalną liczbę godzin tygodniowo/)
   assert.doesNotMatch(html, /żaden inny układ/)
+})
+
+test('przyczyny braku opisują hipotetyczny przydział na podstawie obliczonych wartości', () => {
+  assert.equal(getCandidateFailureMessage({
+    code: 'MAXIMUM_WEEKLY_HOURS',
+    message: 'Przekroczony limit tygodniowy: 51 h zamiast 48 h.'
+  }), 'Przekroczyłby limit tygodniowy: 51 h przy maksimum 48 h.')
+  assert.equal(getCandidateFailureMessage({
+    code: 'MINIMUM_REST',
+    message: 'Odpoczynek między zmianami wynosi 11 h zamiast co najmniej 20 h.'
+  }), 'Przerwa wyniosłaby 11 h, wymagane jest 20 h.')
+})
+
+test('lista wielu braków jest zwinięta i oddziela osoby bez kompetencji', async () => {
+  const input = buildScheduleGeneratorPreviewInput({
+    schedule: schedule(), days: days(), planningContext: planningContext()
+  })
+  const model = buildScheduleGeneratorPreviewModel({
+    input,
+    result: {
+      assignments: [],
+      protectedAssignments: [],
+      unfilled: [
+        {
+          date: '2026-09-20', shiftId: 'shift-1', positionId: 'position-1',
+          from: '09:00', to: '17:00', reasonCode: 'NO_ELIGIBLE_CANDIDATE',
+          hardRuleFailures: [
+            {
+              employeeId: 'employee-1', code: 'MAXIMUM_WEEKLY_HOURS',
+              message: 'Przekroczony limit tygodniowy: 51 h zamiast 48 h.'
+            },
+            {
+              employeeId: 'employee-2', code: 'POSITION_COMPETENCY_MISSING',
+              message: 'Pracownik nie ma kompetencji na tym stanowisku.'
+            }
+          ]
+        },
+        {
+          date: '2026-09-20', shiftId: 'shift-2', positionId: 'position-1',
+          from: '17:00', to: '22:00', reasonCode: 'NO_ELIGIBLE_CANDIDATE',
+          hardRuleFailures: []
+        }
+      ],
+      warnings: [], limitations: [], employeeSummaries: [], diagnostics: {}
+    }
+  })
+  const html = await renderPreview({ activeSection: 'unfilled', model })
+
+  assert.equal(model.unfilled[0].candidateFailures[0].employeeName, 'Anna Testowy')
+  assert.equal(model.unfilled[0].candidateTechnicalFailures[0].employeeName, 'Jan Testowy')
+  assert.match(html, /2026-09-20 — Kucharz/)
+  assert.match(html, /09:00–17:00/)
+  assert.match(html, /Przekroczyłby limit tygodniowy: 51 h przy maksimum 48 h/)
+  assert.match(html, /Osoby bez kompetencji na tym stanowisku/)
+  assert.doesNotMatch(html, /class="detail-card missing missing-vacancy" open/)
 })
 
 test('kontrola obsady przed utworzeniem wyjaśnia ograniczony zakres sprawdzenia', () => {

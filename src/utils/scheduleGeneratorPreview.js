@@ -192,15 +192,82 @@ const buildCandidateFailureSummary = ({ failures = [], employees }) => {
     const current = grouped.get(employeeId) || {
       employeeId,
       employeeName: employees.get(employeeId) || 'Nieznany pracownik',
+      hasPositionCompetency: true,
       reasons: []
     }
-    const reason = getGeneratorMessage(failure)
+    if (failure.code === REASON_CODES.POSITION_COMPETENCY_MISSING) {
+      current.hasPositionCompetency = false
+    }
+    const reason = getCandidateFailureMessage(failure)
     if (!current.reasons.includes(reason)) current.reasons.push(reason)
     grouped.set(employeeId, current)
   })
   return [...grouped.values()].sort((first, second) => (
     first.employeeName.localeCompare(second.employeeName, 'pl')
   ))
+}
+
+const getMessageNumbers = message => (
+  [...String(message || '').matchAll(/\d+(?:[.,]\d+)?/g)]
+    .map(match => match[0].replace(',', '.'))
+)
+
+const getMessageHours = message => (
+  [...String(message || '').matchAll(/(\d+(?:[.,]\d+)?)\s*h/g)]
+    .map(match => match[1].replace(',', '.'))
+)
+
+export const getCandidateFailureMessage = failure => {
+  const message = getGeneratorMessage(failure)
+  const [value, limit] = [
+    REASON_CODES.MAXIMUM_CONSECUTIVE_DAYS,
+    REASON_CODES.WEEKEND_ROTATION
+  ].includes(failure?.code)
+    ? getMessageNumbers(message)
+    : getMessageHours(message)
+
+  switch (failure?.code) {
+    case REASON_CODES.EMPLOYEE_INACTIVE:
+      return 'Nie mógłby zostać przydzielony, ponieważ jest nieaktywny.'
+    case REASON_CODES.POSITION_COMPETENCY_MISSING:
+      return 'Nie ma kompetencji na tym stanowisku.'
+    case REASON_CODES.AVAILABILITY_UNAVAILABLE:
+      return 'Nie mógłby pracować — zaznaczył brak dyspozycyjności.'
+    case REASON_CODES.AVAILABILITY_OUTSIDE_HOURS:
+      return 'Zmiana wykraczałaby poza zadeklarowane godziny dyspozycyjności.'
+    case REASON_CODES.SHIFT_OVERLAP:
+      return 'Miałby inną zmianę nakładającą się godzinowo.'
+    case REASON_CODES.MAXIMUM_DAILY_HOURS:
+      return value && limit
+        ? `Przekroczyłby limit dzienny: ${value} h przy maksimum ${limit} h.`
+        : 'Przekroczyłby maksymalną liczbę godzin dziennie.'
+    case REASON_CODES.MAXIMUM_WEEKLY_HOURS:
+      return value && limit
+        ? `Przekroczyłby limit tygodniowy: ${value} h przy maksimum ${limit} h.`
+        : 'Przekroczyłby maksymalną liczbę godzin tygodniowo.'
+    case REASON_CODES.TARGET_HOURS_UPPER_BOUND:
+      return value && limit
+        ? `Przekroczyłby górną granicę celu godzinowego: ${value} h przy maksimum ${limit} h.`
+        : 'Przekroczyłby górną granicę celu godzinowego.'
+    case REASON_CODES.MINIMUM_REST:
+      return value && limit
+        ? `Przerwa wyniosłaby ${value} h, wymagane jest ${limit} h.`
+        : 'Przerwa między zmianami byłaby zbyt krótka.'
+    case REASON_CODES.MINIMUM_WEEKLY_REST:
+      return value && limit
+        ? `Najdłuższy odpoczynek tygodniowy wyniósłby ${value} h, wymagane jest ${limit} h.`
+        : 'Nie zostałby zachowany minimalny odpoczynek tygodniowy.'
+    case REASON_CODES.MAXIMUM_CONSECUTIVE_DAYS:
+      return value && limit
+        ? `Pracowałby ${value} kolejnych dni przy maksimum ${limit}.`
+        : 'Przekroczyłby limit kolejnych dni pracy.'
+    case REASON_CODES.WEEKEND_ROTATION:
+      return value && limit
+        ? `Pracowałby ${value} kolejnych weekendów przy maksimum ${limit}.`
+        : 'Przekroczyłby limit kolejnych weekendów.'
+    default:
+      return message
+  }
 }
 
 export const getWarningsLabel = count => {
@@ -444,17 +511,25 @@ export const buildScheduleGeneratorPreviewModel = ({ input, result }) => {
         first.from.localeCompare(second.from) || first.id.localeCompare(second.id)
       ))
     })).filter(day => day.assignments.length),
-    unfilled: result.unfilled.map(item => ({
-      ...item,
-      positionName: positions.get(item.positionId) || 'Nieznane stanowisko',
-      explanation: item.reasonCode === SOLVER_REASON_CODES.NO_ELIGIBLE_CANDIDATE
-        ? 'W obecnej propozycji żaden pracownik nie spełnia wszystkich twardych warunków tego wakatu.'
-        : getGeneratorMessage(item),
-      candidateFailures: buildCandidateFailureSummary({
+    unfilled: result.unfilled.map(item => {
+      const candidateFailures = buildCandidateFailureSummary({
         failures: item.hardRuleFailures,
         employees
       })
-    })),
+      return {
+        ...item,
+        positionName: positions.get(item.positionId) || 'Nieznane stanowisko',
+        explanation: item.reasonCode === SOLVER_REASON_CODES.NO_ELIGIBLE_CANDIDATE
+          ? 'W obecnej propozycji żaden pracownik nie spełnia wszystkich twardych warunków tego wakatu.'
+          : getGeneratorMessage(item),
+        candidateFailures: candidateFailures.filter(candidate => (
+          candidate.hasPositionCompetency
+        )),
+        candidateTechnicalFailures: candidateFailures.filter(candidate => (
+          !candidate.hasPositionCompetency
+        ))
+      }
+    }),
     warnings,
     employees: [
       ...orderedEmployeeIds

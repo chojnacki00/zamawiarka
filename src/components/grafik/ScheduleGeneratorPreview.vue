@@ -16,21 +16,44 @@
     <div class="details-scroll">
       <section v-if="activeSection === 'unfilled'">
         <div v-if="!model.unfilled.length" class="details-empty">Wszystkie wymagane wakaty zostały obsadzone.</div>
-        <article v-for="vacancy in model.unfilled" :key="`${vacancy.date}-${vacancy.shiftId}`" class="detail-card missing">
-          <strong>{{ formatDate(vacancy.date) }}, {{ vacancy.from }}–{{ vacancy.to }}</strong>
-          <span>{{ vacancy.positionName }}</span>
-          <p>{{ vacancy.explanation }}</p>
-          <div v-if="vacancy.candidateFailures?.length" class="candidate-failures">
-            <strong>Dlaczego kandydaci nie pasują do obecnej propozycji:</strong>
-            <ul>
-              <li v-for="candidate in vacancy.candidateFailures" :key="candidate.employeeId">
-                <b>{{ candidate.employeeName }}</b>
-                <span>{{ candidate.reasons.join(' ') }}</span>
-              </li>
-            </ul>
+        <details
+          v-for="vacancy in model.unfilled"
+          :key="`${vacancy.date}-${vacancy.shiftId}`"
+          class="detail-card missing missing-vacancy"
+          :open="model.unfilled.length === 1"
+        >
+          <summary class="missing-vacancy-summary">
+            <strong>{{ formatDate(vacancy.date) }} — {{ vacancy.positionName }}</strong>
+            <span>{{ vacancy.from }}–{{ vacancy.to }}</span>
+          </summary>
+          <div class="missing-vacancy-content">
+            <p>{{ vacancy.explanation }}</p>
+            <div v-if="vacancy.candidateFailures?.length" class="candidate-failures">
+              <strong>Dlaczego pracownicy z kompetencją nie pasują do obecnej propozycji:</strong>
+              <ul>
+                <li v-for="candidate in vacancy.candidateFailures" :key="candidate.employeeId">
+                  <b>{{ candidate.employeeName }}</b>
+                  <span>{{ candidate.reasons.join(' ') }}</span>
+                </li>
+              </ul>
+            </div>
+            <p v-else-if="vacancy.candidateTechnicalFailures?.length" class="no-qualified-candidates">
+              Żaden obecny pracownik nie ma kompetencji na tym stanowisku.
+            </p>
+            <details v-if="vacancy.candidateTechnicalFailures?.length" class="technical-candidates">
+              <summary>Osoby bez kompetencji na tym stanowisku</summary>
+              <ul>
+                <li v-for="candidate in vacancy.candidateTechnicalFailures" :key="candidate.employeeId">
+                  <b>{{ candidate.employeeName }}</b>
+                  <span>{{ candidate.reasons.join(' ') }}</span>
+                </li>
+              </ul>
+            </details>
+            <details v-if="vacancy.reasonCode" class="technical-code">
+              <summary>Szczegóły techniczne</summary><code>{{ vacancy.reasonCode }}</code>
+            </details>
           </div>
-          <details v-if="vacancy.reasonCode"><summary>Szczegóły techniczne</summary><code>{{ vacancy.reasonCode }}</code></details>
-        </article>
+        </details>
       </section>
       <section v-else-if="activeSection === 'warnings'">
         <div v-if="!model.warnings.length" class="details-empty">Propozycja nie zawiera ostrzeżeń.</div>
@@ -99,5 +122,6 @@ nav{display:flex;padding:0 12px 10px;gap:5px;overflow-x:auto}nav button{min-heig
 .details-scroll{min-height:0;padding:4px 12px 16px;flex:1;overflow-y:auto}.detail-card{margin-bottom:8px;padding:11px;border:1px solid #e2e8f0;border-radius:12px;background:#fff}.detail-card strong,.detail-card>span{display:block}.detail-card span{color:#64748b;font-size:11px}.detail-card p{margin:6px 0;color:#475569;font-size:11px;line-height:1.45}.detail-card code{font-size:10px}.detail-card.missing{border-color:#fecaca;background:#fff7f7}.detail-card.warning{display:flex;gap:8px;border-color:#fde68a;background:#fffbeb}.detail-card.warning>span{color:#d97706}.detail-card.employee{display:flex;flex-direction:column;gap:4px}.details-empty{padding:18px 12px;color:#64748b;font-size:12px;text-align:center}
 .suggestion-list{display:flex;margin:8px 0 0;padding:0;flex-direction:column;gap:8px;list-style:none}.suggestion-list li{padding-top:8px;border-top:1px solid #e2e8f0}.suggestion-list strong{font-size:11px}.suggestion-list span{margin-top:2px}.suggestion-list p{margin:3px 0 0}
 .candidate-failures{margin-top:9px;padding:9px;border-radius:10px;background:#fff}.candidate-failures>strong{font-size:11px}.candidate-failures ul{display:flex;margin:7px 0 0;padding:0;flex-direction:column;gap:7px;list-style:none}.candidate-failures li{display:flex;flex-direction:column;gap:2px}.candidate-failures b{font-size:11px}.candidate-failures span{color:#475569;font-size:10px;line-height:1.4}
+.missing-vacancy{padding:0;overflow:hidden}.missing-vacancy-summary{display:flex;min-height:48px;padding:11px;align-items:center;justify-content:space-between;gap:10px;cursor:pointer;list-style:none}.missing-vacancy-summary::-webkit-details-marker{display:none}.missing-vacancy-summary::after{content:'⌄';color:#64748b;font-size:18px;line-height:1;transition:transform .15s ease}.missing-vacancy[open]>.missing-vacancy-summary::after{transform:rotate(180deg)}.missing-vacancy-summary strong{min-width:0;flex:1;color:#172554;font-size:11px}.missing-vacancy-summary span{flex:0 0 auto;color:#475569;font-size:11px}.missing-vacancy-content{padding:0 11px 11px;border-top:1px solid #fecaca}.no-qualified-candidates{font-weight:700}.technical-candidates,.technical-code{margin-top:9px}.technical-candidates summary,.technical-code summary{color:#475569;font-size:10px;font-weight:800;cursor:pointer}.technical-candidates ul{display:flex;margin:7px 0 0;padding:8px;flex-direction:column;gap:7px;border-radius:9px;background:#fff;list-style:none}.technical-candidates li{display:flex;flex-direction:column;gap:2px}.technical-candidates b{font-size:11px}.technical-candidates span{font-size:10px;line-height:1.4}
 @media(max-width:540px){.generator-details-panel{top:0;right:0;bottom:0;left:0;width:100%;border:0;border-radius:0}}
 </style>
