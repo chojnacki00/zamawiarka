@@ -184,6 +184,25 @@ export const getGeneratorMessage = item => (
   )
 )
 
+const buildCandidateFailureSummary = ({ failures = [], employees }) => {
+  const grouped = new Map()
+  failures.forEach(failure => {
+    const employeeId = String(failure?.employeeId || '')
+    if (!employeeId) return
+    const current = grouped.get(employeeId) || {
+      employeeId,
+      employeeName: employees.get(employeeId) || 'Nieznany pracownik',
+      reasons: []
+    }
+    const reason = getGeneratorMessage(failure)
+    if (!current.reasons.includes(reason)) current.reasons.push(reason)
+    grouped.set(employeeId, current)
+  })
+  return [...grouped.values()].sort((first, second) => (
+    first.employeeName.localeCompare(second.employeeName, 'pl')
+  ))
+}
+
 export const getWarningsLabel = count => {
   const value = Math.max(0, Number(count) || 0)
   const lastTwo = value % 100
@@ -428,7 +447,13 @@ export const buildScheduleGeneratorPreviewModel = ({ input, result }) => {
     unfilled: result.unfilled.map(item => ({
       ...item,
       positionName: positions.get(item.positionId) || 'Nieznane stanowisko',
-      explanation: getGeneratorMessage(item)
+      explanation: item.reasonCode === SOLVER_REASON_CODES.NO_ELIGIBLE_CANDIDATE
+        ? 'W obecnej propozycji żaden pracownik nie spełnia wszystkich twardych warunków tego wakatu.'
+        : getGeneratorMessage(item),
+      candidateFailures: buildCandidateFailureSummary({
+        failures: item.hardRuleFailures,
+        employees
+      })
     })),
     warnings,
     employees: [

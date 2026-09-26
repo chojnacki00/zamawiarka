@@ -592,6 +592,56 @@ test('wynik częściowy po limicie jest podglądem, a nie błędem', () => {
   assert.equal(model.unfilled[0].explanation, 'Osiągnięto limit wyszukiwania.')
 })
 
+test('brak obsady pokazuje faktyczne odmowy kandydatów bez twierdzenia o wszystkich układach', async () => {
+  const input = buildScheduleGeneratorPreviewInput({
+    schedule: schedule(), days: days(), planningContext: planningContext()
+  })
+  const model = buildScheduleGeneratorPreviewModel({
+    input,
+    result: {
+      assignments: [],
+      protectedAssignments: [],
+      unfilled: [{
+        date: '2026-09-20',
+        shiftId: 'automatic',
+        positionId: 'position-1',
+        from: '09:00',
+        to: '17:00',
+        reasonCode: 'NO_ELIGIBLE_CANDIDATE',
+        hardRuleFailures: [
+          { employeeId: 'employee-1', code: 'AVAILABILITY_UNAVAILABLE', message: 'Pracownik nie może pracować.' },
+          { employeeId: 'employee-2', code: 'MAXIMUM_WEEKLY_HOURS', message: 'Przekroczony limit tygodniowy.' }
+        ]
+      }],
+      warnings: [],
+      limitations: [],
+      employeeSummaries: [],
+      diagnostics: {}
+    }
+  })
+  const html = await renderPreview({ activeSection: 'unfilled', model })
+
+  assert.match(model.unfilled[0].explanation, /W obecnej propozycji/)
+  assert.deepEqual(model.unfilled[0].candidateFailures.map(item => ({
+    employeeName: item.employeeName,
+    reasons: item.reasons
+  })), [
+    { employeeName: 'Anna Testowy', reasons: ['Pracownik nie może pracować.'] },
+    { employeeName: 'Jan Testowy', reasons: ['Przekroczony limit tygodniowy.'] }
+  ])
+  assert.match(html, /Dlaczego kandydaci nie pasują do obecnej propozycji/)
+  assert.match(html, /Anna Testowy/)
+  assert.match(html, /Przekroczony limit tygodniowy/)
+  assert.doesNotMatch(html, /żaden inny układ/)
+})
+
+test('kontrola obsady przed utworzeniem wyjaśnia ograniczony zakres sprawdzenia', () => {
+  const view = fs.readFileSync('src/views/grafik/GrafikTworzenieView.vue', 'utf8')
+  assert.match(view, /kontrola możliwości obsady poszczególnych dni/)
+  assert.match(view, /Pełny grafik może nadal zawierać braki/)
+  assert.match(view, /limitów godzin, odpoczynków i pozostałych zasad/)
+})
+
 class FakeWorker {
   constructor() {
     this.messages = []

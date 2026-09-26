@@ -394,6 +394,21 @@ const compareStates = (first, second) => (
   compareText(stateTieKey(first), stateTieKey(second))
 )
 
+// Koszt rzadkich kompetencji prowadzi wyszukiwanie, ale opisuje potencjalne
+// przyszłe wakaty, a nie jakość gotowego grafiku. Dla dwóch kompletnych
+// propozycji najpierw porównujemy ich faktyczny wynik.
+const compareCompletedStates = (first, second) => (
+  second.filledCount - first.filledCount ||
+  first.reserveAssignments - second.reserveAssignments ||
+  first.preferencePenalty - second.preferencePenalty ||
+  second.competencyTotal - first.competencyTotal ||
+  first.targetDeviation - second.targetDeviation ||
+  first.profilePenalty - second.profilePenalty ||
+  first.workloadPenalty - second.workloadPenalty ||
+  first.scarcityPenalty - second.scarcityPenalty ||
+  compareText(stateTieKey(first), stateTieKey(second))
+)
+
 const makeUnfilled = ({ reference, evaluation, reasonCode }) => ({
   ...reference,
   reasonCode,
@@ -458,6 +473,20 @@ const createInitialState = input => {
   }
 }
 
+const createAssignment = ({ candidate, reference }) => ({
+  ...reference,
+  employeeId: candidate.employeeId,
+  employeeNameSnapshot: candidate.employeeNameSnapshot,
+  assignmentSource: ASSIGNMENT_SOURCES.AUTO,
+  competencyStars: candidate.competencyStars,
+  warnings: clonePlain(candidate.warnings),
+  reasons: clonePlain(candidate.warnings),
+  score: {
+    suggestionPenalty: candidate.suggestionPenalty,
+    competencyStars: candidate.competencyStars
+  }
+})
+
 const buildAssignedState = ({
   baseInput,
   state,
@@ -468,19 +497,7 @@ const buildAssignedState = ({
   employeesById
 }) => {
   const warningMetrics = getWarningMetrics(candidate.warnings)
-  const assignment = {
-    ...reference,
-    employeeId: candidate.employeeId,
-    employeeNameSnapshot: candidate.employeeNameSnapshot,
-    assignmentSource: ASSIGNMENT_SOURCES.AUTO,
-    competencyStars: candidate.competencyStars,
-    warnings: clonePlain(candidate.warnings),
-    reasons: clonePlain(candidate.warnings),
-    score: {
-      suggestionPenalty: candidate.suggestionPenalty,
-      competencyStars: candidate.competencyStars
-    }
-  }
+  const assignment = createAssignment({ candidate, reference })
   const assignments = [...state.assignments, assignment]
   const childInput = inputForState(baseInput, { ...state, assignments })
   const previousHours = Number(state.workloadHours[candidate.employeeId]) || 0
@@ -580,6 +597,155 @@ const completeStateGreedily = ({
   diagnostics[phase].filledVacancies = state.filledCount
   diagnostics[phase].unfilledVacancies = state.unfilled.length
   return state
+}
+
+const buildCompletedStateMetrics = ({
+  baseInput,
+  assignments,
+  unfilled,
+  scarcityPenalty
+}) => {
+  const warningMetrics = assignments.reduce((sum, assignment) => {
+    const current = getWarningMetrics(assignment.warnings)
+    return {
+      preferencePenalty: sum.preferencePenalty + current.preferencePenalty,
+      profilePenalty: sum.profilePenalty + current.profilePenalty
+    }
+  }, { preferencePenalty: 0, profilePenalty: 0 })
+  const workloadHours = getInitialWorkload(baseInput)
+  assignments.forEach(assignment => {
+    workloadHours[assignment.employeeId] = roundHours(
+      (Number(workloadHours[assignment.employeeId]) || 0) +
+      getShiftHours(assignment)
+    )
+  })
+  const finalInput = inputForState(baseInput, { assignments })
+  return {
+    assignments,
+    unfilled,
+    filledCount: assignments.length,
+    reserveAssignments: assignments.filter(item => (
+      item.competencyStars === 1
+    )).length,
+    preferencePenalty: warningMetrics.preferencePenalty,
+    profilePenalty: warningMetrics.profilePenalty,
+    scarcityPenalty,
+    competencyTotal: assignments.reduce(
+      (sum, item) => sum + Number(item.competencyStars || 0),
+      0
+    ),
+    targetDeviation: getTargetDeviation(finalInput),
+    workloadHours,
+    workloadPenalty: getWorkloadPenalty(workloadHours)
+  }
+}
+
+const evaluateRoleSwap = ({ baseInput, state, first, second }) => {
+  const otherAssignments = state.assignments.filter(assignment => (
+    shiftKey(assignment) !== shiftKey(first) &&
+    shiftKey(assignment) !== shiftKey(second)
+  ))
+  const inputWithoutPair = inputForState(baseInput, {
+    assignments: otherAssignments
+  })
+  const firstEvaluation = evaluateVacancyCandidatesFromNormalizedInput(
+    inputWithoutPair,
+    first
+  )
+  const firstCandidate = firstEvaluation.candidates.find(item => (
+    item.employeeId === second.employeeId
+  ))
+  if (!firstCandidate?.eligible) return null
+  const firstAssignment = createAssignment({
+    candidate: firstCandidate,
+    reference: first
+  })
+  const secondEvaluation = evaluateVacancyCandidatesFromNormalizedInput(
+    inputForState(baseInput, {
+      assignments: [...otherAssignments, firstAssignment]
+    }),
+    second
+  )
+  const secondCandidate = secondEvaluation.candidates.find(item => (
+    item.employeeId === first.employeeId
+  ))
+  if (!secondCandidate?.eligible) return null
+  const secondAssignment = createAssignment({
+    candidate: secondCandidate,
+    reference: second
+  })
+
+  return buildCompletedStateMetrics({
+    baseInput,
+    assignments: [...otherAssignments, firstAssignment, secondAssignment]
+      .sort(compareReferences),
+    unfilled: state.unfilled,
+    scarcityPenalty: state.scarcityPenalty
+  })
+}
+
+const improveCompletedRoleSwaps = ({
+  baseInput,
+  initialState,
+  employeesById
+}) => {
+  if (initialState.unfilled.length === 0) {
+    return { state: initialState, improvements: 0 }
+  }
+  let state = initialState
+  let improvements = 0
+  let improved = true
+
+  while (improved) {
+    improved = false
+    const orderedAssignments = [...state.assignments].sort(compareReferences)
+    for (let firstIndex = 0; firstIndex < orderedAssignments.length; firstIndex += 1) {
+      const first = orderedAssignments[firstIndex]
+      for (
+        let secondIndex = firstIndex + 1;
+        secondIndex < orderedAssignments.length;
+        secondIndex += 1
+      ) {
+        const second = orderedAssignments[secondIndex]
+        if (
+          first.employeeId === second.employeeId ||
+          first.positionId === second.positionId ||
+          first.date !== second.date ||
+          !intervalsOverlap(
+            getShiftInterval(first),
+            getShiftInterval(second)
+          )
+        ) continue
+        const firstEmployee = employeesById.get(first.employeeId)
+        const secondEmployee = employeesById.get(second.employeeId)
+        const swappedCompetency =
+          getEmployeeCompetency(secondEmployee, first.positionId) +
+          getEmployeeCompetency(firstEmployee, second.positionId)
+        const currentCompetency = Number(first.competencyStars || 0) +
+          Number(second.competencyStars || 0)
+        if (swappedCompetency <= currentCompetency) continue
+
+        const candidateState = evaluateRoleSwap({
+          baseInput,
+          state,
+          first,
+          second
+        })
+        if (
+          candidateState &&
+          compareCompletedStates(candidateState, state) < 0
+        ) {
+          state = candidateState
+          improvements += 1
+          improved = true
+          break
+        }
+      }
+      if (improved) break
+    }
+  }
+
+  return { state, improvements }
 }
 
 export const generateScheduleProposal = rawInput => {
@@ -758,7 +924,12 @@ export const generateScheduleProposal = rawInput => {
     }))
   }
   completeStates.sort(compareStates)
-  const best = completeStates[0]
+  const roleSwapResult = improveCompletedRoleSwaps({
+    baseInput,
+    initialState: completeStates[0],
+    employeesById
+  })
+  const best = roleSwapResult.state
   const finalInput = inputForState(baseInput, best)
   const resolvedUnfilled = best.unfilled.map(item => {
     const evaluation = evaluateVacancyCandidatesFromNormalizedInput(
@@ -806,6 +977,7 @@ export const generateScheduleProposal = rawInput => {
   diagnostics.suggestionPenalty = roundHours(
     best.preferencePenalty + best.profilePenalty
   )
+  diagnostics.localRoleSwapImprovements = roleSwapResult.improvements
   diagnostics.tieBreakTrace = [{
     filledVacancies: best.filledCount,
     reserveAssignments: best.reserveAssignments,

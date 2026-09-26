@@ -20,6 +20,15 @@
           <strong>{{ formatDate(vacancy.date) }}, {{ vacancy.from }}–{{ vacancy.to }}</strong>
           <span>{{ vacancy.positionName }}</span>
           <p>{{ vacancy.explanation }}</p>
+          <div v-if="vacancy.candidateFailures?.length" class="candidate-failures">
+            <strong>Dlaczego kandydaci nie pasują do obecnej propozycji:</strong>
+            <ul>
+              <li v-for="candidate in vacancy.candidateFailures" :key="candidate.employeeId">
+                <b>{{ candidate.employeeName }}</b>
+                <span>{{ candidate.reasons.join(' ') }}</span>
+              </li>
+            </ul>
+          </div>
           <details v-if="vacancy.reasonCode"><summary>Szczegóły techniczne</summary><code>{{ vacancy.reasonCode }}</code></details>
         </article>
       </section>
@@ -89,5 +98,6 @@ header{display:flex;padding:15px 16px 11px;align-items:flex-start;justify-conten
 nav{display:flex;padding:0 12px 10px;gap:5px;overflow-x:auto}nav button{min-height:34px;padding:0 9px;border:1px solid #cbd5e1;border-radius:10px;color:#475569;background:#f8fafc;font-size:10px;font-weight:800;white-space:nowrap}nav button.active{border-color:#818cf8;color:#3730a3;background:#eef2ff}
 .details-scroll{min-height:0;padding:4px 12px 16px;flex:1;overflow-y:auto}.detail-card{margin-bottom:8px;padding:11px;border:1px solid #e2e8f0;border-radius:12px;background:#fff}.detail-card strong,.detail-card>span{display:block}.detail-card span{color:#64748b;font-size:11px}.detail-card p{margin:6px 0;color:#475569;font-size:11px;line-height:1.45}.detail-card code{font-size:10px}.detail-card.missing{border-color:#fecaca;background:#fff7f7}.detail-card.warning{display:flex;gap:8px;border-color:#fde68a;background:#fffbeb}.detail-card.warning>span{color:#d97706}.detail-card.employee{display:flex;flex-direction:column;gap:4px}.details-empty{padding:18px 12px;color:#64748b;font-size:12px;text-align:center}
 .suggestion-list{display:flex;margin:8px 0 0;padding:0;flex-direction:column;gap:8px;list-style:none}.suggestion-list li{padding-top:8px;border-top:1px solid #e2e8f0}.suggestion-list strong{font-size:11px}.suggestion-list span{margin-top:2px}.suggestion-list p{margin:3px 0 0}
+.candidate-failures{margin-top:9px;padding:9px;border-radius:10px;background:#fff}.candidate-failures>strong{font-size:11px}.candidate-failures ul{display:flex;margin:7px 0 0;padding:0;flex-direction:column;gap:7px;list-style:none}.candidate-failures li{display:flex;flex-direction:column;gap:2px}.candidate-failures b{font-size:11px}.candidate-failures span{color:#475569;font-size:10px;line-height:1.4}
 @media(max-width:540px){.generator-details-panel{top:0;right:0;bottom:0;left:0;width:100%;border:0;border-radius:0}}
 </style>
