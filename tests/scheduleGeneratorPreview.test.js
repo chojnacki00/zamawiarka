@@ -625,13 +625,16 @@ test('runner ignoruje spóźniony wynik i kończy worker po anulowaniu widoku', 
   assert.equal(workers[1].terminated, true)
 })
 
-test('widok udostępnia generator tylko z uprawnieniem i nie zawiera akcji zapisu propozycji', () => {
+test('widok udostępnia generowanie i zastosowanie propozycji tylko z uprawnieniem', () => {
   const view = fs.readFileSync('src/views/grafik/GrafikRoboczyView.vue', 'utf8')
   const preview = fs.readFileSync('src/components/grafik/ScheduleGeneratorPreview.vue', 'utf8')
   const worker = fs.readFileSync('src/workers/scheduleGenerator.worker.js', 'utf8')
 
   assert.match(view, /hasPermission\('can_manage_schedule'\)/)
   assert.match(view, /Wygeneruj automatycznie/)
+  assert.match(view, /Zastosuj propozycję/)
+  assert.match(view, /canGenerateSchedule/)
+  assert.match(view, /applyGeneratorProposal/)
   assert.match(view, /Generator przygotowuje propozycję grafiku/)
   assert.match(view, /onBeforeUnmount\([\s\S]*generatorRunner\.cancel/)
   assert.doesNotMatch(preview, />Zastosuj</)

@@ -33,6 +33,13 @@
                 @click="generatePreview"
               >{{ isGenerating ? 'Przygotowywanie…' : 'Wygeneruj automatycznie' }}</button>
               <button
+                v-if="canUndoGeneratorApplication && !isGeneratorPreview"
+                class="undo-generator-button"
+                type="button"
+                :disabled="isUndoingGenerator"
+                @click="showGeneratorUndoModal = true"
+              >Cofnij ostatnie generowanie</button>
+              <button
                 v-if="canShowPublicationButton && !isGeneratorPreview"
                 class="publish-schedule-button"
                 type="button"
@@ -91,6 +98,13 @@
                 {{ vacanciesExpanded ? 'Zwiń listę wakatów' : 'Rozwiń listę wakatów' }}
               </button>
               <button v-if="isGeneratorPreview" type="button" class="return-without-changes" @click="closeGeneratorPreview">Wróć bez zmian</button>
+              <button
+                v-if="isGeneratorPreview && canGenerateSchedule"
+                type="button"
+                class="apply-proposal-button"
+                :disabled="isApplyingGenerator"
+                @click="openGeneratorApplyModal"
+              >Zastosuj propozycję</button>
             </div>
           </div>
 
@@ -258,6 +272,53 @@
         <div class="app-dialog-message">{{ generatorError }}</div>
         <div class="app-dialog-actions">
           <button class="app-dialog-button app-dialog-ok" type="button" @click="generatorError = ''">OK</button>
+        </div>
+      </div>
+    </div>
+
+    <div
+      v-if="showGeneratorApplyModal && generatorApplicationPlan"
+      class="app-dialog-overlay"
+      @click.self="closeGeneratorApplyModal"
+    >
+      <div class="app-dialog-card">
+        <button class="modal-close-button" type="button" aria-label="Zamknij" :disabled="isApplyingGenerator" @click="closeGeneratorApplyModal">×</button>
+        <div class="app-dialog-title">Zastosować propozycję?</div>
+        <div class="app-dialog-message">
+          Zostanie dodanych: {{ generatorApplicationPlan.addedCount }}, zmienionych:
+          {{ generatorApplicationPlan.changedCount }}, usuniętych:
+          {{ generatorApplicationPlan.removedCount }} automatycznych przydziałów.
+          Po zapisie pozostanie {{ generatorApplicationPlan.unfilledCount }} nieobsadzonych wakatów.
+          Ręczne przydziały pozostaną bez zmian.
+        </div>
+        <div class="app-dialog-actions">
+          <button class="app-dialog-button app-dialog-cancel" type="button" :disabled="isApplyingGenerator" @click="closeGeneratorApplyModal">Anuluj</button>
+          <button class="app-dialog-button app-dialog-ok" type="button" :disabled="isApplyingGenerator" @click="confirmGeneratorApplication">{{ isApplyingGenerator ? 'Zapisywanie…' : 'Zastosuj propozycję' }}</button>
+        </div>
+      </div>
+    </div>
+
+    <div v-if="showGeneratorUndoModal" class="app-dialog-overlay" @click.self="closeGeneratorUndoModal">
+      <div class="app-dialog-card">
+        <button class="modal-close-button" type="button" aria-label="Zamknij" :disabled="isUndoingGenerator" @click="closeGeneratorUndoModal">×</button>
+        <div class="app-dialog-title">Cofnąć ostatnie generowanie?</div>
+        <div class="app-dialog-message">
+          Zostaną przywrócone automatyczne przydziały sprzed ostatniego zastosowania propozycji. Ręczne przydziały i opublikowany grafik nie zostaną zmienione.
+        </div>
+        <div class="app-dialog-actions">
+          <button class="app-dialog-button app-dialog-cancel" type="button" :disabled="isUndoingGenerator" @click="closeGeneratorUndoModal">Anuluj</button>
+          <button class="app-dialog-button app-dialog-delete" type="button" :disabled="isUndoingGenerator" @click="confirmGeneratorUndo">{{ isUndoingGenerator ? 'Cofanie…' : 'Cofnij generowanie' }}</button>
+        </div>
+      </div>
+    </div>
+
+    <div v-if="generatorActionMessage" class="app-dialog-overlay" @click.self="generatorActionMessage = ''">
+      <div class="app-dialog-card">
+        <button class="modal-close-button" type="button" aria-label="Zamknij" @click="generatorActionMessage = ''">×</button>
+        <div class="app-dialog-title">{{ generatorActionTitle }}</div>
+        <div class="app-dialog-message">{{ generatorActionMessage }}</div>
+        <div class="app-dialog-actions">
+          <button class="app-dialog-button app-dialog-ok" type="button" @click="generatorActionMessage = ''">OK</button>
         </div>
       </div>
     </div>
@@ -747,6 +808,10 @@ import {
   getWarningsLabel
 } from '../../utils/scheduleGeneratorPreview.js'
 import {
+  buildGeneratorApplicationPlan,
+  getGeneratorApplicationErrorMessage
+} from '../../utils/scheduleGeneratorApplication.js'
+import {
   SCHEDULE_GENERATOR_CANCELLED,
   createScheduleGeneratorWorkerRunner
 } from '../../utils/scheduleGeneratorWorkerRunner.js'
@@ -794,6 +859,12 @@ const isGenerating = ref(false)
 const generatorError = ref('')
 const generatorResult = ref(null)
 const generatorInput = ref(null)
+const showGeneratorApplyModal = ref(false)
+const isApplyingGenerator = ref(false)
+const showGeneratorUndoModal = ref(false)
+const isUndoingGenerator = ref(false)
+const generatorActionTitle = ref('')
+const generatorActionMessage = ref('')
 const vacanciesExpanded = ref(false)
 const previewDetailsSection = ref('')
 const previewScrollPosition = ref({ left: 0, top: 0 })
@@ -812,6 +883,10 @@ const canGenerateSchedule = computed(() => (
   authorizationStore.hasPermission('can_manage_schedule') &&
   Boolean(schedule.value)
 ))
+const canUndoGeneratorApplication = computed(() => (
+  authorizationStore.hasPermission('can_manage_schedule') &&
+  Boolean(schedule.value?.lastGeneratorApplication?.operationId)
+))
 const generatorPreviewModel = computed(() => (
   generatorResult.value && generatorInput.value
     ? buildScheduleGeneratorPreviewModel({
@@ -821,6 +896,17 @@ const generatorPreviewModel = computed(() => (
     : null
 ))
 const isGeneratorPreview = computed(() => Boolean(generatorPreviewModel.value))
+const generatorApplicationPlan = computed(() => {
+  if (!generatorPreviewModel.value) return null
+  try {
+    return buildGeneratorApplicationPlan({
+      sourceDays: days.value,
+      proposalDays: generatorPreviewModel.value.workspaceDays
+    })
+  } catch {
+    return null
+  }
+})
 const canShowEmployeeOrderControls = computed(() => (
   authorizationStore.hasPermission('can_manage_schedule') &&
   !isGeneratorPreview.value
@@ -1108,6 +1194,80 @@ const generatePreview = async () => {
     }
   } finally {
     isGenerating.value = false
+  }
+}
+
+const closeGeneratorApplyModal = () => {
+  if (isApplyingGenerator.value) return
+  showGeneratorApplyModal.value = false
+}
+
+const openGeneratorApplyModal = () => {
+  if (!canGenerateSchedule.value || !generatorApplicationPlan.value) return
+  if (!generatorApplicationPlan.value.hasChanges) {
+    generatorActionTitle.value = 'Brak zmian do zapisania'
+    generatorActionMessage.value = 'Propozycja jest już zgodna z wersją roboczą grafiku.'
+    return
+  }
+  showGeneratorApplyModal.value = true
+}
+
+const confirmGeneratorApplication = async () => {
+  if (
+    isApplyingGenerator.value ||
+    !schedule.value ||
+    !generatorInput.value ||
+    !generatorResult.value ||
+    !generatorPreviewModel.value
+  ) return
+
+  isApplyingGenerator.value = true
+  try {
+    await scheduleDraftsStore.applyGeneratorProposal({
+      scheduleId: schedule.value.id,
+      sourceScheduleId: generatorResult.value.sourceScheduleId,
+      expectedScheduleRevision: generatorResult.value.sourceWorkingRevision,
+      expectedDayRevisions: Object.fromEntries(
+        generatorInput.value.days.map(day => [day.date, day.workingRevision])
+      ),
+      proposalDays: generatorPreviewModel.value.workspaceDays
+    })
+    showGeneratorApplyModal.value = false
+    await closeGeneratorPreview()
+    generatorActionTitle.value = 'Propozycja zastosowana'
+    generatorActionMessage.value = 'Automatyczne przydziały zapisano w wersji roboczej. Grafik nie został opublikowany.'
+  } catch (error) {
+    console.error('Błąd zastosowania propozycji generatora:', error)
+    showGeneratorApplyModal.value = false
+    generatorActionTitle.value = 'Nie udało się zastosować propozycji'
+    generatorActionMessage.value = getGeneratorApplicationErrorMessage(error)
+  } finally {
+    isApplyingGenerator.value = false
+  }
+}
+
+const closeGeneratorUndoModal = () => {
+  if (isUndoingGenerator.value) return
+  showGeneratorUndoModal.value = false
+}
+
+const confirmGeneratorUndo = async () => {
+  if (isUndoingGenerator.value || !schedule.value) return
+  isUndoingGenerator.value = true
+  try {
+    await scheduleDraftsStore.undoLastGeneratorApplication({
+      scheduleId: schedule.value.id
+    })
+    showGeneratorUndoModal.value = false
+    generatorActionTitle.value = 'Generowanie cofnięte'
+    generatorActionMessage.value = 'Przywrócono automatyczne przydziały sprzed ostatniego zastosowania. Opublikowany grafik pozostał bez zmian.'
+  } catch (error) {
+    console.error('Błąd cofania propozycji generatora:', error)
+    showGeneratorUndoModal.value = false
+    generatorActionTitle.value = 'Nie udało się cofnąć generowania'
+    generatorActionMessage.value = getGeneratorApplicationErrorMessage(error)
+  } finally {
+    isUndoingGenerator.value = false
   }
 }
 
@@ -2553,6 +2713,19 @@ const formatDayMonth = key => {
   border-color: #fecaca !important;
   color: #b91c1c !important;
   background: #fff1f2 !important;
+}
+
+.apply-proposal-button {
+  border-color: #86efac !important;
+  color: #166534 !important;
+  background: #dcfce7 !important;
+  font-weight: 800;
+}
+
+.undo-generator-button {
+  border: 1px solid #c7d2fe;
+  color: #4338ca;
+  background: #eef2ff;
 }
 
 .schedule-workspace-screen .matrix-scroll {
