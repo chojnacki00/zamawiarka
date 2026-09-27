@@ -157,10 +157,136 @@
       </section>
     </div>
   </main>
+
+  <Teleport to="body">
+    <div
+      v-if="selectedDateKey"
+      class="day-details-overlay"
+      @click.self="closeDayDetails"
+    >
+      <section
+        ref="dayDetailsDialog"
+        class="day-details-dialog"
+        role="dialog"
+        aria-modal="true"
+        :aria-labelledby="dayDetailsTitleId"
+        tabindex="-1"
+      >
+        <header class="day-details-header">
+          <div>
+            <p class="day-details-eyebrow">
+              {{ dayDetailsMode === 'roster'
+                ? 'Pełna obsada dnia'
+                : 'Szczegóły dnia' }}
+            </p>
+            <h3 :id="dayDetailsTitleId">{{ selectedDateLabel }}</h3>
+          </div>
+          <button
+            type="button"
+            class="day-details-close"
+            aria-label="Zamknij szczegóły dnia"
+            @click="closeDayDetails"
+          >×</button>
+        </header>
+
+        <div class="day-details-content">
+          <template v-if="dayDetailsMode === 'employee'">
+            <h4>{{ selectedEmployeeName }}</h4>
+
+            <div
+              v-if="selectedEmployeeShifts.length"
+              class="day-details-shifts"
+            >
+              <article
+                v-for="shift in selectedEmployeeShifts"
+                :key="shift.id"
+                class="day-details-shift"
+              >
+                <strong>{{ shift.timeLabel }}</strong>
+                <span>{{ shift.positionLabel }}</span>
+                <small v-if="shift.isExtra">Zmiana dodatkowa</small>
+              </article>
+            </div>
+            <p v-else class="day-details-empty">
+              {{ access.canSelectEmployee
+                ? 'Wybrany pracownik nie ma zmiany.'
+                : 'Nie masz zmiany' }}
+            </p>
+
+            <section class="day-details-availability">
+              <h4>Dyspozycja</h4>
+              <p v-if="!authorizedEmployeeId">
+                Wybierz pracownika, aby zobaczyć jego dyspozycję.
+              </p>
+              <p v-else-if="isAvailabilityLoading">Pobieranie dyspozycji...</p>
+              <p v-else-if="availabilityError" class="error">
+                {{ availabilityError }}
+              </p>
+              <template v-else>
+                <strong>{{ selectedAvailabilityDetails.label }}</strong>
+                <span>{{ selectedAvailabilityDetails.sourceLabel }}</span>
+                <span v-if="selectedAvailabilityDetails.authorName">
+                  Autor: {{ selectedAvailabilityDetails.authorName }}
+                </span>
+                <span v-if="selectedAvailabilityDetails.enteredAtLabel">
+                  Wpisano: {{ selectedAvailabilityDetails.enteredAtLabel }}
+                </span>
+                <span v-if="selectedAvailabilityDetails.note">
+                  Informacja: {{ selectedAvailabilityDetails.note }}
+                </span>
+              </template>
+            </section>
+
+            <button
+              type="button"
+              class="day-details-primary"
+              @click="dayDetailsMode = 'roster'"
+            >Pełna obsada dnia</button>
+          </template>
+
+          <template v-else>
+            <button
+              type="button"
+              class="day-details-back"
+              @click="dayDetailsMode = 'employee'"
+            >← Szczegóły wybranego pracownika</button>
+
+            <div v-if="selectedDayRoster.length" class="day-roster-list">
+              <article
+                v-for="employee in selectedDayRoster"
+                :key="employee.employeeId"
+                class="day-roster-person"
+              >
+                <strong>{{ employee.employeeName }}</strong>
+                <div
+                  v-for="shift in employee.shifts"
+                  :key="shift.id"
+                  class="day-roster-shift"
+                >
+                  <span>{{ shift.timeLabel }}</span>
+                  <span>{{ shift.positionLabel }}</span>
+                </div>
+              </article>
+            </div>
+            <p v-else class="day-details-empty">
+              W tym dniu nie ma opublikowanych zmian.
+            </p>
+          </template>
+        </div>
+      </section>
+    </div>
+  </Teleport>
 </template>
 
 <script setup>
-import { computed, onMounted, onUnmounted, ref } from 'vue'
+import {
+  computed,
+  nextTick,
+  onMounted,
+  onUnmounted,
+  ref,
+  watch
+} from 'vue'
 import { useRouter } from 'vue-router'
 import { useEmployeeAuthStore } from '../../stores/employeeAuthStore.js'
 import { useAuthorizationStore } from '../../stores/authorizationStore.js'
@@ -172,14 +298,20 @@ import {
 import { getEmployeeFullName } from '../../utils/employeeAssignments.js'
 import {
   PUBLISHED_CALENDAR_WEEKDAYS,
+  buildPublishedDayRoster,
   buildPublishedCalendarEmployeeOptions,
   buildPublishedCalendarDayPresentation,
+  buildPublishedEmployeeDayDetails,
   buildPublishedMonthGrid,
   chooseInitialPublishedMonth,
   getAdjacentPublishedMonth,
   getPublishedCalendarAccess,
   resolvePublishedCalendarEmployeeId
 } from '../../utils/publishedScheduleCalendar.js'
+import {
+  buildPublishedAvailabilityDetails,
+  formatPublishedDayDate
+} from '../../utils/publishedScheduleDayDetails.js'
 
 const router = useRouter()
 const employeeAuthStore = useEmployeeAuthStore()
@@ -189,8 +321,16 @@ const calendarStore = usePublishedScheduleCalendarStore()
 const displayedMonthKey = ref('')
 const selectedEmployeeId = ref('')
 const selectedDateKey = ref('')
+const dayDetailsMode = ref('employee')
+const selectedAvailability = ref(null)
+const isAvailabilityLoading = ref(false)
+const availabilityError = ref('')
+const dayDetailsDialog = ref(null)
 const isLoading = ref(false)
 const loadError = ref('')
+const dayDetailsTitleId = 'published-day-details-title'
+let availabilityRequestGeneration = 0
+let dayDetailsTrigger = null
 
 const getTodayDateKey = () => {
   const today = new Date()
@@ -301,6 +441,34 @@ const calendarDays = computed(() => {
     }
   })
 })
+const selectedPublicDay = computed(() => {
+  if (!selectedDateKey.value) return null
+  const monthKey = selectedDateKey.value.slice(0, 7)
+  return calendarStore.getMonthDays(monthKey)[selectedDateKey.value] || null
+})
+const selectedEmployeeShifts = computed(() => (
+  buildPublishedEmployeeDayDetails({
+    day: selectedPublicDay.value,
+    employeeId: authorizedEmployeeId.value
+  })
+))
+const selectedDayRoster = computed(() => buildPublishedDayRoster({
+  day: selectedPublicDay.value
+}))
+const selectedDateLabel = computed(() => (
+  formatPublishedDayDate(selectedDateKey.value)
+))
+const selectedEmployeeName = computed(() => {
+  const employeeId = authorizedEmployeeId.value
+  if (!employeeId) return 'Wybrany pracownik'
+  if (employeeId === access.value.ownEmployeeId) return ownEmployeeName.value
+  return selectableEmployees.value.find(
+    employee => employee.id === employeeId
+  )?.displayName || 'Wybrany pracownik'
+})
+const selectedAvailabilityDetails = computed(() => (
+  buildPublishedAvailabilityDetails(selectedAvailability.value)
+))
 
 const getPublishedShiftCardStyle = card => ({
   '--shift-card-background': card.backgroundColor,
@@ -309,9 +477,57 @@ const getPublishedShiftCardStyle = card => ({
   '--shift-card-z-index': card.zIndex
 })
 
-const selectPublishedDay = day => {
+const loadSelectedAvailability = async () => {
+  const generation = ++availabilityRequestGeneration
+  selectedAvailability.value = null
+  availabilityError.value = ''
+  isAvailabilityLoading.value = true
+
+  try {
+    const availability = await calendarStore
+      .fetchAuthorizedEmployeeAvailability({
+        dateKey: selectedDateKey.value,
+        requestedEmployeeId: selectedEmployeeId.value
+      })
+    if (generation !== availabilityRequestGeneration) return
+    selectedAvailability.value = availability
+  } catch (error) {
+    if (generation !== availabilityRequestGeneration) return
+    console.error('Błąd pobierania dyspozycji dnia:', error)
+    availabilityError.value = 'Nie udało się pobrać dyspozycji.'
+  } finally {
+    if (generation === availabilityRequestGeneration) {
+      isAvailabilityLoading.value = false
+    }
+  }
+}
+
+const selectPublishedDay = async day => {
   if (!day?.isInteractive) return
+  dayDetailsTrigger = document.activeElement
   selectedDateKey.value = day.dateKey
+  dayDetailsMode.value = 'employee'
+  await nextTick()
+  dayDetailsDialog.value?.focus()
+  await loadSelectedAvailability()
+}
+
+const closeDayDetails = () => {
+  availabilityRequestGeneration += 1
+  selectedDateKey.value = ''
+  selectedAvailability.value = null
+  availabilityError.value = ''
+  isAvailabilityLoading.value = false
+  dayDetailsMode.value = 'employee'
+  const trigger = dayDetailsTrigger
+  dayDetailsTrigger = null
+  nextTick(() => trigger?.focus?.())
+}
+
+const handleDayDetailsKeydown = event => {
+  if (event.key === 'Escape' && selectedDateKey.value) {
+    closeDayDetails()
+  }
 }
 
 const getEmployeeName = employee => (
@@ -413,6 +629,7 @@ const changeMonth = async monthKey => {
 }
 
 onMounted(async () => {
+  document.addEventListener('keydown', handleDayDetailsKeydown)
   if (!access.value.canAccess) {
     router.replace('/grafik')
     return
@@ -429,7 +646,13 @@ onMounted(async () => {
   await refreshCalendar()
 })
 
+watch(selectedEmployeeId, () => {
+  if (selectedDateKey.value) closeDayDetails()
+})
+
 onUnmounted(() => {
+  document.removeEventListener('keydown', handleDayDetailsKeydown)
+  availabilityRequestGeneration += 1
   calendarStore.stopLiveListeners()
 })
 </script>
@@ -797,6 +1020,208 @@ onUnmounted(() => {
   margin-top: 6px;
   color: #b91c1c;
   background: #fee2e2;
+}
+
+.day-details-overlay {
+  position: fixed;
+  z-index: 4000;
+  inset: 0;
+  display: grid;
+  padding: max(16px, env(safe-area-inset-top)) 16px
+    max(16px, env(safe-area-inset-bottom));
+  place-items: center;
+  box-sizing: border-box;
+  background: rgba(15, 23, 42, .48);
+}
+
+.day-details-dialog {
+  display: flex;
+  width: min(100%, 540px);
+  max-height: min(760px, calc(100dvh - 32px));
+  box-sizing: border-box;
+  border: 1px solid #dbeafe;
+  border-radius: 22px;
+  flex-direction: column;
+  overflow: hidden;
+  background: #ffffff;
+  box-shadow: 0 24px 70px rgba(15, 23, 42, .3);
+}
+
+.day-details-dialog:focus {
+  outline: none;
+}
+
+.day-details-header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 14px;
+  padding: 18px 18px 14px;
+  border-bottom: 1px solid #e2e8f0;
+  background: #f8fbff;
+}
+
+.day-details-header h3,
+.day-details-header p,
+.day-details-content h4,
+.day-details-content p {
+  margin: 0;
+}
+
+.day-details-header h3 {
+  color: #111827;
+  font-size: 20px;
+  line-height: 1.25;
+}
+
+.day-details-eyebrow {
+  margin-bottom: 4px !important;
+  color: #2563eb;
+  font-size: 11px;
+  font-weight: 900;
+  letter-spacing: .08em;
+  text-transform: uppercase;
+}
+
+.day-details-close {
+  display: grid;
+  width: 42px;
+  height: 42px;
+  flex: 0 0 42px;
+  padding: 0;
+  place-items: center;
+  border: 1px solid #fecaca;
+  border-radius: 50%;
+  color: #dc2626;
+  background: #fff1f2;
+  font-size: 27px;
+  line-height: 1;
+}
+
+.day-details-content {
+  display: grid;
+  gap: 14px;
+  padding: 17px 18px 20px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+.day-details-content > h4 {
+  color: #111827;
+  font-size: 18px;
+}
+
+.day-details-shifts,
+.day-roster-list {
+  display: grid;
+  gap: 9px;
+}
+
+.day-details-shift,
+.day-roster-person {
+  display: grid;
+  gap: 4px;
+  padding: 12px 13px;
+  border: 1px solid #dbeafe;
+  border-radius: 13px;
+  background: #f8fbff;
+}
+
+.day-details-shift strong,
+.day-roster-person > strong {
+  color: #111827;
+  font-size: 15px;
+}
+
+.day-details-shift span,
+.day-roster-shift span:last-child {
+  color: #334155;
+  font-weight: 750;
+}
+
+.day-details-shift small {
+  color: #5b21b6;
+  font-weight: 800;
+}
+
+.day-details-empty {
+  padding: 16px;
+  border-radius: 13px;
+  color: #64748b;
+  background: #f1f5f9;
+  text-align: center;
+}
+
+.day-details-availability {
+  display: grid;
+  gap: 5px;
+  padding: 13px;
+  border: 1px solid #fde68a;
+  border-radius: 13px;
+  color: #475569;
+  background: #fffbeb;
+}
+
+.day-details-availability h4,
+.day-details-availability strong {
+  color: #78350f;
+}
+
+.day-details-availability .error {
+  color: #b91c1c;
+}
+
+.day-details-primary,
+.day-details-back {
+  min-height: 46px;
+  padding: 0 15px;
+  border-radius: 12px;
+  font-weight: 850;
+}
+
+.day-details-primary {
+  border: 0;
+  color: #ffffff;
+  background: #2563eb;
+}
+
+.day-details-back {
+  border: 1px solid #bfdbfe;
+  color: #1d4ed8;
+  background: #eff6ff;
+  text-align: left;
+}
+
+.day-roster-shift {
+  display: grid;
+  grid-template-columns: minmax(90px, auto) minmax(0, 1fr);
+  gap: 9px;
+  color: #475569;
+  font-size: 13px;
+}
+
+.day-roster-shift span:first-child {
+  font-variant-numeric: tabular-nums;
+  font-weight: 850;
+}
+
+@media (max-width: 520px) {
+  .day-details-overlay {
+    padding-right: 10px;
+    padding-left: 10px;
+  }
+
+  .day-details-dialog {
+    max-height: calc(100dvh - max(20px, env(safe-area-inset-top)) -
+      max(20px, env(safe-area-inset-bottom)));
+    border-radius: 18px;
+  }
+
+  .day-details-header,
+  .day-details-content {
+    padding-right: 14px;
+    padding-left: 14px;
+  }
 }
 
 @media (min-width: 521px) and (max-width: 759px) {

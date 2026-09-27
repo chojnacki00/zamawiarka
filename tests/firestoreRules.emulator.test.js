@@ -1955,6 +1955,106 @@ test('can_view_schedule czyta publiczny grafik i własną dyspozycyjność', asy
   )))
 })
 
+test('pracownik czyta pełną publiczną obsadę dnia, ale tylko własną dyspozycję', async () => {
+  const dateKey = '2026-09-05'
+  await seedEmployeeAccess({
+    permissions: { can_view_schedule: true }
+  })
+  await seed([
+    [`users/restaurant-a/grafik_opublikowane_dni/${dateKey}`, {
+      id: dateKey,
+      date: dateKey,
+      scheduleId: 'schedule-1',
+      publishedRevision: 1,
+      employeeIds: ['employee-1', 'employee-2'],
+      shifts: [{
+        id: 'shift-1',
+        shiftGroupId: 'group-1',
+        employeeId: 'employee-1',
+        employeeNameSnapshot: 'Jan Testowy',
+        positionId: 'position-1',
+        positionNameSnapshot: 'Kucharz',
+        from: '09:00',
+        to: '16:00',
+        shiftType: 'REGULAR'
+      }, {
+        id: 'shift-2',
+        shiftGroupId: 'group-1',
+        employeeId: 'employee-2',
+        employeeNameSnapshot: 'Anna Testowa',
+        positionId: 'position-1',
+        positionNameSnapshot: 'Kucharz',
+        from: '16:00',
+        to: '22:00',
+        shiftType: 'REGULAR'
+      }],
+      schemaVersion: 1,
+      publishedAt: now(),
+      updatedAt: now()
+    }],
+    [`users/restaurant-a/grafik_dyspozycyjnosc/employee-1_${dateKey}`, {
+      employeeId: 'employee-1',
+      date: dateKey,
+      type: 'full'
+    }],
+    [`users/restaurant-a/grafik_dyspozycyjnosc/employee-2_${dateKey}`, {
+      employeeId: 'employee-2',
+      date: dateKey,
+      type: 'unavailable'
+    }]
+  ])
+  const db = context({
+    uid: 'employee-auth',
+    email: 'employee@example.com'
+  }).firestore()
+
+  const publicDay = await assertSucceeds(getDoc(doc(
+    db,
+    `users/restaurant-a/grafik_opublikowane_dni/${dateKey}`
+  )))
+  assert.equal(publicDay.data().shifts.length, 2)
+
+  const ownAvailability = await assertSucceeds(getDocs(query(
+    collection(db, 'users/restaurant-a/grafik_dyspozycyjnosc'),
+    where('employeeId', '==', 'employee-1'),
+    where('date', '==', dateKey)
+  )))
+  assert.equal(ownAvailability.size, 1)
+  await assertFails(getDoc(doc(
+    db,
+    `users/restaurant-a/grafik_dyspozycyjnosc/employee-2_${dateKey}`
+  )))
+})
+
+test('manager grafiku może odczytać dyspozycję wybranego pracownika', async () => {
+  const dateKey = '2026-09-05'
+  await seedEmployeeAccess({
+    permissions: {
+      can_view_schedule: true,
+      can_manage_schedule: true
+    }
+  })
+  await seed([[
+    `users/restaurant-a/grafik_dyspozycyjnosc/employee-2_${dateKey}`,
+    {
+      employeeId: 'employee-2',
+      date: dateKey,
+      type: 'preferred_off'
+    }
+  ]])
+  const db = context({
+    uid: 'employee-auth',
+    email: 'employee@example.com'
+  }).firestore()
+
+  const selectedAvailability = await assertSucceeds(getDocs(query(
+    collection(db, 'users/restaurant-a/grafik_dyspozycyjnosc'),
+    where('employeeId', '==', 'employee-2'),
+    where('date', '==', dateKey)
+  )))
+  assert.equal(selectedAvailability.size, 1)
+})
+
 test('pracownik zapisuje własną dyspozycję atomowo tylko w otwartym dniu', async () => {
   const dateKey = '2026-09-20'
   const availabilityId = `employee-1_${dateKey}`

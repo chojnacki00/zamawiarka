@@ -563,6 +563,60 @@ export const buildPublishedCalendarDayPresentation = ({
   }
 }
 
+const getPublishedEmployeeName = shift => (
+  String(shift?.employeeNameSnapshot || '').trim() || 'Nieznany pracownik'
+)
+
+export const buildPublishedEmployeeDayDetails = ({
+  day,
+  employeeId
+} = {}) => {
+  const shifts = sortPublishedShiftsForDisplay(
+    getEmployeePublishedShifts({ day, employeeId })
+  )
+
+  return shifts.map(shift => {
+    const presentation = getPublishedShiftCardPresentation(shift)
+
+    return {
+      id: presentation.id,
+      timeLabel: presentation.timeLabel,
+      positionLabel: presentation.positionLabel,
+      isExtra: presentation.isExtra
+    }
+  })
+}
+
+export const buildPublishedDayRoster = ({ day } = {}) => {
+  const employeesById = new Map()
+
+  sortPublishedShiftsForDisplay(day?.shifts).forEach(shift => {
+    const employeeId = String(shift?.employeeId || '').trim()
+    if (!employeeId) return
+
+    if (!employeesById.has(employeeId)) {
+      employeesById.set(employeeId, {
+        employeeId,
+        employeeName: getPublishedEmployeeName(shift),
+        shifts: []
+      })
+    }
+
+    const presentation = getPublishedShiftCardPresentation(shift)
+    employeesById.get(employeeId).shifts.push({
+      id: presentation.id,
+      timeLabel: presentation.timeLabel,
+      positionLabel: presentation.positionLabel,
+      isExtra: presentation.isExtra
+    })
+  })
+
+  return [...employeesById.values()].sort((first, second) => (
+    first.employeeName.localeCompare(second.employeeName, 'pl') ||
+    first.employeeId.localeCompare(second.employeeId)
+  ))
+}
+
 export const chooseInitialPublishedMonth = ({
   currentMonthKey,
   publishedMonthKeys = []
