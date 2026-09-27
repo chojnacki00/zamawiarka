@@ -3144,14 +3144,14 @@ const formatDayMonth = key => {
 .add-button.quick-add.quick-add-extra {
   border-color: var(--availability-accent);
   color: var(--availability-accent);
-  background: #f7f0ff;
+  background: #eadcff;
 }
 
 .add-button.quick-add.quick-add-extra:hover,
 .add-button.quick-add.quick-add-extra:focus-visible {
   border-color: var(--availability-accent);
   color: var(--availability-accent);
-  background: #f1e4ff;
+  background: #e4ccff;
 }
 
 .employee-day-availability {
