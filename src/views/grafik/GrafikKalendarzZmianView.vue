@@ -213,7 +213,10 @@
                 : 'Nie masz zmiany' }}
             </p>
 
-            <section class="day-details-availability">
+            <section
+              class="day-details-availability"
+              :class="selectedAvailabilityDetails.className"
+            >
               <h4>Dyspozycja</h4>
               <p v-if="!authorizedEmployeeId">
                 Wybierz pracownika, aby zobaczyć jego dyspozycję.
@@ -1153,18 +1156,45 @@ onUnmounted(() => {
 }
 
 .day-details-availability {
+  --availability-border: #86efac;
+  --availability-background: #dcfce7;
+  --availability-text: #15803d;
   display: grid;
   gap: 5px;
   padding: 13px;
-  border: 1px solid #fde68a;
+  border: 1px solid var(--availability-border);
   border-radius: 13px;
-  color: #475569;
-  background: #fffbeb;
+  color: var(--availability-text);
+  background: var(--availability-background);
 }
 
 .day-details-availability h4,
 .day-details-availability strong {
-  color: #78350f;
+  color: inherit;
+}
+
+.day-details-availability.availability-full {
+  --availability-border: #86efac;
+  --availability-background: #dcfce7;
+  --availability-text: #15803d;
+}
+
+.day-details-availability.availability-partial {
+  --availability-border: #93c5fd;
+  --availability-background: #dbeafe;
+  --availability-text: #2563eb;
+}
+
+.day-details-availability.availability-preferred-off {
+  --availability-border: #fde047;
+  --availability-background: #fef3c7;
+  --availability-text: #a16207;
+}
+
+.day-details-availability.availability-unavailable {
+  --availability-border: #fca5a5;
+  --availability-background: #fee2e2;
+  --availability-text: #dc2626;
 }
 
 .day-details-availability .error {

@@ -51,6 +51,7 @@ export const buildPublishedAvailabilityDetails = record => {
 
   return {
     label: presentation.label,
+    className: presentation.className,
     source: presentation.source,
     sourceLabel: presentation.source === 'manager'
       ? 'Obowiązuje wpis managera'
