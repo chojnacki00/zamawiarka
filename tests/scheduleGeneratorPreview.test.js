@@ -441,6 +441,87 @@ test('podzielony wakat ma jeden status częściowy i nie podwaja liczników', ()
   })
 })
 
+test('status całej obsadzonej zmiany uwzględnia ostrzeżenie dowolnej części', () => {
+  const workingShifts = [
+    {
+      id: 'slot__segment_1', requirementId: 'slot', segmentIndex: 1,
+      segmentCount: 2, from: '09:00', to: '16:00', employeeId: 'e1', warnings: []
+    },
+    {
+      id: 'slot__segment_2', requirementId: 'slot', segmentIndex: 2,
+      segmentCount: 2, from: '16:00', to: '22:00', employeeId: 'e2',
+      assignmentSource: 'MANUAL', warnings: ['Pracownik poprosił o wolne.']
+    }
+  ]
+
+  assert.equal(
+    getScheduleVacancyStatus(workingShifts[0], workingShifts).className,
+    'vacancy-warning'
+  )
+  assert.equal(
+    getScheduleVacancyStatus(workingShifts[0], workingShifts).label,
+    'Obsadzony z ostrzeżeniem'
+  )
+  assert.equal(
+    getScheduleVacancyStatus(workingShifts[0], [workingShifts[0]]).className,
+    'vacancy-filled'
+  )
+  assert.equal(
+    getScheduleVacancyStatus(workingShifts[1], [workingShifts[1]]).className,
+    'vacancy-warning'
+  )
+})
+
+test('ostrzeżenia dostępności zawierają pracownika, datę i godziny zmiany', () => {
+  const input = buildScheduleGeneratorPreviewInput({
+    schedule: schedule(), days: days(), planningContext: planningContext()
+  })
+  input.days[0].shifts.find(shift => shift.id === 'manual').warnings = [
+    'Pracownik oznaczył, że nie może pracować.'
+  ]
+  const result = {
+    assignments: [{
+      date: '2026-09-20', dayId: '2026-09-20', shiftId: 'automatic',
+      positionId: 'position-1', from: '09:00', to: '17:00',
+      employeeId: 'employee-2', employeeNameSnapshot: 'Jan Testowy',
+      warnings: [{
+        code: 'AVAILABILITY_PREFERRED_OFF',
+        message: 'Pracownik poprosił o wolne.'
+      }]
+    }],
+    protectedAssignments: [{
+      date: '2026-09-20', dayId: '2026-09-20', shiftId: 'manual',
+      employeeId: 'employee-1', employeeNameSnapshot: 'Anna Testowy',
+      assignmentSource: 'MANUAL'
+    }],
+    unfilled: [],
+    warnings: [{
+      code: 'AVAILABILITY_PREFERRED_OFF',
+      message: 'Pracownik poprosił o wolne.'
+    }],
+    limitations: [],
+    employeeSummaries: [],
+    diagnostics: { searchLimitReached: false }
+  }
+
+  const model = buildScheduleGeneratorPreviewModel({ input, result })
+  const messages = model.warnings.map(warning => warning.message)
+
+  assert.ok(messages.some(message => (
+    message.includes('Anna Testowy') &&
+    message.includes('20.09.2026') &&
+    message.includes('09:00–17:00') &&
+    message.includes('nie może pracować')
+  )))
+  assert.ok(messages.some(message => (
+    message.includes('Jan Testowy') &&
+    message.includes('20.09.2026') &&
+    message.includes('09:00–17:00') &&
+    message.includes('poprosił o wolne')
+  )))
+  assert.equal(messages.includes('Pracownik poprosił o wolne.'), false)
+})
+
 test('odmienia liczbę ostrzeżeń po polsku', () => {
   assert.equal(getWarningsLabel(1), '1 ostrzeżenie')
   assert.equal(getWarningsLabel(2), '2 ostrzeżenia')
@@ -837,6 +918,11 @@ test('widok grupuje części w niebieskiej ramce i zachowuje ich osobne statusy'
   assert.match(view, />Podzielona zmiana</)
   assert.match(view, /getSegmentVacancyStatus\(shift\)\.className/)
   assert.match(view, /getRequirementVacancyStatus\(requirement, day\)\.label/)
+  assert.match(view, /class="editor-heading-summary"/)
+  assert.doesNotMatch(
+    view,
+    /formatDate\(schedule\.dateFrom\).*formatDate\(schedule\.dateTo\)/
+  )
   assert.match(view, /Cofnij podział/)
   assert.match(view, /Kopiuj podział/)
   assert.match(view, /Dołącz obsadę/)

@@ -15,10 +15,18 @@
       <template v-else-if="schedule">
         <section class="editor-header">
           <div class="heading-row">
-            <div>
-              <div class="kicker">WERSJA ROBOCZA</div>
-              <h3>{{ schedule.name }}</h3>
-              <p>{{ formatDate(schedule.dateFrom) }} – {{ formatDate(schedule.dateTo) }}</p>
+            <div class="editor-heading-summary">
+              <div class="editor-heading-title">
+                <div class="kicker">WERSJA ROBOCZA</div>
+                <h3>{{ schedule.name }}</h3>
+              </div>
+              <div class="summary-grid">
+                <div><strong>{{ days.length }}</strong><span>Dni</span></div>
+                <div><strong>{{ schedule.vacanciesCount || 0 }}</strong><span>Wakaty</span></div>
+                <div><strong>{{ schedule.assignedCount || 0 }}</strong><span>Obsadzone wakaty</span></div>
+                <div><strong>{{ schedule.unfilledCount || 0 }}</strong><span>Nieobsadzonych</span></div>
+                <div><strong>{{ schedule.extraShiftsCount || 0 }}</strong><span>Dodatkowych</span></div>
+              </div>
             </div>
             <div class="header-actions">
               <span
@@ -59,14 +67,6 @@
             class="unpublished-changes-notice"
           >
             Grafik zawiera zmiany, które nie zostały jeszcze opublikowane.
-          </div>
-
-          <div class="summary-grid">
-            <div><strong>{{ days.length }}</strong><span>Dni</span></div>
-            <div><strong>{{ schedule.vacanciesCount || 0 }}</strong><span>Wakaty</span></div>
-            <div><strong>{{ schedule.assignedCount || 0 }}</strong><span>Obsadzone wakaty</span></div>
-            <div><strong>{{ schedule.unfilledCount || 0 }}</strong><span>Nieobsadzonych</span></div>
-            <div><strong>{{ schedule.extraShiftsCount || 0 }}</strong><span>Dodatkowych</span></div>
           </div>
 
           <ScheduleGeneratorPreviewBar
@@ -3400,18 +3400,31 @@ const formatDayMonth = key => {
   align-items: center;
 }
 
+.schedule-workspace-screen .editor-heading-summary {
+  display: flex;
+  min-width: 0;
+  flex: 1 1 auto;
+  align-items: center;
+  gap: 12px;
+}
+
+.schedule-workspace-screen .editor-heading-title {
+  min-width: 0;
+  flex: 0 1 auto;
+}
+
 .schedule-workspace-screen .kicker {
   margin-bottom: 2px;
   font-size: 9px;
 }
 
 .schedule-workspace-screen .heading-row h3 {
-  margin-bottom: 1px;
+  max-width: 320px;
+  margin-bottom: 0;
+  overflow: hidden;
   font-size: 17px;
-}
-
-.schedule-workspace-screen .heading-row p {
-  font-size: 11px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .schedule-workspace-screen .header-actions {
@@ -3435,7 +3448,7 @@ const formatDayMonth = key => {
 
 .schedule-workspace-screen .summary-grid {
   display: flex;
-  margin-top: 7px;
+  margin-top: 0;
   padding: 4px 6px;
   border-radius: 9px;
   background: #f8fafc;
@@ -3457,6 +3470,13 @@ const formatDayMonth = key => {
 
 .schedule-workspace-screen .summary-grid span {
   margin: 0;
+  font-size: 10px;
+}
+
+.schedule-workspace-screen .unpublished-changes-notice {
+  margin-top: 5px;
+  padding: 5px 8px;
+  border-radius: 8px;
   font-size: 10px;
 }
 
@@ -4199,6 +4219,16 @@ const formatDayMonth = key => {
   .schedule-workspace-screen .heading-row {
     align-items: stretch;
     flex-direction: column;
+  }
+
+  .schedule-workspace-screen .editor-heading-summary {
+    align-items: flex-start;
+    flex-direction: column;
+    gap: 6px;
+  }
+
+  .schedule-workspace-screen .heading-row h3 {
+    max-width: 100%;
   }
 
   .schedule-workspace-screen .header-actions {
