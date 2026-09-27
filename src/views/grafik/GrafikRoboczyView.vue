@@ -143,13 +143,20 @@
                               <strong>Podzielona zmiana</strong>
                               <span>{{ requirement.from }}–{{ requirement.to }}</span>
                             </div>
-                            <button
-                              v-if="!isGeneratorPreview"
-                              type="button"
-                              class="restore-split-button"
-                              :disabled="isSaving"
-                              @click.stop="openRestoreSplitModal(day, requirement)"
-                            >Cofnij podział</button>
+                            <div v-if="!isGeneratorPreview" class="split-vacancy-actions">
+                              <button
+                                type="button"
+                                class="copy-split-button"
+                                :disabled="isSaving"
+                                @click.stop="openCopySplitModal(day, requirement)"
+                              >Kopiuj podział</button>
+                              <button
+                                type="button"
+                                class="restore-split-button"
+                                :disabled="isSaving"
+                                @click.stop="openRestoreSplitModal(day, requirement)"
+                              >Cofnij podział</button>
+                            </div>
                           </div>
                           <div
                             class="split-vacancy-status"
@@ -850,6 +857,152 @@
       </div>
     </div>
 
+    <div
+      v-if="showCopySplitModal && selectedCopySourceRequirement"
+      class="app-dialog-overlay copy-split-overlay"
+      @click.self="closeCopySplitModal"
+    >
+      <div class="app-dialog-card copy-split-dialog">
+        <div class="copy-split-scroll">
+          <button
+            class="modal-close-button"
+            type="button"
+            aria-label="Zamknij"
+            :disabled="isSaving"
+            @click="closeCopySplitModal"
+          >×</button>
+          <div class="modal-kicker">
+            {{ formatDateWithWeekday(selectedCopySourceDay?.date) }}
+          </div>
+          <div class="app-dialog-title">Kopiuj podział</div>
+          <div class="copy-split-source">
+            <strong>{{ getPositionName(selectedCopySourceRequirement.segments[0]) }}</strong>
+            <span>{{ selectedCopySourceRequirement.from }}–{{ selectedCopySourceRequirement.to }}</span>
+          </div>
+          <p class="copy-split-description">
+            Wybierz konkretne wakaty, które mają otrzymać taki sam układ części.
+          </p>
+
+          <label
+            v-if="splitCopySourceHasAssignments"
+            class="copy-split-assignments-option"
+          >
+            <input
+              v-model="includeSplitCopyAssignments"
+              type="checkbox"
+              :disabled="isSaving"
+            >
+            <span>
+              <strong>Dołącz obsadę</strong>
+              <small>Skopiowane przydziały będą zapisane jako ręczne.</small>
+            </span>
+          </label>
+
+          <div class="copy-split-targets">
+            <strong class="copy-split-section-title">Dni i wakaty docelowe</strong>
+            <label
+              v-for="target in splitCopyTargetOptions"
+              :key="target.id"
+              class="copy-split-target"
+              :class="{ disabled: !target.selectable }"
+            >
+              <input
+                type="checkbox"
+                :checked="selectedSplitCopyTargetIds.includes(target.id)"
+                :disabled="isSaving || !target.selectable"
+                @change="toggleSplitCopyTarget(target.id)"
+              >
+              <span>
+                <strong>{{ formatDateWithWeekday(target.date) }}</strong>
+                <small>
+                  {{ target.positionName }} · {{ target.from }}–{{ target.to }}
+                  <template v-if="target.occurrenceCount > 1">
+                    · wakat {{ target.occurrence }} z {{ target.occurrenceCount }}
+                  </template>
+                </small>
+                <em v-if="target.reason">{{ target.reason }}</em>
+              </span>
+            </label>
+          </div>
+
+          <div v-if="splitCopyPreview.rows.length" class="copy-split-preview">
+            <strong class="copy-split-section-title">Podgląd docelowych zmian</strong>
+            <article v-for="row in splitCopyPreview.rows" :key="row.id">
+              <strong>{{ formatDateWithWeekday(row.date) }}</strong>
+              <span v-for="segment in row.segments" :key="segment.id">
+                {{ segment.from }}–{{ segment.to }} · {{ segment.employeeName }}
+              </span>
+            </article>
+          </div>
+
+          <div v-if="splitCopyPreview.warnings.length" class="copy-split-warnings">
+            <strong class="copy-split-section-title">Ostrzeżenia przed zapisem</strong>
+            <article v-for="warning in splitCopyPreview.warnings" :key="warning.id">
+              <strong>
+                {{ formatDateWithWeekday(warning.date) }} · {{ warning.employeeName }} ·
+                {{ warning.from }}–{{ warning.to }}
+              </strong>
+              <span v-for="message in warning.messages" :key="message">{{ message }}</span>
+            </article>
+          </div>
+
+          <div v-if="splitCopyError || splitCopyPreview.error" class="modal-error">
+            {{ splitCopyError || splitCopyPreview.error }}
+          </div>
+        </div>
+        <div class="app-dialog-actions copy-split-dialog-actions">
+          <button
+            class="app-dialog-button app-dialog-cancel"
+            type="button"
+            :disabled="isSaving"
+            @click="closeCopySplitModal"
+          >Anuluj</button>
+          <button
+            class="app-dialog-button app-dialog-ok"
+            type="button"
+            :disabled="isSaving || !splitCopyPreview.targets.length"
+            @click="requestSplitCopy"
+          >{{ isSaving ? 'Kopiowanie...' : 'Kopiuj podział' }}</button>
+        </div>
+      </div>
+    </div>
+
+    <div
+      v-if="showCopySplitOverrideConfirm"
+      class="app-dialog-overlay split-copy-confirm-overlay"
+    >
+      <div class="app-dialog-card confirm-dialog">
+        <div class="app-dialog-icon warning-icon">!</div>
+        <div class="app-dialog-title">Kopiować mimo ograniczeń?</div>
+        <div class="app-dialog-message">
+          Skopiowana obsada narusza ograniczenia w wybranych dniach. Sprawdź ostrzeżenia i świadomie potwierdź zapis.
+        </div>
+        <div class="warning-list split-copy-confirm-warnings">
+          <template v-for="warning in splitCopyPreview.warnings" :key="warning.id">
+            <strong>
+              {{ formatDateWithWeekday(warning.date) }} · {{ warning.employeeName }} ·
+              {{ warning.from }}–{{ warning.to }}
+            </strong>
+            <span v-for="message in warning.messages" :key="message">{{ message }}</span>
+          </template>
+        </div>
+        <div class="app-dialog-actions">
+          <button
+            class="app-dialog-button app-dialog-cancel"
+            type="button"
+            :disabled="isSaving"
+            @click="showCopySplitOverrideConfirm = false"
+          >Wróć</button>
+          <button
+            class="app-dialog-button confirm-button"
+            type="button"
+            :disabled="isSaving"
+            @click="saveSplitCopy"
+          >{{ isSaving ? 'Kopiowanie...' : 'Kopiuj mimo ograniczeń' }}</button>
+        </div>
+      </div>
+    </div>
+
     <div v-if="showRemoveConfirm && selectedShift" class="app-dialog-overlay confirm-overlay">
       <div class="app-dialog-card confirm-dialog">
         <button
@@ -962,6 +1115,7 @@ import {
 import { getEmploymentRuleWarnings } from '../../utils/employmentRules.js'
 import { shouldShowEmployeeDayQuickAdd } from '../../utils/scheduleStructure.js'
 import {
+  assignShiftManually,
   getWorkingRequirementSummaries,
   getWorkingShiftCounters,
   isAutomaticAssignment,
@@ -969,6 +1123,10 @@ import {
   isSplitShiftSegment,
   splitRegularVacancy
 } from '../../utils/scheduleAssignments.js'
+import {
+  copySplitRequirementToDay,
+  getSplitCopyTargetOptions
+} from '../../utils/scheduleSplitCopy.js'
 import {
   hasAvailabilityRangeWarning,
   shouldShowGeneralOverride
@@ -1027,6 +1185,13 @@ const showRestoreSplitModal = ref(false)
 const selectedSplitRequirement = ref(null)
 const selectedSplitDay = ref(null)
 const restoreSplitError = ref('')
+const showCopySplitModal = ref(false)
+const showCopySplitOverrideConfirm = ref(false)
+const selectedCopySourceDay = ref(null)
+const selectedCopySourceRequirement = ref(null)
+const selectedSplitCopyTargetIds = ref([])
+const includeSplitCopyAssignments = ref(false)
+const splitCopyError = ref('')
 const pendingAssignment = ref(null)
 const isSaving = ref(false)
 const saveState = ref('')
@@ -1107,6 +1272,31 @@ const canRestoreSelectedSplit = computed(() => (
   Boolean(selectedSplitRequirement.value?.segments?.length) &&
   selectedSplitRequirement.value.segments.every(shift => !shift.employeeId)
 ))
+const splitCopySourceHasAssignments = computed(() => (
+  selectedCopySourceRequirement.value?.segments?.some(
+    segment => Boolean(segment.employeeId)
+  ) || false
+))
+const splitCopyTargetOptions = computed(() => {
+  if (!selectedCopySourceDay.value || !selectedCopySourceRequirement.value) {
+    return []
+  }
+  try {
+    return getSplitCopyTargetOptions({
+      days: days.value,
+      sourceDayId: selectedCopySourceDay.value.id,
+      sourceRequirement: selectedCopySourceRequirement.value
+    })
+  } catch {
+    return []
+  }
+})
+const selectedSplitCopyTargets = computed(() => {
+  const selected = new Set(selectedSplitCopyTargetIds.value)
+  return splitCopyTargetOptions.value.filter(option => (
+    option.selectable && selected.has(option.id)
+  ))
+})
 const canGenerateSchedule = computed(() => (
   authorizationStore.hasPermission('can_manage_schedule') &&
   Boolean(schedule.value)
@@ -1812,7 +2002,12 @@ const getAvailabilityInfo = (employee, day, shift) => {
   if (effective.source === 'manager') statusLabel += ' · poprawka managera'
   return { type, source: effective.source, statusLabel, statusClass, rank, warnings }
 }
-const getCandidateInfo = (employee, day, shift) => {
+const getCandidateInfo = (
+  employee,
+  day,
+  shift,
+  scheduleDays = days.value
+) => {
   const availability = getAvailabilityInfo(employee, day, shift)
   const otherShifts = getEmployeeShifts(day, employee.id).filter(item => item.id !== shift.id)
   const warnings = [...availability.warnings]
@@ -1823,7 +2018,7 @@ const getCandidateInfo = (employee, day, shift) => {
   warnings.push(...getEmploymentRuleWarnings({
     employee,
     profile: employmentProfilesById.value.get(employee.employmentProfileId),
-    days: days.value,
+    days: scheduleDays,
     day,
     shift
   }))
@@ -1867,6 +2062,155 @@ const getCandidateInfo = (employee, day, shift) => {
     otherShiftLabel
   }
 }
+const splitCopyPreview = computed(() => {
+  const sourceRequirement = selectedCopySourceRequirement.value
+  const selectedTargets = selectedSplitCopyTargets.value
+  if (!sourceRequirement || !selectedTargets.length) {
+    return { rows: [], warnings: [], targets: [], error: '' }
+  }
+
+  try {
+    const sourceAssignments = (sourceRequirement.segments || [])
+      .filter(segment => segment.employeeId)
+      .map(segment => ({
+        segmentIndex: Number(segment.segmentIndex),
+        employeeId: segment.employeeId,
+        employeeNameSnapshot: getShiftEmployeeName(segment),
+        warnings: [],
+        decision: null
+      }))
+    if (
+      includeSplitCopyAssignments.value &&
+      sourceAssignments.some(assignment => (
+        !employeesById.value.has(assignment.employeeId)
+      ))
+    ) {
+      throw new Error(
+        'Nie można dołączyć obsady, ponieważ jeden z pracowników nie występuje już w snapshotcie grafiku.'
+      )
+    }
+
+    const previewDays = days.value.map(day => ({
+      ...day,
+      workingShifts: (day.workingShifts || []).map(shift => ({ ...shift }))
+    }))
+    const previewDaysById = new Map(previewDays.map(day => [day.id, day]))
+
+    selectedTargets.forEach(target => {
+      const currentDay = previewDaysById.get(target.dayId)
+      const copied = copySplitRequirementToDay({
+        day: currentDay,
+        targetShiftId: target.shiftId,
+        sourceRequirement,
+        includeAssignments: includeSplitCopyAssignments.value,
+        assignments: includeSplitCopyAssignments.value
+          ? sourceAssignments
+          : []
+      })
+      previewDaysById.set(target.dayId, copied.day)
+      const dayIndex = previewDays.findIndex(day => day.id === target.dayId)
+      previewDays[dayIndex] = copied.day
+    })
+
+    const warnings = []
+    const rows = []
+    const targets = selectedTargets.map(target => {
+      let targetDay = previewDaysById.get(target.dayId)
+      let copiedSegments = (targetDay.workingShifts || [])
+        .filter(shift => shift.requirementId === target.shiftId)
+        .sort((first, second) => (
+          Number(first.segmentIndex) - Number(second.segmentIndex)
+        ))
+
+      if (includeSplitCopyAssignments.value) {
+        const replacements = new Map()
+        copiedSegments.forEach(segment => {
+          if (!segment.employeeId) return
+          const employee = employeesById.value.get(segment.employeeId)
+          if (!employee) return
+          const candidate = getCandidateInfo(
+            employee,
+            targetDay,
+            segment,
+            previewDays
+          )
+          const assigned = assignShiftManually(segment, {
+            employeeId: employee.id,
+            employeeNameSnapshot: getEmployeeName(employee),
+            warnings: candidate.warnings,
+            decision: {
+              competency: candidate.competency,
+              availabilityType: candidate.availabilityType,
+              availabilitySource: candidate.availabilitySource,
+              availabilityLabel: candidate.statusLabel
+            }
+          })
+          replacements.set(segment.id, assigned)
+          if (candidate.warnings.length) {
+            warnings.push({
+              id: `${target.id}:${segment.segmentIndex}:${employee.id}`,
+              dayId: target.dayId,
+              date: target.date,
+              employeeId: employee.id,
+              employeeName: getEmployeeName(employee),
+              from: segment.from,
+              to: segment.to,
+              messages: candidate.warnings
+            })
+          }
+        })
+        targetDay = {
+          ...targetDay,
+          workingShifts: targetDay.workingShifts.map(shift => (
+            replacements.get(shift.id) || shift
+          ))
+        }
+        previewDaysById.set(target.dayId, targetDay)
+        const dayIndex = previewDays.findIndex(day => day.id === target.dayId)
+        previewDays[dayIndex] = targetDay
+        copiedSegments = copiedSegments.map(segment => (
+          replacements.get(segment.id) || segment
+        ))
+      }
+
+      rows.push({
+        ...target,
+        segments: copiedSegments.map(segment => ({
+          id: segment.id,
+          from: segment.from,
+          to: segment.to,
+          employeeName: segment.employeeId
+            ? getShiftEmployeeName(segment)
+            : 'Wolna część'
+        }))
+      })
+
+      return {
+        dayId: target.dayId,
+        shiftId: target.shiftId,
+        expectedDayRevision: target.expectedDayRevision,
+        assignments: copiedSegments
+          .filter(segment => segment.employeeId)
+          .map(segment => ({
+            segmentIndex: Number(segment.segmentIndex),
+            employeeId: segment.employeeId,
+            employeeNameSnapshot: getShiftEmployeeName(segment),
+            warnings: segment.warnings || [],
+            decision: segment.decision || null
+          }))
+      }
+    })
+
+    return { rows, warnings, targets, error: '' }
+  } catch (error) {
+    return {
+      rows: [],
+      warnings: [],
+      targets: [],
+      error: error?.message || 'Nie udało się przygotować podglądu kopiowania.'
+    }
+  }
+})
 const reevaluateEmployeeAssignments = async employeeIds => {
   const affectedEmployeeIds = new Set(
     (Array.isArray(employeeIds) ? employeeIds : [])
@@ -2013,6 +2357,85 @@ const openRestoreSplitModal = (day, requirement) => {
   selectedSplitRequirement.value = requirement
   restoreSplitError.value = ''
   showRestoreSplitModal.value = true
+}
+const openCopySplitModal = (day, requirement) => {
+  selectedCopySourceDay.value = day
+  selectedCopySourceRequirement.value = requirement
+  selectedSplitCopyTargetIds.value = []
+  includeSplitCopyAssignments.value = false
+  splitCopyError.value = ''
+  showCopySplitOverrideConfirm.value = false
+  showCopySplitModal.value = true
+}
+const resetCopySplitModal = () => {
+  showCopySplitModal.value = false
+  showCopySplitOverrideConfirm.value = false
+  selectedCopySourceDay.value = null
+  selectedCopySourceRequirement.value = null
+  selectedSplitCopyTargetIds.value = []
+  includeSplitCopyAssignments.value = false
+  splitCopyError.value = ''
+}
+const closeCopySplitModal = () => {
+  if (isSaving.value) return
+  resetCopySplitModal()
+}
+const toggleSplitCopyTarget = targetId => {
+  const selected = new Set(selectedSplitCopyTargetIds.value)
+  if (selected.has(targetId)) selected.delete(targetId)
+  else selected.add(targetId)
+  selectedSplitCopyTargetIds.value = [...selected]
+  splitCopyError.value = ''
+}
+const requestSplitCopy = () => {
+  splitCopyError.value = splitCopyPreview.value.error
+  if (splitCopyError.value || !splitCopyPreview.value.targets.length) {
+    if (!splitCopyError.value) {
+      splitCopyError.value = 'Wybierz co najmniej jeden wakat docelowy.'
+    }
+    return
+  }
+  if (splitCopyPreview.value.warnings.length) {
+    showCopySplitOverrideConfirm.value = true
+    return
+  }
+  saveSplitCopy()
+}
+const saveSplitCopy = async () => {
+  if (
+    isSaving.value ||
+    !schedule.value ||
+    !selectedCopySourceDay.value ||
+    !selectedCopySourceRequirement.value ||
+    !splitCopyPreview.value.targets.length
+  ) return
+
+  isSaving.value = true
+  splitCopyError.value = ''
+  showCopySplitOverrideConfirm.value = false
+  setSaveState('saving')
+  try {
+    await scheduleDraftsStore.copySplitWorkingShift({
+      scheduleId: schedule.value.id,
+      sourceDayId: selectedCopySourceDay.value.id,
+      sourceRequirementId:
+        selectedCopySourceRequirement.value.requirementId,
+      targets: splitCopyPreview.value.targets,
+      includeAssignments: includeSplitCopyAssignments.value,
+      expectedScheduleRevision: schedule.value.workingRevision,
+      expectedSourceDayRevision:
+        selectedCopySourceDay.value.workingRevision
+    })
+    resetCopySplitModal()
+    setSaveState('saved')
+  } catch (error) {
+    console.error('Błąd kopiowania podziału:', error)
+    splitCopyError.value =
+      error?.message || 'Nie udało się skopiować podziału.'
+    setSaveState('error')
+  } finally {
+    isSaving.value = false
+  }
 }
 const closeRestoreSplitModal = () => {
   if (isSaving.value) return
@@ -3377,7 +3800,15 @@ const formatDayMonth = key => {
   font-weight: 800;
 }
 
-.restore-split-button {
+.split-vacancy-actions {
+  display: flex;
+  flex: 0 0 auto;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.restore-split-button,
+.copy-split-button {
   flex: 0 0 auto;
   padding: 4px 6px;
   border: 1px solid #93c5fd;
@@ -3386,6 +3817,11 @@ const formatDayMonth = key => {
   background: #fff;
   font-size: 8px;
   font-weight: 850;
+}
+
+.copy-split-button {
+  color: #fff;
+  background: #2563eb;
 }
 
 .split-vacancy-status {
@@ -3442,6 +3878,178 @@ const formatDayMonth = key => {
   background: #fff;
 }
 
+.copy-split-overlay {
+  z-index: 4000;
+}
+
+.split-copy-confirm-overlay {
+  z-index: 4200;
+}
+
+.copy-split-dialog {
+  display: flex;
+  width: min(94vw, 620px);
+  max-width: 620px;
+  max-height: min(92dvh, 820px);
+  padding: 0;
+  overflow: hidden;
+  flex-direction: column;
+  text-align: left;
+}
+
+.copy-split-scroll {
+  min-height: 0;
+  padding: 20px 20px 12px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  -webkit-overflow-scrolling: touch;
+}
+
+.copy-split-dialog-actions {
+  flex: 0 0 auto;
+  margin: 0;
+  padding: 12px 20px calc(14px + env(safe-area-inset-bottom));
+  border-top: 1px solid #e2e8f0;
+  background: #fff;
+  box-shadow: 0 -8px 20px rgba(15, 23, 42, .08);
+}
+
+.copy-split-source {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 12px;
+  border-radius: 12px;
+  color: #1e3a8a;
+  background: #eff6ff;
+}
+
+.copy-split-source span {
+  flex: 0 0 auto;
+  font-size: 16px;
+  font-weight: 850;
+}
+
+.copy-split-description {
+  margin: 10px 0 14px;
+  color: #64748b;
+  font-size: 13px;
+  line-height: 1.45;
+}
+
+.copy-split-assignments-option,
+.copy-split-target {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 11px 12px;
+  border: 1px solid #cbd5e1;
+  border-radius: 12px;
+  background: #fff;
+}
+
+.copy-split-assignments-option {
+  margin-bottom: 16px;
+  border-color: #93c5fd;
+  background: #eff6ff;
+}
+
+.copy-split-assignments-option input,
+.copy-split-target input {
+  width: 20px;
+  height: 20px;
+  margin: 1px 0 0;
+  flex: 0 0 auto;
+  accent-color: #2563eb;
+}
+
+.copy-split-assignments-option span,
+.copy-split-target span {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.copy-split-assignments-option strong,
+.copy-split-target strong {
+  color: #0f172a;
+  font-size: 13px;
+}
+
+.copy-split-assignments-option small,
+.copy-split-target small {
+  color: #64748b;
+  font-size: 11px;
+  line-height: 1.35;
+}
+
+.copy-split-targets {
+  display: grid;
+  gap: 7px;
+}
+
+.copy-split-target.disabled {
+  background: #f8fafc;
+  opacity: .72;
+}
+
+.copy-split-target em {
+  color: #b91c1c;
+  font-size: 11px;
+  font-style: normal;
+  font-weight: 800;
+}
+
+.copy-split-section-title {
+  display: block;
+  margin: 3px 0 7px;
+  color: #334155;
+  font-size: 12px;
+  font-weight: 900;
+  text-transform: uppercase;
+}
+
+.copy-split-preview,
+.copy-split-warnings {
+  display: grid;
+  gap: 7px;
+  margin-top: 16px;
+}
+
+.copy-split-preview article,
+.copy-split-warnings article {
+  display: flex;
+  padding: 10px 12px;
+  border-radius: 11px;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 12px;
+}
+
+.copy-split-preview article {
+  color: #1e3a8a;
+  background: #eff6ff;
+}
+
+.copy-split-warnings article {
+  color: #9a3412;
+  background: #fff7ed;
+}
+
+.split-copy-confirm-warnings {
+  max-height: min(42dvh, 320px);
+  overflow-y: auto;
+  text-align: left;
+}
+
+.split-copy-confirm-warnings strong {
+  margin-top: 5px;
+  color: #7c2d12;
+  font-size: 12px;
+}
+
 @media (max-height: 620px) {
   .split-shift-overlay,
   .time-picker-overlay {
@@ -3450,6 +4058,19 @@ const formatDayMonth = key => {
 
   .split-shift-dialog {
     max-height: calc(100dvh - 16px);
+  }
+
+  .copy-split-dialog {
+    max-height: calc(100dvh - 16px);
+  }
+
+  .copy-split-scroll {
+    padding: 12px 14px 8px;
+  }
+
+  .copy-split-dialog-actions {
+    padding-right: 14px;
+    padding-left: 14px;
   }
 
   .split-shift-scroll {

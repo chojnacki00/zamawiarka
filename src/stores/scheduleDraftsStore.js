@@ -55,12 +55,17 @@ import {
   assertShiftSplitRevision,
   clearRegularVacancyAssignment,
   createManualExtraShift,
+  getWorkingRequirementSummaries,
   getWorkingShiftCounters,
   isExtraShift,
   replaceShiftWarnings,
   restoreSplitVacancy,
   splitRegularVacancy
 } from '../utils/scheduleAssignments.js'
+import {
+  copySplitRequirementToDay,
+  getSplitCopySourceDefinition
+} from '../utils/scheduleSplitCopy.js'
 import {
   normalizeSchedulePositionColor
 } from '../utils/schedulePositionColors.js'
@@ -2132,6 +2137,212 @@ export const useScheduleDraftsStore = defineStore(
       return result
     }
 
+    const copySplitWorkingShift = async ({
+      scheduleId,
+      sourceDayId,
+      sourceRequirementId,
+      targets = [],
+      includeAssignments = false,
+      expectedScheduleRevision,
+      expectedSourceDayRevision
+    }) => {
+      useAuthorizationStore().requirePermission('can_manage_schedule')
+      const restaurantId = await getRestaurantId()
+      if (!restaurantId) {
+        throw new Error('Nie udało się rozpoznać restauracji.')
+      }
+      if (!scheduleId || !sourceDayId || !sourceRequirementId) {
+        throw new Error('Brak danych podziału do skopiowania.')
+      }
+      if (!Array.isArray(targets) || !targets.length) {
+        throw new Error('Wybierz co najmniej jeden wakat docelowy.')
+      }
+
+      const uniqueTargetKeys = new Set()
+      targets.forEach(target => {
+        const key = `${target?.dayId || ''}::${target?.shiftId || ''}`
+        if (!target?.dayId || !target?.shiftId || uniqueTargetKeys.has(key)) {
+          throw new Error('Lista wakatów docelowych jest nieprawidłowa.')
+        }
+        uniqueTargetKeys.add(key)
+      })
+
+      const targetDayIds = [...new Set(targets.map(target => target.dayId))]
+      const readDayIds = [...new Set([sourceDayId, ...targetDayIds])]
+      if (readDayIds.length + 1 > FIRESTORE_ATOMIC_WRITE_LIMIT) {
+        throw new Error('Wybrano zbyt wiele dni do jednego kopiowania.')
+      }
+
+      const scheduleRef = doc(db, 'users', restaurantId, 'grafiki', scheduleId)
+      const dayRefs = readDayIds.map(dayId => doc(
+        db,
+        'users',
+        restaurantId,
+        'grafik_dni',
+        getScheduleDayDocumentId(dayId)
+      ))
+
+      const result = await runTransaction(db, async transaction => {
+        const scheduleSnapshot = await transaction.get(scheduleRef)
+        const daySnapshots = []
+        for (const dayRef of dayRefs) {
+          daySnapshots.push(await transaction.get(dayRef))
+        }
+        if (!scheduleSnapshot.exists()) {
+          throw new Error('Nie znaleziono nagłówka grafiku.')
+        }
+        if (daySnapshots.some(snapshot => !snapshot.exists())) {
+          throw new Error(
+            'Jeden z wybranych dni już nie istnieje. Wyjdź z tego grafiku i otwórz go ponownie.'
+          )
+        }
+
+        const scheduleData = scheduleSnapshot.data()
+        const daysById = new Map(daySnapshots.map(snapshot => [
+          snapshot.id,
+          { id: snapshot.id, ...snapshot.data() }
+        ]))
+        const sourceDay = daysById.get(getScheduleDayDocumentId(sourceDayId))
+        assertScheduleDayBelongsToSchedule(sourceDay, scheduleId)
+        assertShiftSplitRevision({
+          schedule: scheduleData,
+          day: sourceDay,
+          expectedScheduleRevision,
+          expectedDayRevision: expectedSourceDayRevision
+        })
+
+        const sourceRequirement = getWorkingRequirementSummaries(
+          sourceDay.workingShifts
+        ).find(requirement => requirement.requirementId === sourceRequirementId)
+        if (!sourceRequirement) {
+          throw new Error(
+            'Źródłowy podział uległ zmianie. Otwórz kopiowanie ponownie.'
+          )
+        }
+        getSplitCopySourceDefinition(sourceRequirement)
+
+        const targetsByDay = new Map()
+        targets.forEach(target => {
+          const current = targetsByDay.get(target.dayId) || []
+          current.push(target)
+          targetsByDay.set(target.dayId, current)
+        })
+
+        const changedDays = []
+        let assignedDelta = 0
+        let unfilledDelta = 0
+        let publicationSchedule = {
+          ...scheduleData,
+          id: scheduleSnapshot.id
+        }
+
+        for (const [dayId, dayTargets] of targetsByDay) {
+          const normalizedDayId = getScheduleDayDocumentId(dayId)
+          const sourceDayData = daysById.get(normalizedDayId)
+          assertScheduleDayBelongsToSchedule(sourceDayData, scheduleId)
+          dayTargets.forEach(target => {
+            assertShiftSplitRevision({
+              schedule: scheduleData,
+              day: sourceDayData,
+              expectedScheduleRevision,
+              expectedDayRevision: target.expectedDayRevision
+            })
+          })
+
+          let nextDay = sourceDayData
+          dayTargets.forEach(target => {
+            nextDay = copySplitRequirementToDay({
+              day: nextDay,
+              targetShiftId: target.shiftId,
+              sourceRequirement,
+              includeAssignments,
+              assignments: target.assignments
+            }).day
+          })
+
+          const previousCounters = getWorkingShiftCounters(
+            sourceDayData.workingShifts
+          )
+          const nextCounters = getWorkingShiftCounters(nextDay.workingShifts)
+          assignedDelta += nextCounters.assignedCount - previousCounters.assignedCount
+          unfilledDelta += nextCounters.unfilledCount - previousCounters.unfilledCount
+          const employeeIds = [...new Set(
+            nextDay.workingShifts.map(shift => shift.employeeId).filter(Boolean)
+          )]
+          const publicationState = getWorkingEditPublicationState({
+            day: sourceDayData,
+            schedule: publicationSchedule,
+            nextWorkingShifts: nextDay.workingShifts,
+            knownDays: currentDays.value
+          })
+          nextDay = {
+            ...nextDay,
+            employeeIds,
+            workingRevision: (Number(sourceDayData.workingRevision) || 0) + 1,
+            hasUnpublishedChanges: publicationState.dayHasUnpublishedChanges
+          }
+          publicationSchedule = {
+            ...publicationSchedule,
+            hasUnpublishedChanges: publicationState.scheduleHasUnpublishedChanges,
+            unpublishedChangedDayIds: publicationState.unpublishedChangedDayIds
+          }
+          changedDays.push(nextDay)
+        }
+
+        const nextSchedule = {
+          ...publicationSchedule,
+          assignedCount: Math.max(
+            0,
+            (Number(scheduleData.assignedCount) || 0) + assignedDelta
+          ),
+          unfilledCount: Math.max(
+            0,
+            (Number(scheduleData.unfilledCount) || 0) + unfilledDelta
+          ),
+          workingRevision: (Number(scheduleData.workingRevision) || 0) + 1
+        }
+
+        changedDays.forEach(nextDay => {
+          const dayRef = doc(
+            db,
+            'users',
+            restaurantId,
+            'grafik_dni',
+            getScheduleDayDocumentId(nextDay.id)
+          )
+          transaction.update(dayRef, {
+            workingShifts: nextDay.workingShifts,
+            employeeIds: nextDay.employeeIds,
+            workingRevision: nextDay.workingRevision,
+            hasUnpublishedChanges: nextDay.hasUnpublishedChanges,
+            updatedAt: serverTimestamp()
+          })
+        })
+        transaction.update(scheduleRef, {
+          assignedCount: nextSchedule.assignedCount,
+          unfilledCount: nextSchedule.unfilledCount,
+          workingRevision: nextSchedule.workingRevision,
+          hasUnpublishedChanges: nextSchedule.hasUnpublishedChanges,
+          unpublishedChangedDayIds: nextSchedule.unpublishedChangedDayIds,
+          updatedAt: serverTimestamp()
+        })
+
+        return {
+          days: changedDays,
+          schedule: nextSchedule
+        }
+      })
+
+      const nextDaysById = new Map(result.days.map(day => [day.id, day]))
+      currentDays.value = currentDays.value.map(day => (
+        nextDaysById.get(day.id) || day
+      ))
+      if (currentSchedule.value?.id === result.schedule.id) {
+        currentSchedule.value = result.schedule
+      }
+      return result
+    }
+
     const createFragmentId = () => {
       if (globalThis.crypto?.randomUUID) {
         return globalThis.crypto.randomUUID()
@@ -3041,6 +3252,7 @@ export const useScheduleDraftsStore = defineStore(
       updateWorkingShift,
       splitWorkingShift,
       restoreSplitWorkingShift,
+      copySplitWorkingShift,
       addExtraShift,
       removeExtraShift,
       applyGeneratorProposal,
