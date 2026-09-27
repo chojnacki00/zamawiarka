@@ -76,6 +76,11 @@ test('kliknięcie opublikowanego dnia otwiera jeden modal szczegółów bez zmia
 
   assert.match(viewSource, /class="day-details-dialog"/)
   assert.match(viewSource, />Pełna obsada dnia</)
+  assert.match(
+    viewSource,
+    /@click="dayDetailsMode = 'employee'"\s*>← Wróć<\/button>/
+  )
+  assert.doesNotMatch(viewSource, /Szczegóły wybranego pracownika/)
   assert.match(viewSource, /fetchAuthorizedEmployeeAvailability/)
   assert.match(viewSource, /Wybrany pracownik nie ma zmiany\./)
   assert.match(viewSource, /Nie masz zmiany/)

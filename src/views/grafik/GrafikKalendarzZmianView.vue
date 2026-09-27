@@ -252,7 +252,7 @@
               type="button"
               class="day-details-back"
               @click="dayDetailsMode = 'employee'"
-            >← Szczegóły wybranego pracownika</button>
+            >← Wróć</button>
 
             <div v-if="selectedDayRoster.length" class="day-roster-list">
               <article
