@@ -17,6 +17,7 @@ import {
   isExtraShift,
   isManualAssignment,
   replaceShiftWarnings,
+  restoreSplitVacancy,
   splitRegularVacancy
 } from '../src/utils/scheduleAssignments.js'
 import { getEmploymentRuleWarnings } from '../src/utils/employmentRules.js'
@@ -326,6 +327,71 @@ test('podział zmiany przechodzącej przez północ zachowuje ciągłość', () 
     shift: vacancy({ id: 'invalid-slot', from: '20:00', to: '00:00' }),
     boundaryTimes: ['20:00']
   }), /dodatnią długość/)
+})
+
+test('granice wymagają pełnej godziny HH:MM i pozostają wewnątrz zmiany', () => {
+  const source = vacancy({ id: 'validated-slot', from: '09:00', to: '22:00' })
+  for (const boundary of ['15:', '9:30', '24:00', '12:60', '08:59', '22:00']) {
+    assert.throws(() => splitRegularVacancy({
+      shift: source,
+      boundaryTimes: [boundary]
+    }))
+  }
+  assert.deepEqual(
+    splitRegularVacancy({ shift: source, boundaryTimes: ['15:30'] })
+      .map(segment => `${segment.from}-${segment.to}`),
+    ['09:00-15:30', '15:30-22:00']
+  )
+})
+
+test('cofnięcie pustego podziału odtwarza pierwotny wakat', () => {
+  const source = vacancy({
+    id: 'restored-slot',
+    from: '09:00',
+    to: '22:00',
+    positionNameSnapshot: 'Kucharz'
+  })
+  const restored = restoreSplitVacancy(splitRegularVacancy({
+    shift: source,
+    boundaryTimes: ['16:00']
+  }))
+
+  assert.equal(restored.id, 'restored-slot')
+  assert.equal(restored.from, '09:00')
+  assert.equal(restored.to, '22:00')
+  assert.equal(restored.positionNameSnapshot, 'Kucharz')
+  assert.equal(restored.employeeId, null)
+  assert.equal('requirementId' in restored, false)
+  assert.equal('segmentIndex' in restored, false)
+})
+
+test('cofnięcie podziału nie usuwa po cichu żadnego przydziału', () => {
+  const segments = splitRegularVacancy({
+    shift: vacancy({ id: 'protected-slot', from: '09:00', to: '22:00' }),
+    boundaryTimes: ['16:00']
+  })
+  segments[1] = assignShiftManually(segments[1], {
+    employeeId: 'employee-1',
+    employeeNameSnapshot: 'Jan Kowalski'
+  })
+
+  assert.throws(
+    () => restoreSplitVacancy(segments),
+    /Najpierw usuń przydziały ze wszystkich części/
+  )
+})
+
+test('cofnięcie wymaga kompletnego i ciągłego zestawu części', () => {
+  const segments = splitRegularVacancy({
+    shift: vacancy({ id: 'complete-slot', from: '20:00', to: '00:00' }),
+    boundaryTimes: ['22:00']
+  })
+  assert.equal(restoreSplitVacancy(segments).to, '00:00')
+  assert.throws(() => restoreSplitVacancy([segments[0]]), /kompletnego podziału/)
+  assert.throws(() => restoreSplitVacancy([
+    segments[0],
+    { ...segments[1], from: '22:30' }
+  ]), /niekompletny albo niespójny/)
 })
 
 test('podział odrzuca nieaktualną rewizję nagłówka lub dnia', () => {

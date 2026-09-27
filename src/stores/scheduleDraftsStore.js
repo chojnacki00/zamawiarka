@@ -58,6 +58,7 @@ import {
   getWorkingShiftCounters,
   isExtraShift,
   replaceShiftWarnings,
+  restoreSplitVacancy,
   splitRegularVacancy
 } from '../utils/scheduleAssignments.js'
 import {
@@ -2009,6 +2010,128 @@ export const useScheduleDraftsStore = defineStore(
       return result
     }
 
+    const restoreSplitWorkingShift = async ({
+      scheduleId,
+      dayId,
+      requirementId,
+      expectedScheduleRevision,
+      expectedDayRevision
+    }) => {
+      useAuthorizationStore().requirePermission('can_manage_schedule')
+      const restaurantId = await getRestaurantId()
+      if (!restaurantId) {
+        throw new Error('Nie udało się rozpoznać restauracji.')
+      }
+      if (!scheduleId || !dayId || !requirementId) {
+        throw new Error('Brak danych podzielonego wakatu.')
+      }
+
+      const scheduleRef = doc(db, 'users', restaurantId, 'grafiki', scheduleId)
+      const dayRef = doc(
+        db,
+        'users',
+        restaurantId,
+        'grafik_dni',
+        getScheduleDayDocumentId(dayId)
+      )
+
+      const result = await runTransaction(db, async transaction => {
+        const daySnapshot = await transaction.get(dayRef)
+        const scheduleSnapshot = await transaction.get(scheduleRef)
+        if (!daySnapshot.exists()) throw new Error('Nie znaleziono dnia grafiku.')
+        if (!scheduleSnapshot.exists()) throw new Error('Nie znaleziono nagłówka grafiku.')
+
+        const dayData = daySnapshot.data()
+        const scheduleData = scheduleSnapshot.data()
+        assertScheduleDayBelongsToSchedule(dayData, scheduleId)
+        assertShiftSplitRevision({
+          schedule: scheduleData,
+          day: dayData,
+          expectedScheduleRevision,
+          expectedDayRevision
+        })
+
+        const workingShifts = Array.isArray(dayData.workingShifts)
+          ? dayData.workingShifts
+          : []
+        const segmentIndexes = workingShifts.reduce((indexes, shift, index) => {
+          if (shift?.requirementId === requirementId) indexes.push(index)
+          return indexes
+        }, [])
+        if (!segmentIndexes.length) {
+          throw new Error('Nie znaleziono podzielonego wakatu.')
+        }
+
+        const segments = segmentIndexes.map(index => workingShifts[index])
+        const restoredShift = restoreSplitVacancy(segments)
+        const firstIndex = Math.min(...segmentIndexes)
+        const segmentIndexSet = new Set(segmentIndexes)
+        const nextShifts = workingShifts.flatMap((shift, index) => {
+          if (index === firstIndex) return [restoredShift]
+          if (segmentIndexSet.has(index)) return []
+          return [shift]
+        })
+        const previousCounters = getWorkingShiftCounters(workingShifts)
+        const nextCounters = getWorkingShiftCounters(nextShifts)
+        const employeeIds = [...new Set(
+          nextShifts.map(shift => shift.employeeId).filter(Boolean)
+        )]
+        const publicationState = getWorkingEditPublicationState({
+          day: dayData,
+          schedule: scheduleData,
+          nextWorkingShifts: nextShifts,
+          knownDays: currentDays.value
+        })
+        const nextDay = {
+          ...dayData,
+          id: daySnapshot.id,
+          workingShifts: nextShifts,
+          employeeIds,
+          workingRevision: (Number(dayData.workingRevision) || 0) + 1,
+          hasUnpublishedChanges: publicationState.dayHasUnpublishedChanges
+        }
+        const nextSchedule = {
+          ...scheduleData,
+          id: scheduleSnapshot.id,
+          assignedCount: Math.max(0,
+            (Number(scheduleData.assignedCount) || 0) +
+            nextCounters.assignedCount - previousCounters.assignedCount
+          ),
+          unfilledCount: Math.max(0,
+            (Number(scheduleData.unfilledCount) || 0) +
+            nextCounters.unfilledCount - previousCounters.unfilledCount
+          ),
+          workingRevision: (Number(scheduleData.workingRevision) || 0) + 1,
+          hasUnpublishedChanges: publicationState.scheduleHasUnpublishedChanges,
+          unpublishedChangedDayIds: publicationState.unpublishedChangedDayIds
+        }
+
+        transaction.update(dayRef, {
+          workingShifts: nextShifts,
+          employeeIds,
+          workingRevision: nextDay.workingRevision,
+          hasUnpublishedChanges: nextDay.hasUnpublishedChanges,
+          updatedAt: serverTimestamp()
+        })
+        transaction.update(scheduleRef, {
+          assignedCount: nextSchedule.assignedCount,
+          unfilledCount: nextSchedule.unfilledCount,
+          workingRevision: nextSchedule.workingRevision,
+          hasUnpublishedChanges: nextSchedule.hasUnpublishedChanges,
+          unpublishedChangedDayIds: nextSchedule.unpublishedChangedDayIds,
+          updatedAt: serverTimestamp()
+        })
+        return { day: nextDay, schedule: nextSchedule, restoredShift }
+      })
+
+      const dayIndex = currentDays.value.findIndex(day => day.id === result.day.id)
+      if (dayIndex !== -1) currentDays.value[dayIndex] = result.day
+      if (currentSchedule.value?.id === result.schedule.id) {
+        currentSchedule.value = result.schedule
+      }
+      return result
+    }
+
     const createFragmentId = () => {
       if (globalThis.crypto?.randomUUID) {
         return globalThis.crypto.randomUUID()
@@ -2917,6 +3040,7 @@ export const useScheduleDraftsStore = defineStore(
       fetchPlanningContext,
       updateWorkingShift,
       splitWorkingShift,
+      restoreSplitWorkingShift,
       addExtraShift,
       removeExtraShift,
       applyGeneratorProposal,

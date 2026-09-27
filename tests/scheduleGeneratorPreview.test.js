@@ -428,6 +428,14 @@ test('podzielony wakat ma jeden status częściowy i nie podwaja liczników', ()
     getScheduleVacancyStatus(workingShifts[1], workingShifts).label,
     /Częściowo obsadzony.*6 godz\./
   )
+  assert.equal(
+    getScheduleVacancyStatus(workingShifts[0], [workingShifts[0]]).className,
+    'vacancy-filled'
+  )
+  assert.equal(
+    getScheduleVacancyStatus(workingShifts[1], [workingShifts[1]]).className,
+    'vacancy-unfilled'
+  )
   assert.deepEqual(getScheduleDayVacancySummary({ workingShifts }), {
     unfilled: 1, partial: 1, warning: 0, filled: 0
   })
@@ -819,6 +827,20 @@ test('widok udostępnia generowanie i zastosowanie propozycji tylko z uprawnieni
   assert.doesNotMatch(preview, />Zastosuj</)
   assert.doesNotMatch(preview, />Zapisz propozycję</)
   assert.match(worker, /generateScheduleProposal\(event\.data\.input\)/)
+})
+
+test('widok grupuje części w niebieskiej ramce i zachowuje ich osobne statusy', () => {
+  const view = fs.readFileSync('src/views/grafik/GrafikRoboczyView.vue', 'utf8')
+
+  assert.match(view, /class="split-vacancy-group"/)
+  assert.match(view, />Podzielona zmiana</)
+  assert.match(view, /getSegmentVacancyStatus\(shift\)\.className/)
+  assert.match(view, /getRequirementVacancyStatus\(requirement, day\)\.label/)
+  assert.match(view, /Cofnij podział/)
+  assert.match(view, /Najpierw usuń przydziały ze wszystkich części/)
+  assert.match(view, /type="text"[\s\S]*placeholder="HH:MM"/)
+  assert.doesNotMatch(view, /v-model="splitBoundaryTimes\[index\]" type="time"/)
+  assert.match(view, /Powstaną części/)
 })
 
 test('edytor i podgląd używają jednego pełnozakresowego obszaru roboczego', () => {

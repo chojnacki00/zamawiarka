@@ -159,6 +159,62 @@ export const splitRegularVacancy = ({
   }))
 }
 
+export const restoreSplitVacancy = (segments = []) => {
+  const normalized = [...(Array.isArray(segments) ? segments : [])]
+    .sort((first, second) => (
+      Number(first?.segmentIndex) - Number(second?.segmentIndex)
+    ))
+
+  if (normalized.length < 2 || normalized.length > 4) {
+    throw new Error('Nie znaleziono kompletnego podziału wakatu.')
+  }
+
+  const first = normalized[0]
+  const requirementId = getShiftRequirementId(first)
+  const requirementFrom = String(first?.requirementFrom || '').trim()
+  const requirementTo = String(first?.requirementTo || '').trim()
+  const expectedCount = Number(first?.segmentCount)
+
+  const isComplete = Boolean(requirementId && requirementFrom && requirementTo) &&
+    expectedCount === normalized.length &&
+    normalized.every((segment, index) => (
+      isSplitShiftSegment(segment) &&
+      getShiftRequirementId(segment) === requirementId &&
+      String(segment.requirementFrom || '').trim() === requirementFrom &&
+      String(segment.requirementTo || '').trim() === requirementTo &&
+      Number(segment.segmentCount) === expectedCount &&
+      Number(segment.segmentIndex) === index + 1 &&
+      getShiftDurationMinutes(segment) > 0 &&
+      (index === 0
+        ? segment.from === requirementFrom
+        : normalized[index - 1].to === segment.from) &&
+      (index < normalized.length - 1 || segment.to === requirementTo)
+    ))
+
+  if (!isComplete) {
+    throw new Error('Podział wakatu jest niekompletny albo niespójny.')
+  }
+  if (normalized.some(segment => Boolean(segment.employeeId))) {
+    throw new Error(
+      'Najpierw usuń przydziały ze wszystkich części, a następnie cofnij podział.'
+    )
+  }
+
+  const restored = {
+    ...first,
+    id: requirementId,
+    from: requirementFrom,
+    to: requirementTo
+  }
+  delete restored.requirementId
+  delete restored.requirementFrom
+  delete restored.requirementTo
+  delete restored.segmentIndex
+  delete restored.segmentCount
+
+  return createEmptyRegularVacancy(restored)
+}
+
 export const assertShiftSplitRevision = ({
   schedule,
   day,
