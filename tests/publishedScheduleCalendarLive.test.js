@@ -58,9 +58,13 @@ test('teksty publikowania zmian nie zawierają uszkodzonego kodowania', async ()
   const viewSource = await readSource(
     'src/views/grafik/GrafikiListaView.vue'
   )
+  const dialogSource = await readSource(
+    'src/components/grafik/SchedulePublishChangesDialog.vue'
+  )
 
   assert.match(viewSource, /Nieopublikowane zmiany/)
-  assert.match(viewSource, /Opublikować najnowsze zmiany\?/)
+  assert.match(dialogSource, /Opublikować najnowsze zmiany\?/)
   assert.match(viewSource, /Pracownicy nadal\s+widzą poprzednią wersję\./)
   assert.doesNotMatch(viewSource, /[ÄĹĂ]|â†/)
+  assert.doesNotMatch(dialogSource, /[ÄĹĂ]|â†/)
 })

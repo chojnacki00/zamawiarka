@@ -131,9 +131,6 @@
                 <span class="shift-card-time full-time">
                   {{ card.timeLabel }}
                 </span>
-                <span class="shift-card-time compact-time">
-                  {{ card.compactTimeLabel }}
-                </span>
                 <span
                   v-if="card.isExtra"
                   class="extra-symbol"
@@ -559,7 +556,7 @@ onUnmounted(() => {
 
 .calendar-grid {
   min-height: 0;
-  grid-template-rows: repeat(6, minmax(0, 1fr));
+  grid-template-rows: repeat(6, minmax(72px, 1fr));
   flex: 1 1 auto;
 }
 
@@ -575,8 +572,8 @@ onUnmounted(() => {
 .calendar-day {
   position: relative;
   min-width: 0;
-  min-height: 0;
-  padding: 4px 3px;
+  min-height: 72px;
+  padding: 3px;
   box-sizing: border-box;
   color: #1f2937;
   background: #ffffff;
@@ -647,7 +644,7 @@ onUnmounted(() => {
 .shift-card-stack {
   --extra-symbol-overhang: 3px;
   position: absolute;
-  top: 29px;
+  top: 27px;
   right: 0;
   bottom: 3px;
   left: 3px;
@@ -664,7 +661,7 @@ onUnmounted(() => {
   right: calc(var(--extra-symbol-overhang) + (var(--shift-card-layer) * 1px));
   left: calc(var(--shift-card-layer) * 1px);
   display: flex;
-  height: 28px;
+  height: 30px;
   min-width: 0;
   padding: 3px 4px;
   box-sizing: border-box;
@@ -681,7 +678,11 @@ onUnmounted(() => {
 }
 
 .published-shift-card.has-overflow {
-  padding-right: 17px;
+  padding-right: 4px;
+}
+
+.published-shift-card.has-overflow .shift-card-position {
+  padding-right: 14px;
 }
 
 .shift-card-time,
@@ -695,7 +696,8 @@ onUnmounted(() => {
 }
 
 .shift-card-time {
-  font-size: 8px;
+  font-size: clamp(5.5px, 1.8vw, 8px);
+  letter-spacing: -.025em;
 }
 
 .shift-card-position {
@@ -727,14 +729,10 @@ onUnmounted(() => {
   justify-content: center;
   border-radius: 50%;
   color: #ffffff;
-  background: #111827;
+  background: #4c1d95;
   font-size: 8px;
   font-weight: 950;
   line-height: 1;
-}
-
-.compact-time {
-  display: none;
 }
 
 .hidden-shifts-count {
@@ -801,16 +799,6 @@ onUnmounted(() => {
   background: #fee2e2;
 }
 
-@media (max-width: 520px) {
-  .full-time {
-    display: none;
-  }
-
-  .compact-time {
-    display: block;
-  }
-}
-
 @media (min-width: 521px) and (max-width: 759px) {
   .shift-card-position .compact-position-label {
     display: none;
@@ -840,7 +828,7 @@ onUnmounted(() => {
 
   .shift-card-stack {
     --extra-symbol-overhang: 2px;
-    top: 27px;
+    top: 25px;
     right: 0;
     bottom: 2px;
     left: 2px;
@@ -864,8 +852,13 @@ onUnmounted(() => {
     flex: 0 1 720px;
   }
 
+  .calendar-grid {
+    grid-template-rows: repeat(6, minmax(94px, 1fr));
+  }
+
   .calendar-day {
-    padding: 8px;
+    min-height: 94px;
+    padding: 6px 8px;
   }
 
   .day-number {
@@ -873,15 +866,15 @@ onUnmounted(() => {
   }
 
   .shift-card-stack {
-    top: 35px;
+    top: 31px;
     right: 4px;
-    bottom: 7px;
+    bottom: 5px;
     left: 7px;
   }
 
   .published-shift-card {
     top: calc(var(--extra-symbol-overhang) + (var(--shift-card-layer) * 5px));
-    height: 33px;
+    height: 37px;
     padding: 4px 7px;
     border-radius: 8px;
   }
@@ -889,6 +882,10 @@ onUnmounted(() => {
   .shift-card-time,
   .shift-card-position {
     font-size: 10px;
+  }
+
+  .shift-card-time {
+    letter-spacing: 0;
   }
 
   .extra-symbol {
@@ -913,8 +910,8 @@ onUnmounted(() => {
   }
 
   .calendar-panel {
-    min-height: 400px;
-    flex: 0 0 400px;
+    min-height: 520px;
+    flex: 0 0 520px;
   }
 }
 </style>

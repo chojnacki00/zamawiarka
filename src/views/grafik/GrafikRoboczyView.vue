@@ -59,6 +59,24 @@
                 type="button"
                 @click="openUnpublicationModal"
               >Wycofaj publikację</button>
+              <span
+                v-if="saveState"
+                class="save-state header-save-state"
+                :class="saveState"
+              >{{ saveStateLabel }}</span>
+              <button
+                v-if="isGeneratorPreview"
+                type="button"
+                class="return-without-changes"
+                @click="closeGeneratorPreview"
+              >Wróć bez zmian</button>
+              <button
+                v-if="isGeneratorPreview && canGenerateSchedule"
+                type="button"
+                class="apply-proposal-button"
+                :disabled="isApplyingGenerator"
+                @click="openGeneratorApplyModal"
+              >Zastosuj propozycję</button>
             </div>
           </div>
 
@@ -66,7 +84,13 @@
             v-if="schedule.hasUnpublishedChanges"
             class="unpublished-changes-notice"
           >
-            Grafik zawiera zmiany, które nie zostały jeszcze opublikowane.
+            <span>Grafik zawiera zmiany, które nie zostały jeszcze opublikowane.</span>
+            <button
+              v-if="canPublishLatestChanges && !isGeneratorPreview"
+              type="button"
+              class="publish-latest-changes-button"
+              @click="openPublishLatestChangesModal"
+            >Opublikuj zmiany</button>
           </div>
 
           <ScheduleGeneratorPreviewBar
@@ -79,32 +103,21 @@
         </section>
 
         <section class="matrix-card">
-          <div class="matrix-toolbar">
-            <div>
-              <strong>{{ isGeneratorPreview ? 'Proponowany grafik' : 'Tabela grafiku' }}</strong>
-              <span>{{ isGeneratorPreview ? 'Tryb tylko do odczytu.' : 'Kliknij zmianę, wakat albo neutralny „+”.' }}</span>
-            </div>
-            <div class="toolbar-actions">
-              <span v-if="saveState" class="save-state" :class="saveState">{{ saveStateLabel }}</span>
-              <button type="button" class="vacancies-toggle" @click="vacanciesExpanded = !vacanciesExpanded">
-                {{ vacanciesExpanded ? 'Zwiń listę wakatów' : 'Rozwiń listę wakatów' }}
-              </button>
-              <button v-if="isGeneratorPreview" type="button" class="return-without-changes" @click="closeGeneratorPreview">Wróć bez zmian</button>
-              <button
-                v-if="isGeneratorPreview && canGenerateSchedule"
-                type="button"
-                class="apply-proposal-button"
-                :disabled="isApplyingGenerator"
-                @click="openGeneratorApplyModal"
-              >Zastosuj propozycję</button>
-            </div>
-          </div>
-
           <div ref="matrixScroll" class="matrix-scroll">
             <table class="matrix-table">
               <thead>
                 <tr>
-                  <th class="person-cell corner">Pracownik</th>
+                  <th class="person-cell corner">
+                    <button
+                      type="button"
+                      class="corner-vacancies-toggle"
+                      :aria-expanded="vacanciesExpanded"
+                      @click="vacanciesExpanded = !vacanciesExpanded"
+                    >
+                      {{ vacanciesExpanded ? 'Zwiń listę wakatów' : 'Rozwiń listę wakatów' }}
+                    </button>
+                    <span class="corner-label">Pracownik</span>
+                  </th>
                   <th
                     v-for="day in workspaceDays"
                     :key="day.id"
@@ -413,12 +426,10 @@
         </label>
 
         <div
-          v-if="publicationUnfilledCount > 0"
+          v-if="publicationVacanciesMessage"
           class="publication-vacancies-info"
         >
-          W publikowanym zakresie pozostało
-          {{ publicationUnfilledCount }} nieobsadzonych wakatów. Pracownicy
-          zobaczą tylko przypisane zmiany.
+          {{ publicationVacanciesMessage }}
         </div>
 
         <div v-if="publicationError" class="modal-error">
@@ -1114,6 +1125,13 @@
         </div>
       </div>
     </div>
+
+    <SchedulePublishChangesDialog
+      v-if="scheduleToPublishChanges"
+      :schedule="scheduleToPublishChanges"
+      @close="closePublishLatestChangesModal"
+      @published="closePublishLatestChangesModal"
+    />
   </main>
 </template>
 
@@ -1121,6 +1139,7 @@
 import { computed, nextTick, onBeforeUnmount, onMounted, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import InfoPopover from '../../components/common/InfoPopover.vue'
+import SchedulePublishChangesDialog from '../../components/grafik/SchedulePublishChangesDialog.vue'
 import ScheduleGeneratorPreview from '../../components/grafik/ScheduleGeneratorPreview.vue'
 import ScheduleGeneratorPreviewBar from '../../components/grafik/ScheduleGeneratorPreviewBar.vue'
 import { useScheduleDraftsStore } from '../../stores/scheduleDraftsStore.js'
@@ -1183,6 +1202,9 @@ import {
 import {
   getAvailabilityPresentation
 } from '../../utils/scheduleAvailabilityPresentation.js'
+import {
+  buildPublicationVacanciesMessage
+} from '../../utils/schedulePublicationPresentation.js'
 
 const route = useRoute()
 const router = useRouter()
@@ -1231,6 +1253,7 @@ const publicationEndDate = ref('')
 const publicationError = ref('')
 const isPublishing = ref(false)
 const publishedSuccessUntil = ref('')
+const scheduleToPublishChanges = ref(null)
 const showUnpublicationModal = ref(false)
 const unpublicationError = ref('')
 const isUnpublishing = ref(false)
@@ -1401,6 +1424,14 @@ const canShowUnpublicationButton = computed(() => (
     PUBLICATION_STATUSES.PUBLISHED
   ].includes(schedule.value?.publicationStatus)
 ))
+const canPublishLatestChanges = computed(() => (
+  canCurrentUserPublish.value &&
+  schedule.value?.hasUnpublishedChanges === true &&
+  [
+    PUBLICATION_STATUSES.PARTIALLY_PUBLISHED,
+    PUBLICATION_STATUSES.PUBLISHED
+  ].includes(schedule.value?.publicationStatus)
+))
 const publicationMinDate = computed(() => {
   if (!schedule.value) return ''
 
@@ -1428,15 +1459,24 @@ const publicationDateKeys = computed(() => {
 const isPublicationEndDateValid = computed(() => (
   publicationDateKeys.value.length > 0
 ))
-const publicationUnfilledCount = computed(() => {
+const publicationVacancyCounts = computed(() => {
   const dateKeys = new Set(publicationDateKeys.value)
 
   return days.value
     .filter(day => dateKeys.has(day.date))
-    .reduce((sum, day) => (
-      sum + getWorkingShiftCounters(day.workingShifts).unfilledCount
-    ), 0)
+    .reduce((summary, day) => {
+      const counters = getWorkingShiftCounters(day.workingShifts)
+      summary.partiallyAssignedCount += counters.partiallyAssignedCount
+      summary.unfilledCount += Math.max(
+        0,
+        counters.unfilledCount - counters.partiallyAssignedCount
+      )
+      return summary
+    }, { unfilledCount: 0, partiallyAssignedCount: 0 })
 })
+const publicationVacanciesMessage = computed(() => (
+  buildPublicationVacanciesMessage(publicationVacancyCounts.value)
+))
 const activeEmployees = computed(() => [...(
   scheduleDraftsStore.planningEmployees || []
 )].filter(e => e.aktywny !== false))
@@ -1710,6 +1750,15 @@ const confirmGeneratorUndo = async () => {
   } finally {
     isUndoingGenerator.value = false
   }
+}
+
+const openPublishLatestChangesModal = () => {
+  if (!canPublishLatestChanges.value || !schedule.value) return
+  scheduleToPublishChanges.value = schedule.value
+}
+
+const closePublishLatestChangesModal = () => {
+  scheduleToPublishChanges.value = null
 }
 
 const openPublicationModal = () => {
@@ -3340,6 +3389,10 @@ const formatDayMonth = key => {
 }
 
 .unpublished-changes-notice {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
   margin-top: 14px;
   padding: 10px 12px;
   border: 1px solid #fed7aa;
@@ -3349,6 +3402,18 @@ const formatDayMonth = key => {
   font-size: 12px;
   font-weight: 750;
   line-height: 1.4;
+}
+
+.publish-latest-changes-button {
+  flex: 0 0 auto;
+  min-height: 34px;
+  padding: 0 12px;
+  border: 0;
+  border-radius: 10px;
+  color: #ffffff;
+  background: #0f766e;
+  font-size: 11px;
+  font-weight: 850;
 }
 
 .publication-overlay,
@@ -3460,6 +3525,15 @@ const formatDayMonth = key => {
     align-items: stretch;
   }
 
+  .unpublished-changes-notice {
+    align-items: stretch;
+    flex-direction: column;
+  }
+
+  .publish-latest-changes-button {
+    width: 100%;
+  }
+
   .status-badge.partially_published {
     text-align: center;
   }
@@ -3543,9 +3617,23 @@ const formatDayMonth = key => {
   gap: 6px;
 }
 
+.schedule-workspace-screen .header-actions button {
+  min-height: 30px;
+  padding: 5px 9px;
+  box-sizing: border-box;
+  border-radius: 9px;
+  font-size: 10px;
+  font-weight: 850;
+  line-height: 1.15;
+  text-decoration: none;
+}
+
 .schedule-workspace-screen .status-badge,
 .schedule-workspace-screen .publish-schedule-button,
 .schedule-workspace-screen .generate-schedule-button,
+.schedule-workspace-screen .undo-generator-button,
+.schedule-workspace-screen .return-without-changes,
+.schedule-workspace-screen .apply-proposal-button,
 .schedule-workspace-screen .unpublish-schedule-button {
   min-height: 30px;
   padding: 5px 9px;
@@ -3587,6 +3675,13 @@ const formatDayMonth = key => {
   font-size: 10px;
 }
 
+.schedule-workspace-screen .unpublished-changes-notice .publish-latest-changes-button {
+  min-height: 28px;
+  padding: 4px 9px;
+  border-radius: 8px;
+  font-size: 10px;
+}
+
 .schedule-workspace-screen .matrix-card {
   display: flex;
   min-height: 0;
@@ -3596,34 +3691,15 @@ const formatDayMonth = key => {
   flex-direction: column;
 }
 
-.schedule-workspace-screen .matrix-toolbar {
-  flex: 0 0 auto;
-  padding: 6px 10px;
-  gap: 8px;
-}
-
-.schedule-workspace-screen .matrix-toolbar strong {
-  font-size: 12px;
-}
-
-.schedule-workspace-screen .matrix-toolbar span {
-  font-size: 10px;
-}
-
-.schedule-workspace-screen .toolbar-actions button {
-  min-height: 30px;
-  padding: 0 9px;
-  border-radius: 8px;
-  font-size: 10px;
-}
-
 .return-without-changes {
+  border: 1px solid #fecaca;
   border-color: #fecaca !important;
   color: #b91c1c !important;
   background: #fff1f2 !important;
 }
 
 .apply-proposal-button {
+  border: 1px solid #86efac;
   border-color: #86efac !important;
   color: #166534 !important;
   background: #dcfce7 !important;
@@ -3649,7 +3725,7 @@ const formatDayMonth = key => {
 .schedule-workspace-screen .matrix-table thead th {
   top: 0;
   z-index: 5;
-  height: 56px;
+  height: 48px;
   background: #f8fafc;
 }
 
@@ -3666,10 +3742,75 @@ const formatDayMonth = key => {
   background: #f8fafc !important;
 }
 
+.corner-vacancies-toggle {
+  display: block;
+  width: 100%;
+  min-height: 26px;
+  margin: 0 0 2px;
+  padding: 3px 5px;
+  border: 1px solid #cbd5e1;
+  border-radius: 7px;
+  color: #1e40af;
+  background: #eff6ff;
+  font-size: 9px;
+  font-weight: 850;
+  line-height: 1.1;
+  text-transform: none;
+}
+
+.corner-vacancies-toggle:focus-visible {
+  outline: 2px solid #2563eb;
+  outline-offset: 1px;
+}
+
+.corner-label {
+  margin-top: 0 !important;
+  font-size: 9px !important;
+  line-height: 1;
+}
+
 .schedule-workspace-screen .day-head,
 .schedule-workspace-screen .matrix-table td {
   width: 136px;
   min-width: 136px;
+}
+
+.schedule-workspace-screen .day-head {
+  padding: 3px 5px;
+}
+
+.schedule-workspace-screen .day-head span {
+  font-size: 9px;
+  line-height: 1;
+}
+
+.schedule-workspace-screen .day-head strong {
+  margin-top: 1px;
+  font-size: 12px;
+  line-height: 1.05;
+}
+
+.schedule-workspace-screen .day-head small {
+  margin-top: 2px;
+}
+
+.schedule-workspace-screen .day-head.day-incomplete {
+  color: #991b1b;
+  background: #fee2e2;
+}
+
+.schedule-workspace-screen .unfilled-row > th,
+.schedule-workspace-screen .unfilled-row > td {
+  background: #eef2ff;
+}
+
+.schedule-workspace-screen .unfilled-row > th {
+  box-shadow: inset 0 3px #c7d2fe, inset 0 -3px #c7d2fe;
+}
+
+.schedule-workspace-screen .unfilled-row > td {
+  border-top: 3px solid #c7d2fe;
+  border-bottom: 3px solid #c7d2fe;
 }
 
 .day-head small {
