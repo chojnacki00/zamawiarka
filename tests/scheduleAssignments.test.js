@@ -280,6 +280,28 @@ test('podział tworzy ciągłe części jednego wymagania bez podwójnego liczen
   })
 })
 
+test('podział na cztery części zachowuje ciągłość i jeden liczony wakat', () => {
+  const segments = splitRegularVacancy({
+    shift: vacancy({ id: 'four-parts', from: '09:00', to: '22:00' }),
+    boundaryTimes: ['12:00', '16:00', '19:00']
+  })
+
+  assert.deepEqual(segments.map(segment => [segment.from, segment.to]), [
+    ['09:00', '12:00'],
+    ['12:00', '16:00'],
+    ['16:00', '19:00'],
+    ['19:00', '22:00']
+  ])
+  assert.ok(segments.every(segment => segment.requirementId === 'four-parts'))
+  assert.deepEqual(getWorkingShiftCounters(segments), {
+    vacanciesCount: 1,
+    assignedCount: 0,
+    partiallyAssignedCount: 0,
+    unfilledCount: 1,
+    extraShiftsCount: 0
+  })
+})
+
 test('jedna obsadzona część daje częściową obsadę i liczbę brakujących godzin', () => {
   const segments = splitRegularVacancy({
     shift: vacancy({ id: 'cook-slot', from: '09:00', to: '22:00' }),
@@ -406,11 +428,11 @@ test('podział odrzuca nieaktualną rewizję nagłówka lub dnia', () => {
     day: { workingRevision: 2 },
     expectedScheduleRevision: 4,
     expectedDayRevision: 2
-  }), /Grafik zmienił się/)
+  }), /Wyjdź z tego grafiku i otwórz go ponownie/)
   assert.throws(() => assertShiftSplitRevision({
     schedule: { workingRevision: 4 },
     day: { workingRevision: 3 },
     expectedScheduleRevision: 4,
     expectedDayRevision: 2
-  }), /Grafik zmienił się/)
+  }), /Wyjdź z tego grafiku i otwórz go ponownie/)
 })

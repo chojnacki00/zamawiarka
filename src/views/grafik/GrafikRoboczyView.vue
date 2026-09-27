@@ -168,6 +168,7 @@
                           >
                             <strong>{{ shift.from }}–{{ shift.to }}</strong>
                             <span>{{ getPositionName(shift) }}</span>
+                            <small class="split-segment-accent">Podzielona</small>
                             <em>{{ getSegmentVacancyStatus(shift).label }}</em>
                           </button>
                         </div>
@@ -729,61 +730,68 @@
 
     <div v-if="showSplitShiftModal && selectedShift" class="app-dialog-overlay split-shift-overlay" @click.self="closeSplitShiftModal">
       <div class="app-dialog-card split-shift-dialog">
-        <button class="modal-close-button" type="button" aria-label="Zamknij" :disabled="isSaving" @click="closeSplitShiftModal">×</button>
-        <div class="app-dialog-title">Podziel zmianę</div>
-        <div class="app-dialog-message">
-          {{ selectedShift.from }}–{{ selectedShift.to }} pozostanie jednym wymaganiem zapotrzebowania. Każdą część będzie można obsadzić osobno.
-        </div>
-        <div class="split-original-range">
-          <span>Pełny zakres zmiany</span>
-          <strong>{{ selectedShift.from }}–{{ selectedShift.to }}</strong>
-        </div>
-        <label class="split-parts-field">
-          <span>Liczba części</span>
-          <select v-model.number="splitPartCount" :disabled="isSaving" @change="resetSplitBoundaries">
-            <option :value="2">2</option>
-            <option :value="3">3</option>
-            <option :value="4">4</option>
-          </select>
-        </label>
-        <div class="split-boundaries">
-          <label v-for="(_, index) in splitBoundaryTimes" :key="index">
-            <span>{{ getSplitBoundaryLabel(index, splitPartCount) }}</span>
-            <div class="split-time-entry">
-              <input
-                v-model="splitBoundaryTimes[index]"
-                type="text"
-                inputmode="numeric"
-                maxlength="5"
-                placeholder="HH:MM"
-                pattern="[0-2][0-9]:[0-5][0-9]"
-                autocomplete="off"
-                :aria-label="`Godzina granicy ${index + 1} w formacie HH:MM`"
-                :disabled="isSaving"
-                @blur="normalizeSplitBoundary(index)"
-              >
-              <button
-                type="button"
-                :aria-label="`Wybierz godzinę granicy ${index + 1}`"
-                :disabled="isSaving"
-                @click="openSplitBoundaryPicker(index, $event)"
-              >🕒</button>
-            </div>
-          </label>
-        </div>
-        <div class="split-preview" aria-live="polite">
-          <strong>Powstaną części</strong>
-          <div v-if="splitPreviewSegments.length" class="split-preview-list">
-            <span v-for="segment in splitPreviewSegments" :key="segment.id">
-              {{ segment.from }}–{{ segment.to }}
-            </span>
+        <div class="split-shift-scroll">
+          <button class="modal-close-button" type="button" aria-label="Zamknij" :disabled="isSaving" @click="closeSplitShiftModal">×</button>
+          <div class="modal-kicker">{{ formatDateWithWeekday(selectedDay?.date) }}</div>
+          <div class="app-dialog-title">Podziel zmianę</div>
+          <div class="split-original-range">
+            <span>{{ getPositionName(selectedShift) }}</span>
+            <strong>{{ selectedShift.from }}–{{ selectedShift.to }}</strong>
           </div>
-          <p v-else>Wprowadź pełne godziny granic w formacie HH:MM.</p>
+          <div class="split-introduction">
+            <span>Ustaw godziny, w których zmiana zostanie podzielona na osobne części.</span>
+            <InfoPopover label="Informacja o podziale zmiany">
+              Podział nie zwiększa liczby wymaganych zmian. Podzielona zmiana otrzyma status „obsadzona” dopiero wtedy, gdy do każdej jej części zostanie przypisany pracownik.
+            </InfoPopover>
+          </div>
+          <label class="split-parts-field">
+            <span>Liczba części</span>
+            <select v-model.number="splitPartCount" :disabled="isSaving" @change="resetSplitBoundaries">
+              <option :value="2">2</option>
+              <option :value="3">3</option>
+              <option :value="4">4</option>
+            </select>
+          </label>
+          <div class="split-boundaries">
+            <label v-for="(_, index) in splitBoundaryTimes" :key="index">
+              <span>{{ getSplitBoundaryLabel(index, splitPartCount) }}</span>
+              <div class="split-time-entry">
+                <input
+                  v-model="splitBoundaryTimes[index]"
+                  type="text"
+                  inputmode="numeric"
+                  maxlength="5"
+                  placeholder="HH:MM"
+                  pattern="[0-2][0-9]:[0-5][0-9]"
+                  autocomplete="off"
+                  :aria-label="`Godzina granicy ${index + 1} w formacie HH:MM`"
+                  :disabled="isSaving"
+                  @focus="keepSplitFieldVisible"
+                  @blur="normalizeSplitBoundary(index)"
+                >
+                <button
+                  type="button"
+                  :aria-label="`Wybierz godzinę granicy ${index + 1}`"
+                  :disabled="isSaving"
+                  @click="openSplitBoundaryPicker(index, $event)"
+                >🕒</button>
+              </div>
+            </label>
+          </div>
+          <div class="split-preview" aria-live="polite">
+            <strong>Powstaną części</strong>
+            <div v-if="splitPreviewSegments.length" class="split-preview-list">
+              <span v-for="segment in splitPreviewSegments" :key="segment.id">
+                {{ segment.from }}–{{ segment.to }}
+              </span>
+            </div>
+            <p v-else>Wprowadź pełne godziny granic w formacie HH:MM.</p>
+          </div>
+          <div v-if="splitError || splitPreviewError" class="modal-error">
+            {{ splitError || splitPreviewError }}
+          </div>
         </div>
-        <div v-if="splitError || splitPreviewError" class="modal-error">
-          {{ splitError || splitPreviewError }}
-        </div>
-        <div class="app-dialog-actions">
+        <div class="app-dialog-actions split-shift-actions">
           <button class="app-dialog-button app-dialog-cancel" type="button" :disabled="isSaving" @click="closeSplitShiftModal">Anuluj</button>
           <button class="app-dialog-button app-dialog-ok" type="button" :disabled="isSaving || !splitPreviewSegments.length" @click="confirmSplitShift">{{ isSaving ? 'Zapisywanie...' : 'Podziel' }}</button>
         </div>
@@ -942,6 +950,7 @@
 <script setup>
 import { computed, nextTick, onBeforeUnmount, onMounted, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
+import InfoPopover from '../../components/common/InfoPopover.vue'
 import ScheduleGeneratorPreview from '../../components/grafik/ScheduleGeneratorPreview.vue'
 import ScheduleGeneratorPreviewBar from '../../components/grafik/ScheduleGeneratorPreviewBar.vue'
 import { useScheduleDraftsStore } from '../../stores/scheduleDraftsStore.js'
@@ -1936,6 +1945,11 @@ const normalizeSplitBoundary = index => {
   const normalized = normalizeTimeEntry(splitBoundaryTimes.value[index])
   if (normalized) splitBoundaryTimes.value[index] = normalized
   splitError.value = ''
+}
+const keepSplitFieldVisible = async event => {
+  const field = event?.currentTarget
+  await nextTick()
+  field?.scrollIntoView?.({ block: 'center', behavior: 'smooth' })
 }
 const resetSplitBoundaries = () => {
   if (!selectedShift.value) return
@@ -3158,10 +3172,34 @@ const formatDayMonth = key => {
 
 .split-shift-dialog {
   width: min(92vw, 460px);
+  max-height: min(92dvh, 760px);
+  padding: 0;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+  text-align: left;
 }
 
 .split-shift-overlay {
   z-index: 4000;
+}
+
+.split-shift-scroll {
+  min-height: 0;
+  padding: 20px 20px 10px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scroll-padding-block: 16px 96px;
+  -webkit-overflow-scrolling: touch;
+}
+
+.split-shift-actions {
+  flex: 0 0 auto;
+  margin: 0;
+  padding: 12px 20px calc(14px + env(safe-area-inset-bottom));
+  border-top: 1px solid #e2e8f0;
+  background: rgba(255, 255, 255, .98);
+  box-shadow: 0 -8px 20px rgba(15, 23, 42, .08);
 }
 
 .split-original-range {
@@ -3176,6 +3214,18 @@ const formatDayMonth = key => {
   background: #f1f5f9;
   font-size: 12px;
   font-weight: 750;
+}
+
+.split-introduction {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 10px;
+  margin-top: 12px;
+  color: #475569;
+  font-size: 13px;
+  font-weight: 650;
+  line-height: 1.45;
 }
 
 .split-original-range strong {
@@ -3357,6 +3407,75 @@ const formatDayMonth = key => {
 
 .split-vacancy-segment {
   box-shadow: 0 1px 2px rgba(15, 23, 42, .08);
+}
+
+.split-vacancy-segment .split-segment-accent {
+  display: inline-flex;
+  width: fit-content;
+  margin-top: 4px;
+  padding: 2px 5px;
+  border-radius: 999px;
+  color: #1d4ed8;
+  background: #dbeafe;
+  font-size: 8px;
+  font-weight: 900;
+  line-height: 1.2;
+}
+
+.schedule-workspace-screen .time-picker-overlay .schedule-time-dialog {
+  max-height: calc(100dvh - 24px);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scroll-padding-bottom: 88px;
+  -webkit-overflow-scrolling: touch;
+}
+
+.schedule-workspace-screen .time-picker-overlay .app-dialog-actions {
+  position: sticky;
+  z-index: 3;
+  bottom: 0;
+  padding-top: 10px;
+  padding-bottom: max(4px, env(safe-area-inset-bottom));
+  background: #fff;
+}
+
+@media (max-height: 620px) {
+  .split-shift-overlay,
+  .time-picker-overlay {
+    padding: 8px;
+  }
+
+  .split-shift-dialog {
+    max-height: calc(100dvh - 16px);
+  }
+
+  .split-shift-scroll {
+    padding: 12px 14px 8px;
+  }
+
+  .split-shift-actions {
+    padding-right: 14px;
+    padding-left: 14px;
+  }
+
+  .schedule-workspace-screen .time-picker-overlay .schedule-time-dialog {
+    max-height: calc(100dvh - 16px);
+    padding: 14px;
+  }
+
+  .schedule-workspace-screen .time-picker-overlay .app-dialog-icon,
+  .schedule-workspace-screen .time-picker-overlay .app-dialog-message {
+    display: none;
+  }
+
+  .schedule-workspace-screen .time-picker-overlay .schedule-time-picker-grid {
+    margin: 8px 0;
+  }
+
+  .schedule-workspace-screen .time-picker-overlay .schedule-time-wheel {
+    height: min(190px, 31dvh);
+    min-height: 112px;
+  }
 }
 
 .vacancy-dot.filled,

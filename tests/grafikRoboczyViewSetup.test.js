@@ -74,6 +74,13 @@ const findNode = (node, predicate) => {
   return null
 }
 
+const findNodes = (node, predicate, result = []) => {
+  if (!node) return result
+  if (predicate(node)) result.push(node)
+  for (const child of node.children || []) findNodes(child, predicate, result)
+  return result
+}
+
 const findButton = (root, label) => findNode(root, node => (
   node.tag === 'button' && getNodeText(node).trim() === label
 ))
@@ -130,9 +137,9 @@ const renderer = createRenderer({
   }
 })
 
-const compileClientRender = source => {
-  const { descriptor } = parse(source, { filename: 'GrafikRoboczyView.vue' })
-  const script = compileScript(descriptor, { id: 'grafik-roboczy-setup-test' })
+const compileClientRender = (source, filename, id) => {
+  const { descriptor } = parse(source, { filename })
+  const script = compileScript(descriptor, { id })
   const compiled = compile(descriptor.template.content, {
     mode: 'function',
     prefixIdentifiers: true,
@@ -148,6 +155,15 @@ test('GrafikRoboczyView uruchamia setup i pozwala wybrać granicę w modalach', 
   })
   let app = null
   try {
+    const infoPopoverModule = await vite.ssrLoadModule(
+      '/src/components/common/InfoPopover.vue'
+    )
+    infoPopoverModule.default.render = compileClientRender(
+      fs.readFileSync('src/components/common/InfoPopover.vue', 'utf8'),
+      'InfoPopover.vue',
+      'info-popover-setup-test'
+    )
+    infoPopoverModule.default.ssrRender = undefined
     const module = await vite.ssrLoadModule(
       '/src/views/grafik/GrafikRoboczyView.vue'
     )
@@ -162,7 +178,7 @@ test('GrafikRoboczyView uruchamia setup i pozwala wybrać granicę w modalach', 
       render: compileClientRender(fs.readFileSync(
         'src/views/grafik/GrafikRoboczyView.vue',
         'utf8'
-      )),
+      ), 'GrafikRoboczyView.vue', 'grafik-roboczy-setup-test'),
       ssrRender: undefined
     }
     const pinia = createPinia()
@@ -232,7 +248,36 @@ test('GrafikRoboczyView uruchamia setup i pozwala wybrać granicę w modalach', 
     await click(vacancy)
     await click(findButton(root, 'Podziel zmianę'))
 
-    assert.ok(findByClass(root, 'split-shift-overlay'))
+    const splitModal = findByClass(root, 'split-shift-overlay')
+    assert.ok(splitModal)
+    assert.match(getNodeText(splitModal), /Czwartek, 01\.10\.2026/)
+    assert.match(getNodeText(splitModal), /Kucharz/)
+    assert.match(getNodeText(splitModal), /09:00–22:00/)
+    const infoButton = findNode(splitModal, node => (
+      node.tag === 'button' &&
+      node.props?.['aria-label'] === 'Informacja o podziale zmiany'
+    ))
+    assert.equal(infoButton?.props?.['aria-expanded'], 'false')
+    await click(infoButton)
+    assert.equal(infoButton?.props?.['aria-expanded'], 'true')
+    assert.match(
+      getNodeText(splitModal),
+      /Podział nie zwiększa liczby wymaganych zmian\. Podzielona zmiana otrzyma status „obsadzona” dopiero wtedy, gdy do każdej jej części zostanie przypisany pracownik\./
+    )
+    await click(findNode(splitModal, node => (
+      node.tag === 'button' && node.props?.['aria-label'] === 'Zamknij informację'
+    )))
+    assert.equal(infoButton?.props?.['aria-expanded'], 'false')
+    await click(infoButton)
+    const infoPopover = findByClass(splitModal, 'app-info-popover')
+    await infoPopover.props?.onKeydown?.({
+      key: 'Escape',
+      preventDefault () {},
+      stopPropagation () {}
+    })
+    await nextTick()
+    assert.equal(infoButton?.props?.['aria-expanded'], 'false')
+
     const clockButton = findNode(root, node => (
       node.tag === 'button' &&
       node.props?.['aria-label'] === 'Wybierz godzinę granicy 1'
@@ -253,6 +298,23 @@ test('GrafikRoboczyView uruchamia setup i pozwala wybrać granicę w modalach', 
       node.props?.['aria-label'] === 'Godzina granicy 1 w formacie HH:MM'
     ))
     assert.equal(boundaryInput?.value, '16:30')
+
+    const partCountSelect = findNode(splitModal, node => node.tag === 'select')
+    await partCountSelect.props?.['onUpdate:modelValue']?.(4)
+    await partCountSelect.props?.onChange?.({ currentTarget: partCountSelect })
+    await nextTick()
+    const boundaryInputs = findNodes(splitModal, node => (
+      node.tag === 'input' &&
+      String(node.props?.['aria-label'] || '').startsWith('Godzina granicy')
+    ))
+    assert.equal(boundaryInputs.length, 3)
+    assert.match(getNodeText(splitModal), /Pierwszy podział o godzinie/)
+    assert.match(getNodeText(splitModal), /Drugi podział o godzinie/)
+    assert.match(getNodeText(splitModal), /Trzeci podział o godzinie/)
+    const previewList = findNodes(splitModal, node => (
+      String(node.props?.class || '').split(/\s+/).includes('split-preview-list')
+    ))[0]
+    assert.equal(findNodes(previewList, node => node.tag === 'span').length, 4)
   } finally {
     app?.unmount()
     await vite.close()

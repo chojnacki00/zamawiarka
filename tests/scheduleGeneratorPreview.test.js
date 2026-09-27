@@ -831,6 +831,7 @@ test('widok udostępnia generowanie i zastosowanie propozycji tylko z uprawnieni
 
 test('widok grupuje części w niebieskiej ramce i zachowuje ich osobne statusy', () => {
   const view = fs.readFileSync('src/views/grafik/GrafikRoboczyView.vue', 'utf8')
+  const infoPopover = fs.readFileSync('src/components/common/InfoPopover.vue', 'utf8')
 
   assert.match(view, /class="split-vacancy-group"/)
   assert.match(view, />Podzielona zmiana</)
@@ -841,6 +842,16 @@ test('widok grupuje części w niebieskiej ramce i zachowuje ich osobne statusy'
   assert.match(view, /type="text"[\s\S]*placeholder="HH:MM"/)
   assert.doesNotMatch(view, /v-model="splitBoundaryTimes\[index\]" type="time"/)
   assert.match(view, /Powstaną części/)
+  assert.match(view, /class="split-segment-accent">Podzielona/)
+  assert.match(view, /formatDateWithWeekday\(selectedDay\?\.date\)/)
+  assert.match(view, /Podział nie zwiększa liczby wymaganych zmian/)
+  assert.match(view, /class="split-shift-scroll"/)
+  assert.match(view, /class="app-dialog-actions split-shift-actions"/)
+  assert.match(view, /max-height: min\(92dvh, 760px\)/)
+  assert.match(view, /overflow-y: auto/)
+  assert.match(infoPopover, /aria-expanded/)
+  assert.match(infoPopover, /@keydown\.esc\.stop\.prevent="close"/)
+  assert.match(infoPopover, /aria-label="Zamknij informację"/)
 })
 
 test('edytor i podgląd używają jednego pełnozakresowego obszaru roboczego', () => {

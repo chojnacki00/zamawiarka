@@ -228,7 +228,7 @@ export const assertShiftSplitRevision = ({
     currentDayRevision !== Number(expectedDayRevision)
   ) {
     const error = new Error(
-      'Grafik zmienił się od otwarcia widoku. Odśwież go i spróbuj ponownie.'
+      'Grafik zmienił się w innym oknie. Wyjdź z tego grafiku i otwórz go ponownie.'
     )
     error.code = SHIFT_SPLIT_ERROR_CODES.STALE_SCHEDULE
     throw error
