@@ -64,36 +64,18 @@ export const getSplitCopyTargetOptions = ({
             !(dayId === sourceDayId && requirement.requirementId === source.requirementId)
         })
 
-      if (!matching.length) {
-        if (dayId === sourceDayId) return []
-        return [{
-          id: `${dayId}::missing`,
-          dayId,
-          shiftId: null,
-          requirementId: null,
-          date: day?.date || dayId,
-          positionName: source.positionName,
-          from: source.from,
-          to: source.to,
-          expectedDayRevision: Number(day?.workingRevision) || 0,
-          selectable: false,
-          reason: 'Brak pasującego wakatu.'
-        }]
-      }
-
-      return matching.map((requirement, index) => {
+      const selectableMatches = matching.filter(requirement => {
         const onlyShift = requirement.segments?.[0] || null
-        let reason = ''
         const isSplit = requirement.segments?.length > 1 &&
           requirement.segments.every(isSplitShiftSegment)
-        if (isSplit) {
-          reason = 'Ten wakat jest już podzielony.'
-        } else if (!onlyShift || requirement.segments.length !== 1) {
-          reason = 'Wakat ma nieprawidłową strukturę.'
-        } else if (onlyShift.employeeId) {
-          reason = 'Ten wakat jest już obsadzony.'
-        }
+        return !isSplit &&
+          Boolean(onlyShift) &&
+          requirement.segments.length === 1 &&
+          !onlyShift.employeeId
+      })
 
+      return selectableMatches.map((requirement, index) => {
+        const onlyShift = requirement.segments[0]
         return {
           id: `${dayId}::${requirement.requirementId}`,
           dayId,
@@ -104,14 +86,19 @@ export const getSplitCopyTargetOptions = ({
           from: source.from,
           to: source.to,
           occurrence: index + 1,
-          occurrenceCount: matching.length,
+          occurrenceCount: selectableMatches.length,
           expectedDayRevision: Number(day?.workingRevision) || 0,
-          selectable: !reason,
-          reason
+          selectable: true
         }
       })
     })
 }
+
+export const getSplitCopyWarningTargetIds = warnings => new Set(
+  (Array.isArray(warnings) ? warnings : [])
+    .map(warning => String(warning?.targetId || '').trim())
+    .filter(Boolean)
+)
 
 const getAssignmentsByIndex = assignments => new Map(
   (Array.isArray(assignments) ? assignments : [])

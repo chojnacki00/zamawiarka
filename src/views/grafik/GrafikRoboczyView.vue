@@ -904,12 +904,11 @@
               v-for="target in splitCopyTargetOptions"
               :key="target.id"
               class="copy-split-target"
-              :class="{ disabled: !target.selectable }"
             >
               <input
                 type="checkbox"
                 :checked="selectedSplitCopyTargetIds.includes(target.id)"
-                :disabled="isSaving || !target.selectable"
+                :disabled="isSaving"
                 @change="toggleSplitCopyTarget(target.id)"
               >
               <span>
@@ -920,9 +919,22 @@
                     · wakat {{ target.occurrence }} z {{ target.occurrenceCount }}
                   </template>
                 </small>
-                <em v-if="target.reason">{{ target.reason }}</em>
+              </span>
+              <span
+                v-if="splitCopyWarningTargetIds.has(target.id)"
+                class="copy-split-warning-icon"
+                role="img"
+                aria-label="Ostrzeżenia dla tego wakatu"
+              >
+                <svg viewBox="0 0 24 24" aria-hidden="true">
+                  <path d="M12 3 22 21H2L12 3Z" />
+                  <path d="M12 9v5.5M12 18h.01" />
+                </svg>
               </span>
             </label>
+            <p v-if="!splitCopyTargetOptions.length" class="copy-split-empty">
+              Brak wolnych wakatów o tym samym stanowisku i godzinach.
+            </p>
           </div>
 
           <div v-if="splitCopyPreview.rows.length" class="copy-split-preview">
@@ -1125,7 +1137,8 @@ import {
 } from '../../utils/scheduleAssignments.js'
 import {
   copySplitRequirementToDay,
-  getSplitCopyTargetOptions
+  getSplitCopyTargetOptions,
+  getSplitCopyWarningTargetIds
 } from '../../utils/scheduleSplitCopy.js'
 import {
   hasAvailabilityRangeWarning,
@@ -1294,7 +1307,7 @@ const splitCopyTargetOptions = computed(() => {
 const selectedSplitCopyTargets = computed(() => {
   const selected = new Set(selectedSplitCopyTargetIds.value)
   return splitCopyTargetOptions.value.filter(option => (
-    option.selectable && selected.has(option.id)
+    selected.has(option.id)
   ))
 })
 const canGenerateSchedule = computed(() => (
@@ -2149,6 +2162,7 @@ const splitCopyPreview = computed(() => {
           if (candidate.warnings.length) {
             warnings.push({
               id: `${target.id}:${segment.segmentIndex}:${employee.id}`,
+              targetId: target.id,
               dayId: target.dayId,
               date: target.date,
               employeeId: employee.id,
@@ -2211,6 +2225,9 @@ const splitCopyPreview = computed(() => {
     }
   }
 })
+const splitCopyWarningTargetIds = computed(() => (
+  getSplitCopyWarningTargetIds(splitCopyPreview.value.warnings)
+))
 const reevaluateEmployeeAssignments = async employeeIds => {
   const affectedEmployeeIds = new Set(
     (Array.isArray(employeeIds) ? employeeIds : [])
@@ -3990,16 +4007,47 @@ const formatDayMonth = key => {
   gap: 7px;
 }
 
-.copy-split-target.disabled {
-  background: #f8fafc;
-  opacity: .72;
+.copy-split-target > span:not(.copy-split-warning-icon) {
+  flex: 1;
 }
 
-.copy-split-target em {
-  color: #b91c1c;
-  font-size: 11px;
-  font-style: normal;
-  font-weight: 800;
+.copy-split-target .copy-split-warning-icon {
+  display: grid;
+  width: 24px;
+  height: 24px;
+  flex: 0 0 24px;
+  align-self: center;
+  place-items: center;
+}
+
+.copy-split-warning-icon svg {
+  width: 24px;
+  height: 24px;
+}
+
+.copy-split-warning-icon svg path:first-child {
+  fill: #facc15;
+  stroke: #a16207;
+  stroke-linejoin: round;
+  stroke-width: 1.4;
+}
+
+.copy-split-warning-icon svg path:last-child {
+  fill: none;
+  stroke: #713f12;
+  stroke-linecap: round;
+  stroke-width: 2.1;
+}
+
+.copy-split-empty {
+  margin: 0;
+  padding: 14px 12px;
+  border-radius: 11px;
+  color: #64748b;
+  background: #f8fafc;
+  font-size: 13px;
+  line-height: 1.45;
+  text-align: center;
 }
 
 .copy-split-section-title {

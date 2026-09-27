@@ -9,7 +9,8 @@ import {
 } from '../src/utils/scheduleAssignments.js'
 import {
   copySplitRequirementToDay,
-  getSplitCopyTargetOptions
+  getSplitCopyTargetOptions,
+  getSplitCopyWarningTargetIds
 } from '../src/utils/scheduleSplitCopy.js'
 import {
   buildGeneratorApplicationPlan
@@ -143,7 +144,7 @@ test('dziewiętnaście dni otrzymuje własne identyfikatory i nie śledzi późn
   assert.ok(copiedDays.every(item => item.workingShifts[0].employeeId === null))
 })
 
-test('lista celów rozróżnia wiele wakatów, cel zajęty, podzielony i brak dopasowania', () => {
+test('lista celów pokazuje wyłącznie wolne, pasujące wakaty i rozróżnia kilka w jednym dniu', () => {
   const source = sourceRequirement()
   const alreadySplit = splitRegularVacancy({
     shift: vacancy('already-split'),
@@ -169,9 +170,34 @@ test('lista celów rozróżnia wiele wakatów, cel zajęty, podzielony i brak do
   assert.equal(free.length, 2)
   assert.deepEqual(free.map(option => option.occurrence), [1, 2])
   assert.ok(free.every(option => option.selectable))
-  assert.match(options.find(option => option.dayId === '2026-10-03').reason, /obsadzony/)
-  assert.match(options.find(option => option.dayId === '2026-10-04').reason, /podzielony/)
-  assert.match(options.find(option => option.dayId === '2026-10-05').reason, /Brak pasującego/)
+  assert.equal(options.some(option => option.dayId === '2026-10-03'), false)
+  assert.equal(options.some(option => option.dayId === '2026-10-04'), false)
+  assert.equal(options.some(option => option.dayId === '2026-10-05'), false)
+})
+
+test('brak wolnych, pasujących wakatów zwraca pustą listę celów', () => {
+  const source = sourceRequirement()
+  const options = getSplitCopyTargetOptions({
+    sourceDayId: '2026-10-01',
+    sourceRequirement: source,
+    days: [
+      day('2026-10-01', source.segments),
+      day('2026-10-02', [vacancy('waiter', { positionId: 'waiter' })])
+    ]
+  })
+
+  assert.deepEqual(options, [])
+})
+
+test('ostrzeżenia są przypisane do konkretnego wakatu', () => {
+  const targetIds = getSplitCopyWarningTargetIds([
+    { targetId: '2026-10-05::vacancy-2', messages: ['Brak dyspozycyjności.'] },
+    { targetId: '2026-10-05::vacancy-2', messages: ['Przekroczony limit.'] },
+    { targetId: '', messages: ['Pominięte ostrzeżenie bez celu.'] }
+  ])
+
+  assert.deepEqual([...targetIds], ['2026-10-05::vacancy-2'])
+  assert.equal(targetIds.has('2026-10-05::vacancy-1'), false)
 })
 
 test('cel zmieniony po przygotowaniu podglądu jest odrzucany', () => {
