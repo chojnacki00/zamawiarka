@@ -90,6 +90,7 @@ import {
   assertPublicProjectionOwnership,
   canUnpublishSchedule,
   getUnpublicationDateKeys,
+  prepareOrphanScheduleUpdatesDeletion,
   prepareScheduleDeletion,
   prepareScheduleUnpublication
 } from '../utils/schedulePublicationWithdrawal.js'
@@ -674,6 +675,41 @@ export const useScheduleDraftsStore = defineStore(
       const scheduleSnapshot = await getDoc(scheduleRef)
 
       if (!scheduleSnapshot.exists()) {
+        const updatesSnapshot = await getDocs(query(
+          collection(db, 'users', restaurantId, 'grafik_aktualizacje'),
+          where('scheduleId', '==', scheduleId)
+        ))
+        const updateRefs = updatesSnapshot.docs.map(snapshot => snapshot.ref)
+        prepareOrphanScheduleUpdatesDeletion({
+          scheduleId,
+          updates: updatesSnapshot.docs.map(snapshot => ({
+            id: snapshot.id,
+            ...snapshot.data()
+          }))
+        })
+
+        if (updateRefs.length) {
+          await runTransaction(db, async transaction => {
+            const currentScheduleSnapshot = await transaction.get(scheduleRef)
+            if (currentScheduleSnapshot.exists()) {
+              throw new Error(
+                'Grafik zmienił się podczas sprzątania. Odśwież listę i spróbuj ponownie.'
+              )
+            }
+            const updateSnapshots = []
+            for (const updateRef of updateRefs) {
+              updateSnapshots.push(await transaction.get(updateRef))
+            }
+            const existingUpdates = updateSnapshots
+              .filter(snapshot => snapshot.exists())
+              .map(snapshot => ({ id: snapshot.id, ...snapshot.data() }))
+            prepareOrphanScheduleUpdatesDeletion({ scheduleId, updates: existingUpdates })
+            updateSnapshots.forEach(snapshot => {
+              if (snapshot.exists()) transaction.delete(snapshot.ref)
+            })
+          })
+        }
+
         schedules.value = schedules.value.filter(
           schedule => schedule.id !== scheduleId
         )

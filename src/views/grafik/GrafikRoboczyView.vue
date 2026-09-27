@@ -270,10 +270,8 @@
                           class="add-button quick-add"
                           :class="getQuickAddClasses(employee, day)"
                           type="button"
-                          :title="hasAssignableUnfilledShift(employee, day)
-                            ? 'Obsadź pasujący wakat lub dodaj zmianę dodatkową'
-                            : 'Dodaj zmianę dodatkową'"
-                          :aria-label="`Dodaj zmianę: ${getEmployeeName(employee)}, ${formatDateWithWeekday(day.date)}`"
+                          :title="getQuickAddTitle(employee, day)"
+                          :aria-label="getQuickAddAriaLabel(employee, day)"
                           @click="openEmployeeDay(employee, day)"
                         >+</button>
                       </div>
@@ -629,6 +627,14 @@
               type="button"
               @click="openExtraShift(selectedEmployee, selectedDay)"
             >Zmiana dodatkowa</button>
+          </div>
+          <div
+            class="employee-day-availability"
+            :class="selectedEmployeeDayAvailability.className"
+          >
+            <strong>Dyspozycja na ten dzień</strong>
+            <span>{{ selectedEmployeeDayAvailability.label }}</span>
+            <small>{{ selectedEmployeeDayAvailability.sourceLabel }}</small>
           </div>
           <div class="section-title">Wybierz nieobsadzoną zmianę</div>
           <div v-if="employeeAvailableShifts.length" class="employee-shift-list">
@@ -1174,6 +1180,9 @@ import {
   createSplitTimePickerInteraction,
   getSplitBoundaryLabel
 } from '../../utils/scheduleSplitTimePicker.js'
+import {
+  getAvailabilityPresentation
+} from '../../utils/scheduleAvailabilityPresentation.js'
 
 const route = useRoute()
 const router = useRouter()
@@ -1860,6 +1869,11 @@ const getRequiredShiftGroups = day => getWorkingRequirementSummaries(
     to: first?.requirementTo || last?.to || ''
   }
 })
+const selectedEmployeeDayAvailability = computed(() => (
+  selectedEmployee.value && selectedDay.value
+    ? getEmployeeDayAvailability(selectedEmployee.value, selectedDay.value)
+    : getAvailabilityPresentation(null)
+))
 const getUnfilledShifts = day => getRequiredShifts(day).filter(
   shift => !shift.employeeId
 )
@@ -1897,8 +1911,27 @@ const shouldShowQuickAdd = (employee, day) => (
 )
 const getQuickAddClasses = (employee, day) => ({
   'quick-add-vacancy': hasAssignableUnfilledShift(employee, day),
-  'quick-add-extra': !hasAssignableUnfilledShift(employee, day)
+  'quick-add-extra': !hasAssignableUnfilledShift(employee, day),
+  [getEmployeeDayAvailability(employee, day).className]: true
 })
+const getEmployeeDayAvailability = (employee, day) => (
+  getAvailabilityPresentation(
+    availabilityByDateEmployee.value.get(`${day.date}_${employee.id}`) || null
+  )
+)
+const getQuickAddActionLabel = (employee, day) => (
+  hasAssignableUnfilledShift(employee, day)
+    ? 'Obsadź pasujący wakat lub dodaj zmianę dodatkową'
+    : 'Dodaj zmianę dodatkową'
+)
+const getQuickAddTitle = (employee, day) => {
+  const availability = getEmployeeDayAvailability(employee, day)
+  return `${getQuickAddActionLabel(employee, day)}. Dyspozycja: ${availability.accessibleLabel}`
+}
+const getQuickAddAriaLabel = (employee, day) => {
+  const availability = getEmployeeDayAvailability(employee, day)
+  return `Dodaj zmianę: ${getEmployeeName(employee)}, ${formatDateWithWeekday(day.date)}. Dyspozycja: ${availability.accessibleLabel}`
+}
 const getShiftClasses = shift => {
   if (isExtraShift(shift)) {
     return { extra: true }
@@ -3054,6 +3087,8 @@ const formatDayMonth = key => {
 }
 
 .add-button.quick-add {
+  --availability-accent: #15803d;
+  --availability-light: #dcfce7;
   width: 44px;
   height: 44px;
   min-height: 44px;
@@ -3073,30 +3108,102 @@ const formatDayMonth = key => {
   background: #f1f5f9;
 }
 
+.add-button.quick-add.availability-full {
+  --availability-accent: #15803d;
+  --availability-light: #dcfce7;
+}
+
+.add-button.quick-add.availability-partial {
+  --availability-accent: #2563eb;
+  --availability-light: #dbeafe;
+}
+
+.add-button.quick-add.availability-preferred-off {
+  --availability-accent: #ca8a04;
+  --availability-light: #fef3c7;
+}
+
+.add-button.quick-add.availability-unavailable {
+  --availability-accent: #dc2626;
+  --availability-light: #fee2e2;
+}
+
 .add-button.quick-add.quick-add-vacancy {
-  border-color: #a7e8bc;
-  color: #27834a;
-  background: #eefbf2;
+  border-color: var(--availability-accent);
+  color: var(--availability-accent);
+  background: var(--availability-light);
 }
 
 .add-button.quick-add.quick-add-vacancy:hover,
 .add-button.quick-add.quick-add-vacancy:focus-visible {
-  border-color: #7bd49a;
-  color: #176b37;
-  background: #e2f8e9;
+  border-color: var(--availability-accent);
+  color: var(--availability-accent);
+  background: color-mix(in srgb, var(--availability-light) 82%, white);
 }
 
 .add-button.quick-add.quick-add-extra {
-  border-color: #d8b4fe;
-  color: #7e22ce;
+  border-color: var(--availability-accent);
+  color: var(--availability-accent);
   background: #f7f0ff;
 }
 
 .add-button.quick-add.quick-add-extra:hover,
 .add-button.quick-add.quick-add-extra:focus-visible {
-  border-color: #c084fc;
-  color: #6b21a8;
+  border-color: var(--availability-accent);
+  color: var(--availability-accent);
   background: #f1e4ff;
+}
+
+.employee-day-availability {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  margin-top: 12px;
+  padding: 10px 12px;
+  border: 1px solid currentColor;
+  border-radius: 12px;
+  background: var(--availability-light);
+}
+
+.employee-day-availability strong,
+.employee-day-availability span,
+.employee-day-availability small {
+  color: inherit;
+}
+
+.employee-day-availability strong {
+  font-size: 10px;
+  text-transform: uppercase;
+}
+
+.employee-day-availability span {
+  font-size: 13px;
+  font-weight: 850;
+}
+
+.employee-day-availability small {
+  font-size: 10px;
+  font-weight: 700;
+}
+
+.employee-day-availability.availability-full {
+  --availability-light: #dcfce7;
+  color: #15803d;
+}
+
+.employee-day-availability.availability-partial {
+  --availability-light: #dbeafe;
+  color: #2563eb;
+}
+
+.employee-day-availability.availability-preferred-off {
+  --availability-light: #fef3c7;
+  color: #ca8a04;
+}
+
+.employee-day-availability.availability-unavailable {
+  --availability-light: #fee2e2;
+  color: #dc2626;
 }
 
 .modal-employee-action-row {

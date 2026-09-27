@@ -1,8 +1,10 @@
 import assert from 'node:assert/strict'
+import { readFile } from 'node:fs/promises'
 import test from 'node:test'
 import {
   canUnpublishSchedule,
   prepareScheduleDeletion,
+  prepareOrphanScheduleUpdatesDeletion,
   prepareScheduleUnpublication
 } from '../src/utils/schedulePublicationWithdrawal.js'
 import {
@@ -248,4 +250,43 @@ test('atomowy plan usunięcia obejmuje wersję roboczą i pozostałości publicz
   assert.deepEqual(result.updateDocumentIds, ['planning-context'])
   assert.deepEqual(result.publicDayDocumentIds, [dates[0]])
   assert.equal(result.writesCount, 7)
+})
+
+test('ponowienie usunięcia sprząta osierocony kontekst i dane cofnięcia generatora', () => {
+  const result = prepareOrphanScheduleUpdatesDeletion({
+    scheduleId: 'schedule-1',
+    updates: [
+      { id: 'planning-context', scheduleId: 'schedule-1', type: 'planning_context' },
+      { id: 'generator-operation-day', scheduleId: 'schedule-1', type: 'GENERATOR_APPLICATION_UNDO' }
+    ]
+  })
+
+  assert.deepEqual(result.updateDocumentIds, [
+    'planning-context',
+    'generator-operation-day'
+  ])
+  assert.equal(result.writesCount, 2)
+  assert.throws(
+    () => prepareOrphanScheduleUpdatesDeletion({
+      scheduleId: 'schedule-1',
+      updates: [{ id: 'foreign', scheduleId: 'schedule-2' }]
+    }),
+    /nie należą do tego grafiku/
+  )
+})
+
+test('store sprząta osierocone aktualizacje tylko przy nadal nieistniejącym grafiku', async () => {
+  const store = await readFile(
+    new URL('../src/stores/scheduleDraftsStore.js', import.meta.url),
+    'utf8'
+  )
+
+  assert.match(
+    store,
+    /if \(!scheduleSnapshot\.exists\(\)\)[\s\S]*prepareOrphanScheduleUpdatesDeletion[\s\S]*transaction\.delete\(snapshot\.ref\)/
+  )
+  assert.match(
+    store,
+    /currentScheduleSnapshot = await transaction\.get\(scheduleRef\)[\s\S]*currentScheduleSnapshot\.exists\(\)/
+  )
 })

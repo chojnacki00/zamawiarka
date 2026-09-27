@@ -281,3 +281,32 @@ export const prepareScheduleDeletion = ({
     writesCount
   }
 }
+
+export const prepareOrphanScheduleUpdatesDeletion = ({
+  scheduleId,
+  updates = []
+} = {}) => {
+  const normalizedScheduleId = String(scheduleId || '').trim()
+  const normalizedUpdates = Array.isArray(updates) ? updates : []
+
+  if (!normalizedScheduleId) {
+    throw new Error('Brak identyfikatora grafiku do sprzątnięcia.')
+  }
+
+  normalizedUpdates.forEach(update => {
+    if (update?.scheduleId !== normalizedScheduleId) {
+      throw new Error('Dane aktualizacji nie należą do tego grafiku.')
+    }
+  })
+
+  if (normalizedUpdates.length > FIRESTORE_ATOMIC_WRITE_LIMIT) {
+    throw new Error(
+      'Grafik zawiera zbyt wiele dokumentów aktualizacji, aby usunąć je atomowo.'
+    )
+  }
+
+  return {
+    updateDocumentIds: normalizedUpdates.map(update => update.id),
+    writesCount: normalizedUpdates.length
+  }
+}
