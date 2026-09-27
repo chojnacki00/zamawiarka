@@ -10,6 +10,13 @@ import {
 import {
   resolveScheduleEmployeeOrder
 } from './scheduleEmployeeOrder.js'
+import {
+  REQUIREMENT_STATUSES,
+  getShiftRequirementId,
+  getWorkingRequirementSummaries,
+  getWorkingShiftCounters
+} from './scheduleAssignments.js'
+import { isAvailabilityWarning } from './scheduleShiftWarnings.js'
 
 const clone = value => {
   if (value === undefined) return null
@@ -184,6 +191,45 @@ export const getGeneratorMessage = item => (
   )
 )
 
+const AVAILABILITY_WARNING_CODES = new Set([
+  REASON_CODES.AVAILABILITY_UNAVAILABLE,
+  REASON_CODES.AVAILABILITY_OUTSIDE_HOURS,
+  REASON_CODES.AVAILABILITY_PREFERRED_OFF
+])
+
+const isAvailabilityWarningItem = item => (
+  AVAILABILITY_WARNING_CODES.has(item?.code) ||
+  isAvailabilityWarning(getGeneratorMessage(item))
+)
+
+const formatAssignmentWarningDate = value => {
+  const [year, month, day] = String(value || '').split('-')
+  return year && month && day ? `${day}.${month}.${year}` : String(value || '')
+}
+
+const buildAssignmentWarning = (assignment, warning) => {
+  const normalized = typeof warning === 'string'
+    ? { message: warning }
+    : { ...warning, message: getGeneratorMessage(warning) }
+  const message = getGeneratorMessage(normalized)
+  const contextualMessage = isAvailabilityWarningItem(normalized)
+    ? `${assignment.employeeName} — ${formatAssignmentWarningDate(assignment.date)}, ` +
+      `${assignment.from}–${assignment.to}: ${message}`
+    : message
+
+  return {
+    ...normalized,
+    employeeId: normalized.employeeId || assignment.employeeId,
+    employeeName: assignment.employeeName,
+    date: assignment.date,
+    from: assignment.from,
+    to: assignment.to,
+    message: contextualMessage,
+    sourceMessage: message,
+    isAvailabilityWarning: isAvailabilityWarningItem(normalized)
+  }
+}
+
 const buildCandidateFailureSummary = ({ failures = [], employees }) => {
   const grouped = new Map()
   failures.forEach(failure => {
@@ -319,7 +365,27 @@ export const getGeneratorTargetLabel = employee => {
   return `Cel z profilu: ${amount} godz. / ${unit} — ${mode}`
 }
 
-export const getScheduleVacancyStatus = shift => {
+const formatMissingDuration = minutes => {
+  const hours = Math.floor(minutes / 60)
+  const remainingMinutes = minutes % 60
+  if (!remainingMinutes) return `${hours} godz.`
+  if (!hours) return `${remainingMinutes} min`
+  return `${hours} godz. ${remainingMinutes} min`
+}
+
+export const getScheduleVacancyStatus = (shift, shifts = [shift]) => {
+  const requirement = getWorkingRequirementSummaries(shifts).find(
+    item => item.requirementId === getShiftRequirementId(shift)
+  )
+  if (requirement?.status === REQUIREMENT_STATUSES.PARTIAL) {
+    const missing = formatMissingDuration(requirement.missingMinutes)
+    return {
+      className: 'vacancy-partial',
+      label: `Częściowo obsadzony · brak ${missing}`,
+      ariaLabel: `Wakat częściowo obsadzony, brakuje ${missing}`
+    }
+  }
+
   if (!shift?.employeeId) {
     return {
       className: 'vacancy-unfilled',
@@ -328,7 +394,7 @@ export const getScheduleVacancyStatus = shift => {
     }
   }
 
-  if ((shift.warnings || []).length > 0) {
+  if (requirement?.hasWarnings || (shift.warnings || []).length > 0) {
     return {
       className: 'vacancy-warning',
       label: 'Obsadzony z ostrzeżeniem',
@@ -344,17 +410,23 @@ export const getScheduleVacancyStatus = shift => {
 }
 
 export const getScheduleDayVacancySummary = day => (
-  (day?.workingShifts || [])
-    .filter(shift => (
-      shift.origin !== 'MANUAL_EXTRA' && shift.shiftType !== 'EXTRA'
-    ))
-    .reduce((summary, shift) => {
-      const status = getScheduleVacancyStatus(shift)
-      if (status.className === 'vacancy-unfilled') summary.unfilled += 1
-      if (status.className === 'vacancy-warning') summary.warning += 1
-      if (status.className === 'vacancy-filled') summary.filled += 1
+  getWorkingRequirementSummaries(day?.workingShifts || [])
+    .reduce((summary, requirement) => {
+      if (requirement.status === REQUIREMENT_STATUSES.UNFILLED) summary.unfilled += 1
+      if (requirement.status === REQUIREMENT_STATUSES.PARTIAL) {
+        summary.partial += 1
+        summary.unfilled += 1
+      }
+      if (
+        requirement.status === REQUIREMENT_STATUSES.FILLED &&
+        requirement.hasWarnings
+      ) summary.warning += 1
+      if (
+        requirement.status === REQUIREMENT_STATUSES.FILLED &&
+        !requirement.hasWarnings
+      ) summary.filled += 1
       return summary
-    }, { unfilled: 0, warning: 0, filled: 0 })
+    }, { unfilled: 0, partial: 0, warning: 0, filled: 0 })
 )
 
 export const buildScheduleGeneratorWorkspaceDays = ({ input, result }) => {
@@ -400,6 +472,7 @@ export const buildScheduleGeneratorWorkspaceDays = ({ input, result }) => {
 }
 
 export const buildScheduleGeneratorPreviewModel = ({ input, result }) => {
+  const workspaceDays = buildScheduleGeneratorWorkspaceDays({ input, result })
   const employees = new Map(input.employees.map(employee => [
     employee.id,
     employee.fullNameSnapshot || `${employee.imie || ''} ${employee.nazwisko || ''}`.trim() || 'Nieznany pracownik'
@@ -445,13 +518,22 @@ export const buildScheduleGeneratorPreviewModel = ({ input, result }) => {
 
   const assignmentWarnings = [...manual, ...automatic].flatMap(assignment => (
     assignment.warningItems.map(warning => (
-      typeof warning === 'string'
-        ? { message: warning, date: assignment.date }
-        : { ...warning, date: assignment.date, message: getGeneratorMessage(warning) }
+      buildAssignmentWarning(assignment, warning)
     ))
   ))
+  const contextualAvailabilityWarnings = new Set(
+    assignmentWarnings
+      .filter(warning => warning.isAvailabilityWarning)
+      .map(warning => `${warning.code || ''}::${warning.sourceMessage}`)
+  )
+  const standaloneResultWarnings = (result.warnings || []).filter(warning => (
+    !isAvailabilityWarningItem(warning) ||
+    !contextualAvailabilityWarnings.has(
+      `${warning.code || ''}::${getGeneratorMessage(warning)}`
+    )
+  ))
   const combinedWarnings = [
-    ...(result.warnings || []),
+    ...standaloneResultWarnings,
     ...(result.limitations || []),
     ...assignmentWarnings
   ].filter(item => item?.code !== SOLVER_REASON_CODES.OPTIMIZATION_LIMIT_REACHED)
@@ -499,19 +581,25 @@ export const buildScheduleGeneratorPreviewModel = ({ input, result }) => {
     positions: input.positions
   })
 
+  const requirementCounters = workspaceDays.reduce((summary, day) => {
+    const counters = getWorkingShiftCounters(day.workingShifts)
+    summary.vacancies += counters.vacanciesCount
+    summary.assigned += counters.assignedCount
+    summary.unfilled += counters.unfilledCount
+    return summary
+  }, { vacancies: 0, assigned: 0, unfilled: 0 })
+
   return {
     summary: {
-      vacancies: result.assignments.length + result.unfilled.length +
-        requiredManualAssignments.length,
-      assigned: result.assignments.length +
-        requiredManualAssignments.length,
-      unfilled: result.unfilled.length,
+      vacancies: requirementCounters.vacancies,
+      assigned: requirementCounters.assigned,
+      unfilled: requirementCounters.unfilled,
       manual: requiredManualAssignments.length,
       automatic: result.assignments.length,
       warnings: warnings.length,
       searchLimitReached: result.diagnostics?.searchLimitReached === true
     },
-    workspaceDays: buildScheduleGeneratorWorkspaceDays({ input, result }),
+    workspaceDays,
     days: input.days.map(day => ({
       date: day.date,
       assignments: (assignmentsByDate.get(day.date) || []).sort((first, second) => (

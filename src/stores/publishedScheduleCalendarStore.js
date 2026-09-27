@@ -17,6 +17,7 @@ import {
   mergePublishedCalendarMonth,
   resolvePublishedCalendarEmployeeId
 } from '../utils/publishedScheduleCalendar.js'
+import { getAvailabilityDocumentId } from '../utils/scheduleAvailability.js'
 
 export const PUBLISHED_CALENDAR_ERROR_CODES = Object.freeze({
   ACCESS_DENIED: 'published-calendar/access-denied',
@@ -401,6 +402,52 @@ export const usePublishedScheduleCalendarStore = defineStore(
       })
     }
 
+    const fetchAuthorizedEmployeeAvailability = async ({
+      dateKey,
+      requestedEmployeeId
+    } = {}) => {
+      const { restaurantId, access } = await getReadContext()
+      const employeeId = resolvePublishedCalendarEmployeeId({
+        access,
+        requestedEmployeeId
+      })
+      const availabilityId = getAvailabilityDocumentId(employeeId, dateKey)
+
+      if (!availabilityId) return null
+
+      const snapshot = await getDocs(query(
+        collection(
+          db,
+          'users',
+          restaurantId,
+          'grafik_dyspozycyjnosc'
+        ),
+        where('employeeId', '==', employeeId),
+        where('date', '==', dateKey)
+      ))
+
+      if (snapshot.empty) return null
+      if (snapshot.size !== 1 || snapshot.docs[0].id !== availabilityId) {
+        throw createCalendarError(
+          PUBLISHED_CALENDAR_ERROR_CODES.INCONSISTENT_DATA,
+          'Dyspozycja pracownika jest niespójna z wybranym dniem.'
+        )
+      }
+
+      const availability = snapshot.docs[0].data()
+      if (
+        availability?.employeeId !== employeeId ||
+        availability?.date !== dateKey
+      ) {
+        throw createCalendarError(
+          PUBLISHED_CALENDAR_ERROR_CODES.INCONSISTENT_DATA,
+          'Dyspozycja pracownika jest niespójna z wybranym dniem.'
+        )
+      }
+
+      return availability
+    }
+
     const reset = () => {
       stopLiveListeners()
       headers.value = []
@@ -427,6 +474,7 @@ export const usePublishedScheduleCalendarStore = defineStore(
       stopLiveListeners,
       getMonthDays,
       getAuthorizedEmployeeShifts,
+      fetchAuthorizedEmployeeAvailability,
       reset
     }
   }

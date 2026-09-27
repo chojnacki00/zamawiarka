@@ -115,6 +115,47 @@ test('cofnięcie odtwarza poprzednie AUTO i nadal nie rusza ręcznych przydział
   assert.deepEqual(restored.publishedShifts, source.publishedShifts)
 })
 
+test('generator zachowuje ręczną część podziału, stosuje i cofa AUTO na wolnej części', () => {
+  const split = {
+    requirementId: 'split-slot',
+    requirementFrom: '09:00',
+    requirementTo: '22:00',
+    segmentCount: 2
+  }
+  const source = day([
+    manualShift('split-slot__segment_1', 'manual-worker', {
+      ...split, segmentIndex: 1, from: '09:00', to: '16:00'
+    }),
+    regularShift('split-slot__segment_2', {
+      ...split, segmentIndex: 2, from: '16:00', to: '22:00'
+    })
+  ])
+  const proposal = day([
+    automaticShift('split-slot__segment_1', 'attacker', {
+      ...split, segmentIndex: 1, from: '09:00', to: '16:00'
+    }),
+    automaticShift('split-slot__segment_2', 'auto-worker', {
+      ...split, segmentIndex: 2, from: '16:00', to: '22:00'
+    })
+  ])
+
+  const plan = buildGeneratorApplicationPlan({
+    sourceDays: [source],
+    proposalDays: [proposal]
+  })
+  assert.equal(plan.assignedCount, 1)
+  assert.equal(plan.unfilledCount, 0)
+  assert.deepEqual(plan.days[0].workingShifts[0], source.workingShifts[0])
+  assert.equal(plan.days[0].workingShifts[1].employeeId, 'auto-worker')
+  assert.equal(plan.days[0].workingShifts[1].requirementId, 'split-slot')
+
+  const restored = restoreGeneratorApplicationDay({
+    currentDay: plan.days[0],
+    previousAssignments: plan.changedDays[0].previousAssignments
+  })
+  assert.deepEqual(restored.workingShifts, source.workingShifts)
+})
+
 test('nieaktualny nagłówek lub dzień odrzuca propozycję przed zapisem', () => {
   const schedule = { workingRevision: 8 }
   const days = [day([], { workingRevision: 5 })]
@@ -149,4 +190,29 @@ test('store zapisuje całą propozycję i trwałe cofnięcie w jednej transakcji
   assert.match(view, /Zastosuj propozycję/)
   assert.match(view, /Cofnij ostatnie generowanie/)
   assert.match(view, /expectedDayRevisions/)
+  assert.match(store, /const splitWorkingShift = async/)
+  assert.match(store, /const restoreSplitWorkingShift = async/)
+  assert.match(store, /assertShiftSplitRevision/)
+  assert.match(view, /Podziel zmianę/)
+
+  const splitFlow = store.slice(
+    store.indexOf('const splitWorkingShift = async'),
+    store.indexOf('const createFragmentId')
+  )
+  assert.match(splitFlow, /requirePermission\('can_manage_schedule'\)/)
+  assert.match(splitFlow, /runTransaction/)
+  assert.match(splitFlow, /transaction\.update\(dayRef/)
+  assert.match(splitFlow, /transaction\.update\(scheduleRef/)
+  assert.doesNotMatch(splitFlow, /publishedShifts|grafik_opublikowane_dni/)
+
+  const restoreSplitFlow = store.slice(
+    store.indexOf('const restoreSplitWorkingShift = async'),
+    store.indexOf('const createFragmentId')
+  )
+  assert.match(restoreSplitFlow, /requirePermission\('can_manage_schedule'\)/)
+  assert.match(restoreSplitFlow, /runTransaction/)
+  assert.match(restoreSplitFlow, /restoreSplitVacancy/)
+  assert.match(restoreSplitFlow, /transaction\.update\(dayRef/)
+  assert.match(restoreSplitFlow, /transaction\.update\(scheduleRef/)
+  assert.doesNotMatch(restoreSplitFlow, /publishedShifts|grafik_opublikowane_dni/)
 })

@@ -305,6 +305,26 @@ test('publiczna zmiana REGULAR zawiera zamrożony kolor', () => {
   assert.equal(publicShift.positionColorSnapshot, '#FDBA74')
 })
 
+test('publiczna zmiana zachowuje relację części i jej rzeczywiste godziny', () => {
+  const publicShift = buildPublicScheduleShift({
+    ...createShifts(dates[0])[0],
+    id: 'regular__segment_2',
+    requirementId: 'regular',
+    requirementFrom: '09:00',
+    requirementTo: '22:00',
+    segmentIndex: 2,
+    segmentCount: 2,
+    from: '16:00',
+    to: '22:00'
+  })
+
+  assert.equal(publicShift.requirementId, 'regular')
+  assert.equal(publicShift.segmentIndex, 2)
+  assert.equal(publicShift.segmentCount, 2)
+  assert.equal(publicShift.from, '16:00')
+  assert.equal(publicShift.to, '22:00')
+})
+
 test('publiczna zmiana EXTRA ze stanowiskiem zawiera zamrożony kolor', () => {
   const publicShift = buildPublicScheduleShift({
     ...createShifts(dates[0])[2],

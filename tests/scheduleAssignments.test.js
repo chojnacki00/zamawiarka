@@ -4,16 +4,21 @@ import {
   ASSIGNMENT_SOURCES,
   SHIFT_ORIGINS,
   assignShiftManually,
+  assertShiftSplitRevision,
   canGeneratorModifyShift,
   clearRegularVacancyAssignment,
   createEmptyRegularVacancy,
   createManualExtraShift,
+  getShiftRequirementId,
+  getWorkingRequirementSummaries,
   getWorkingShiftCounters,
   isAutomaticAssignment,
   isEmptyRegularVacancy,
   isExtraShift,
   isManualAssignment,
-  replaceShiftWarnings
+  replaceShiftWarnings,
+  restoreSplitVacancy,
+  splitRegularVacancy
 } from '../src/utils/scheduleAssignments.js'
 import { getEmploymentRuleWarnings } from '../src/utils/employmentRules.js'
 
@@ -234,8 +239,200 @@ test('liczniki oddzielają wakaty od zmian dodatkowych', () => {
     })
   ]
   assert.deepEqual(getWorkingShiftCounters(shifts), {
+    vacanciesCount: 3,
     assignedCount: 2,
+    partiallyAssignedCount: 0,
     unfilledCount: 1,
     extraShiftsCount: 1
   })
+})
+
+test('podział tworzy ciągłe części jednego wymagania bez podwójnego liczenia', () => {
+  const source = vacancy({ id: 'cook-slot', from: '09:00', to: '22:00' })
+  const segments = splitRegularVacancy({
+    shift: source,
+    boundaryTimes: ['16:00']
+  })
+
+  assert.deepEqual(segments.map(segment => ({
+    id: segment.id,
+    requirementId: getShiftRequirementId(segment),
+    from: segment.from,
+    to: segment.to,
+    segmentIndex: segment.segmentIndex,
+    segmentCount: segment.segmentCount
+  })), [
+    {
+      id: 'cook-slot__segment_1', requirementId: 'cook-slot',
+      from: '09:00', to: '16:00', segmentIndex: 1, segmentCount: 2
+    },
+    {
+      id: 'cook-slot__segment_2', requirementId: 'cook-slot',
+      from: '16:00', to: '22:00', segmentIndex: 2, segmentCount: 2
+    }
+  ])
+  assert.deepEqual(getWorkingShiftCounters(segments), {
+    vacanciesCount: 1,
+    assignedCount: 0,
+    partiallyAssignedCount: 0,
+    unfilledCount: 1,
+    extraShiftsCount: 0
+  })
+})
+
+test('podział na cztery części zachowuje ciągłość i jeden liczony wakat', () => {
+  const segments = splitRegularVacancy({
+    shift: vacancy({ id: 'four-parts', from: '09:00', to: '22:00' }),
+    boundaryTimes: ['12:00', '16:00', '19:00']
+  })
+
+  assert.deepEqual(segments.map(segment => [segment.from, segment.to]), [
+    ['09:00', '12:00'],
+    ['12:00', '16:00'],
+    ['16:00', '19:00'],
+    ['19:00', '22:00']
+  ])
+  assert.ok(segments.every(segment => segment.requirementId === 'four-parts'))
+  assert.deepEqual(getWorkingShiftCounters(segments), {
+    vacanciesCount: 1,
+    assignedCount: 0,
+    partiallyAssignedCount: 0,
+    unfilledCount: 1,
+    extraShiftsCount: 0
+  })
+})
+
+test('jedna obsadzona część daje częściową obsadę i liczbę brakujących godzin', () => {
+  const segments = splitRegularVacancy({
+    shift: vacancy({ id: 'cook-slot', from: '09:00', to: '22:00' }),
+    boundaryTimes: ['16:00']
+  })
+  segments[0] = assignShiftManually(segments[0], {
+    employeeId: 'employee-1',
+    employeeNameSnapshot: 'Jan Kowalski'
+  })
+
+  const [requirement] = getWorkingRequirementSummaries(segments)
+  assert.equal(requirement.status, 'partial')
+  assert.equal(requirement.missingMinutes, 6 * 60)
+  assert.equal(getWorkingShiftCounters(segments).unfilledCount, 1)
+})
+
+test('pierwszy etap nie dzieli wakatu z istniejącą obsadą ani ponownie podzielonego', () => {
+  assert.throws(() => splitRegularVacancy({
+    shift: assignShiftManually(vacancy({ id: 'filled' }), {
+      employeeId: 'employee-1',
+      employeeNameSnapshot: 'Jan Kowalski'
+    }),
+    boundaryTimes: ['12:00']
+  }), /Najpierw usuń obsadę/)
+  const [segment] = splitRegularVacancy({
+    shift: vacancy({ id: 'split', from: '09:00', to: '17:00' }),
+    boundaryTimes: ['13:00']
+  })
+  assert.throws(() => splitRegularVacancy({
+    shift: segment,
+    boundaryTimes: ['11:00']
+  }), /już podzielony/)
+})
+
+test('podział zmiany przechodzącej przez północ zachowuje ciągłość', () => {
+  const segments = splitRegularVacancy({
+    shift: vacancy({ id: 'night-slot', from: '20:00', to: '00:00' }),
+    boundaryTimes: ['22:00']
+  })
+  assert.deepEqual(segments.map(segment => [segment.from, segment.to]), [
+    ['20:00', '22:00'],
+    ['22:00', '00:00']
+  ])
+  assert.throws(() => splitRegularVacancy({
+    shift: vacancy({ id: 'invalid-slot', from: '20:00', to: '00:00' }),
+    boundaryTimes: ['20:00']
+  }), /dodatnią długość/)
+})
+
+test('granice wymagają pełnej godziny HH:MM i pozostają wewnątrz zmiany', () => {
+  const source = vacancy({ id: 'validated-slot', from: '09:00', to: '22:00' })
+  for (const boundary of ['15:', '9:30', '24:00', '12:60', '08:59', '22:00']) {
+    assert.throws(() => splitRegularVacancy({
+      shift: source,
+      boundaryTimes: [boundary]
+    }))
+  }
+  assert.deepEqual(
+    splitRegularVacancy({ shift: source, boundaryTimes: ['15:30'] })
+      .map(segment => `${segment.from}-${segment.to}`),
+    ['09:00-15:30', '15:30-22:00']
+  )
+})
+
+test('cofnięcie pustego podziału odtwarza pierwotny wakat', () => {
+  const source = vacancy({
+    id: 'restored-slot',
+    from: '09:00',
+    to: '22:00',
+    positionNameSnapshot: 'Kucharz'
+  })
+  const restored = restoreSplitVacancy(splitRegularVacancy({
+    shift: source,
+    boundaryTimes: ['16:00']
+  }))
+
+  assert.equal(restored.id, 'restored-slot')
+  assert.equal(restored.from, '09:00')
+  assert.equal(restored.to, '22:00')
+  assert.equal(restored.positionNameSnapshot, 'Kucharz')
+  assert.equal(restored.employeeId, null)
+  assert.equal('requirementId' in restored, false)
+  assert.equal('segmentIndex' in restored, false)
+})
+
+test('cofnięcie podziału nie usuwa po cichu żadnego przydziału', () => {
+  const segments = splitRegularVacancy({
+    shift: vacancy({ id: 'protected-slot', from: '09:00', to: '22:00' }),
+    boundaryTimes: ['16:00']
+  })
+  segments[1] = assignShiftManually(segments[1], {
+    employeeId: 'employee-1',
+    employeeNameSnapshot: 'Jan Kowalski'
+  })
+
+  assert.throws(
+    () => restoreSplitVacancy(segments),
+    /Najpierw usuń przydziały ze wszystkich części/
+  )
+})
+
+test('cofnięcie wymaga kompletnego i ciągłego zestawu części', () => {
+  const segments = splitRegularVacancy({
+    shift: vacancy({ id: 'complete-slot', from: '20:00', to: '00:00' }),
+    boundaryTimes: ['22:00']
+  })
+  assert.equal(restoreSplitVacancy(segments).to, '00:00')
+  assert.throws(() => restoreSplitVacancy([segments[0]]), /kompletnego podziału/)
+  assert.throws(() => restoreSplitVacancy([
+    segments[0],
+    { ...segments[1], from: '22:30' }
+  ]), /niekompletny albo niespójny/)
+})
+
+test('podział odrzuca nieaktualną rewizję nagłówka lub dnia', () => {
+  assert.equal(assertShiftSplitRevision({
+    schedule: { workingRevision: 4 },
+    day: { workingRevision: 2 },
+    expectedScheduleRevision: 4,
+    expectedDayRevision: 2
+  }), true)
+  assert.throws(() => assertShiftSplitRevision({
+    schedule: { workingRevision: 5 },
+    day: { workingRevision: 2 },
+    expectedScheduleRevision: 4,
+    expectedDayRevision: 2
+  }), /Wyjdź z tego grafiku i otwórz go ponownie/)
+  assert.throws(() => assertShiftSplitRevision({
+    schedule: { workingRevision: 4 },
+    day: { workingRevision: 3 },
+    expectedScheduleRevision: 4,
+    expectedDayRevision: 2
+  }), /Wyjdź z tego grafiku i otwórz go ponownie/)
 })

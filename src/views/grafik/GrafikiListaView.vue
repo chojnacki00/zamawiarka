@@ -141,40 +141,12 @@
       </div>
     </div>
 
-    <div
+    <SchedulePublishChangesDialog
       v-if="scheduleToPublishChanges"
-      class="app-dialog-overlay schedule-unpublish-overlay"
-      @click.self="closePublishChangesConfirm"
-    >
-      <div class="app-dialog-card schedule-delete-dialog">
-        <div class="app-dialog-icon schedule-publish-changes-icon">↑</div>
-        <div class="app-dialog-title">Opublikować najnowsze zmiany?</div>
-        <div class="app-dialog-message">
-          Obecna wersja widoczna dla pracowników zostanie zastąpiona.
-        </div>
-        <div v-if="publishChangesError" class="schedule-delete-error">
-          {{ publishChangesError }}
-        </div>
-        <div class="app-dialog-actions">
-          <button
-            class="app-dialog-button app-dialog-cancel"
-            type="button"
-            :disabled="isPublishingChanges"
-            @click="closePublishChangesConfirm"
-          >
-            Anuluj
-          </button>
-          <button
-            class="app-dialog-button app-dialog-ok"
-            type="button"
-            :disabled="isPublishingChanges"
-            @click="confirmPublishChanges"
-          >
-            {{ isPublishingChanges ? 'Publikowanie...' : 'Opublikuj zmiany' }}
-          </button>
-        </div>
-      </div>
-    </div>
+      :schedule="scheduleToPublishChanges"
+      @close="closePublishChangesConfirm"
+      @published="closePublishChangesConfirm"
+    />
 
     <div
       v-if="scheduleToDelete"
@@ -275,6 +247,7 @@
 <script setup>
 import { computed, onMounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
+import SchedulePublishChangesDialog from '../../components/grafik/SchedulePublishChangesDialog.vue'
 import { useScheduleDraftsStore } from '../../stores/scheduleDraftsStore.js'
 import { useAuthorizationStore } from '../../stores/authorizationStore.js'
 import { canDeleteUnpublishedSchedule } from '../../utils/scheduleStructure.js'
@@ -296,8 +269,6 @@ const isUnpublishing = ref(false)
 const unpublishError = ref('')
 const showUnpublishSuccess = ref(false)
 const scheduleToPublishChanges = ref(null)
-const isPublishingChanges = ref(false)
-const publishChangesError = ref('')
 
 const canManageSchedule = computed(() => canUnpublishSchedule({
   employeePermissions: authorizationStore.permissions,
@@ -348,45 +319,10 @@ const openPublishChangesConfirm = schedule => {
   if (!canPublishChanges(schedule)) return
 
   scheduleToPublishChanges.value = schedule
-  publishChangesError.value = ''
 }
 
 const closePublishChangesConfirm = () => {
-  if (isPublishingChanges.value) return
-
   scheduleToPublishChanges.value = null
-  publishChangesError.value = ''
-}
-
-const confirmPublishChanges = async () => {
-  const selectedSchedule = scheduleToPublishChanges.value
-
-  if (!selectedSchedule || isPublishingChanges.value) return
-
-  isPublishingChanges.value = true
-  publishChangesError.value = ''
-
-  try {
-    await scheduleDraftsStore.publishScheduleChanges({
-      scheduleId: selectedSchedule.id,
-      expectedSchedule: {
-        id: selectedSchedule.id,
-        dateFrom: selectedSchedule.dateFrom,
-        dateTo: selectedSchedule.dateTo,
-        publicationStatus: selectedSchedule.publicationStatus,
-        publishedUntil: selectedSchedule.publishedUntil ?? null,
-        publishedRevision:
-          Number(selectedSchedule.publishedRevision) || 0
-      }
-    })
-    scheduleToPublishChanges.value = null
-  } catch (error) {
-    console.error('Błąd publikowania zmian grafiku:', error)
-    publishChangesError.value =
-      'Nie udało się opublikować zmian. Poprzednia wersja pozostaje dostępna dla pracowników.'
-  } finally {
-    isPublishingChanges.value = false
-  }
 }
 
 const openUnpublishConfirm = schedule => {
@@ -615,13 +551,18 @@ const getStatusClass = schedule => {
 }
 
 .schedule-list-item-name {
+  min-width: 0;
+  flex: 1 1 auto;
   color: #111827;
   font-size: 17px;
   font-weight: 850;
+  overflow-wrap: anywhere;
 }
 
 .schedule-list-status {
   flex: 0 0 auto;
+  max-width: 100%;
+  box-sizing: border-box;
   padding: 5px 9px;
   border-radius: 999px;
   font-size: 11px;
@@ -755,6 +696,7 @@ const getStatusClass = schedule => {
 .schedule-list-open-area {
   width: 100%;
   padding: 18px 18px 0;
+  box-sizing: border-box;
   border: 0;
   color: inherit;
   background: transparent;
@@ -822,11 +764,6 @@ const getStatusClass = schedule => {
   background: #ea580c;
 }
 
-.schedule-publish-changes-icon {
-  color: #ffffff;
-  background: #0f766e;
-}
-
 .schedule-unpublish-success-icon {
   color: #ffffff;
   background: #16a34a;
@@ -854,6 +791,7 @@ const getStatusClass = schedule => {
 
   .schedule-list-item-top {
     align-items: flex-start;
+    flex-wrap: wrap;
   }
 
   .schedule-list-item-bottom {

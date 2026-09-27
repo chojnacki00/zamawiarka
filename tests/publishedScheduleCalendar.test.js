@@ -4,7 +4,9 @@ import {
   buildPublishedCalendarIndex,
   buildPublishedCalendarDayPresentation,
   buildPublishedCalendarEmployeeOptions,
+  buildPublishedDayRoster,
   buildPublishedDayAriaLabel,
+  buildPublishedEmployeeDayDetails,
   buildPublishedMonthGrid,
   buildPublishedShiftStack,
   chooseInitialPublishedMonth,
@@ -166,6 +168,32 @@ test('filtruje zmiany po employeeId', () => {
   )
 })
 
+test('pracownik widzi wyłącznie swoją część podzielonego wakatu z właściwymi godzinami', () => {
+  const relation = {
+    requirementId: 'cook-slot',
+    requirementFrom: '09:00',
+    requirementTo: '22:00',
+    segmentCount: 2
+  }
+  const day = createDay('2026-09-01', 'schedule-1', [
+    createShift('cook-slot__segment_1', 'employee-1', {
+      ...relation, segmentIndex: 1, from: '09:00', to: '16:00'
+    }),
+    createShift('cook-slot__segment_2', 'employee-2', {
+      ...relation, segmentIndex: 2, from: '16:00', to: '22:00'
+    })
+  ])
+
+  const shifts = getEmployeePublishedShifts({
+    day,
+    employeeId: 'employee-2'
+  })
+  assert.equal(shifts.length, 1)
+  assert.equal(shifts[0].from, '16:00')
+  assert.equal(shifts[0].to, '22:00')
+  assert.equal(shifts[0].requirementId, 'cook-slot')
+})
+
 test('zwraca kilka zmian jednego pracownika w jednym dniu', () => {
   const day = createDay('2026-09-01', 'schedule-1', [
     createShift('shift-1', 'employee-1'),
@@ -176,6 +204,65 @@ test('zwraca kilka zmian jednego pracownika w jednym dniu', () => {
     day,
     employeeId: 'employee-1'
   }).length, 2)
+})
+
+test('szczegóły dnia zachowują rzeczywiste godziny części podzielonej zmiany', () => {
+  const day = createDay('2026-09-01', 'schedule-1', [
+    createShift('cook-segment-1', 'employee-1', {
+      from: '09:00',
+      to: '16:00',
+      positionNameSnapshot: 'Kucharz',
+      requirementId: 'cook-slot',
+      requirementFrom: '09:00',
+      requirementTo: '22:00',
+      segmentIndex: 1,
+      segmentCount: 2
+    }),
+    createShift('cook-segment-2', 'employee-2', {
+      from: '16:00',
+      to: '22:00',
+      positionNameSnapshot: 'Kucharz',
+      requirementId: 'cook-slot',
+      requirementFrom: '09:00',
+      requirementTo: '22:00',
+      segmentIndex: 2,
+      segmentCount: 2
+    })
+  ])
+
+  assert.deepEqual(buildPublishedEmployeeDayDetails({
+    day,
+    employeeId: 'employee-2'
+  }), [{
+    id: 'cook-segment-2',
+    timeLabel: '16:00–22:00',
+    positionLabel: 'Kucharz',
+    isExtra: false
+  }])
+})
+
+test('pełna obsada grupuje wyłącznie osoby z opublikowaną zmianą', () => {
+  const day = createDay('2026-09-01', 'schedule-1', [
+    createShift('shift-2', 'employee-2', {
+      employeeNameSnapshot: 'Zofia Nowak',
+      from: '16:00',
+      to: '22:00'
+    }),
+    createShift('shift-1', 'employee-1', {
+      employeeNameSnapshot: 'Adam Kowalski',
+      from: '09:00',
+      to: '16:00'
+    })
+  ])
+  const roster = buildPublishedDayRoster({ day })
+
+  assert.deepEqual(roster.map(employee => employee.employeeName), [
+    'Adam Kowalski',
+    'Zofia Nowak'
+  ])
+  assert.equal(roster[0].shifts[0].timeLabel, '09:00–16:00')
+  assert.equal('availability' in roster[0], false)
+  assert.equal('warnings' in roster[0].shifts[0], false)
 })
 
 test('sortuje zmiany prezentacyjne według godziny rozpoczęcia', () => {

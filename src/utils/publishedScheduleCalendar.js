@@ -6,6 +6,7 @@ import {
 import {
   PUBLIC_SCHEDULE_DAY_FIELDS,
   PUBLIC_SHIFT_FIELDS,
+  PUBLIC_SHIFT_OPTIONAL_FIELDS,
   PUBLIC_SHIFT_TYPES
 } from './schedulePublicProjection.js'
 import { PUBLICATION_STATUSES } from './schedulePublication.js'
@@ -74,8 +75,11 @@ const assertExactFields = ({ value, fields, optionalFields = [] }) => {
 const assertPublicShift = shift => {
   assertExactFields({
     value: shift,
-    fields: PUBLIC_SHIFT_FIELDS,
-    optionalFields: ['positionColorSnapshot']
+    fields: [...PUBLIC_SHIFT_FIELDS, ...PUBLIC_SHIFT_OPTIONAL_FIELDS],
+    optionalFields: [
+      'positionColorSnapshot',
+      ...PUBLIC_SHIFT_OPTIONAL_FIELDS
+    ]
   })
 
   if (
@@ -86,6 +90,23 @@ const assertPublicShift = shift => {
     !Object.values(PUBLIC_SHIFT_TYPES).includes(shift.shiftType)
   ) {
     throw new Error('Publiczna zmiana ma nieprawidłowy format.')
+  }
+
+  const hasSplitMetadata = PUBLIC_SHIFT_OPTIONAL_FIELDS.some(
+    field => Object.hasOwn(shift, field)
+  )
+  if (hasSplitMetadata && (
+    !PUBLIC_SHIFT_OPTIONAL_FIELDS.every(field => Object.hasOwn(shift, field)) ||
+    !String(shift.requirementId || '').trim() ||
+    !/^\d{2}:\d{2}$/.test(String(shift.requirementFrom || '')) ||
+    !/^\d{2}:\d{2}$/.test(String(shift.requirementTo || '')) ||
+    !Number.isInteger(shift.segmentIndex) ||
+    !Number.isInteger(shift.segmentCount) ||
+    shift.segmentIndex < 1 ||
+    shift.segmentCount < 2 ||
+    shift.segmentIndex > shift.segmentCount
+  )) {
+    throw new Error('Publiczna część zmiany ma nieprawidłowy format.')
   }
 
   return true
@@ -540,6 +561,60 @@ export const buildPublishedCalendarDayPresentation = ({
       ? buildPublishedDayAriaLabel({ dateKey, shifts: employeeShifts })
       : null
   }
+}
+
+const getPublishedEmployeeName = shift => (
+  String(shift?.employeeNameSnapshot || '').trim() || 'Nieznany pracownik'
+)
+
+export const buildPublishedEmployeeDayDetails = ({
+  day,
+  employeeId
+} = {}) => {
+  const shifts = sortPublishedShiftsForDisplay(
+    getEmployeePublishedShifts({ day, employeeId })
+  )
+
+  return shifts.map(shift => {
+    const presentation = getPublishedShiftCardPresentation(shift)
+
+    return {
+      id: presentation.id,
+      timeLabel: presentation.timeLabel,
+      positionLabel: presentation.positionLabel,
+      isExtra: presentation.isExtra
+    }
+  })
+}
+
+export const buildPublishedDayRoster = ({ day } = {}) => {
+  const employeesById = new Map()
+
+  sortPublishedShiftsForDisplay(day?.shifts).forEach(shift => {
+    const employeeId = String(shift?.employeeId || '').trim()
+    if (!employeeId) return
+
+    if (!employeesById.has(employeeId)) {
+      employeesById.set(employeeId, {
+        employeeId,
+        employeeName: getPublishedEmployeeName(shift),
+        shifts: []
+      })
+    }
+
+    const presentation = getPublishedShiftCardPresentation(shift)
+    employeesById.get(employeeId).shifts.push({
+      id: presentation.id,
+      timeLabel: presentation.timeLabel,
+      positionLabel: presentation.positionLabel,
+      isExtra: presentation.isExtra
+    })
+  })
+
+  return [...employeesById.values()].sort((first, second) => (
+    first.employeeName.localeCompare(second.employeeName, 'pl') ||
+    first.employeeId.localeCompare(second.employeeId)
+  ))
 }
 
 export const chooseInitialPublishedMonth = ({

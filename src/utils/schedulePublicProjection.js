@@ -50,6 +50,14 @@ export const PUBLIC_SHIFT_FIELDS = Object.freeze([
   'positionColorSnapshot'
 ])
 
+export const PUBLIC_SHIFT_OPTIONAL_FIELDS = Object.freeze([
+  'requirementId',
+  'requirementFrom',
+  'requirementTo',
+  'segmentIndex',
+  'segmentCount'
+])
+
 const PUBLIC_HEADER_STATE_FIELDS = Object.freeze([
   'id',
   'scheduleId',
@@ -102,12 +110,18 @@ export const removeUndefinedFromPublicData = value => {
   return value
 }
 
-const assertOnlyAllowedFields = ({ value, allowedFields, label }) => {
+const assertOnlyAllowedFields = ({
+  value,
+  allowedFields,
+  optionalFields = [],
+  label
+}) => {
   if (!isPlainObject(value)) {
     throw new Error(`${label} ma nieprawidłową strukturę.`)
   }
 
-  const allowed = new Set(allowedFields)
+  const optional = new Set(optionalFields)
+  const allowed = new Set([...allowedFields, ...optionalFields])
   const unexpectedFields = Object.keys(value).filter(
     key => !allowed.has(key)
   )
@@ -121,6 +135,7 @@ const assertOnlyAllowedFields = ({ value, allowedFields, label }) => {
 
   const missingFields = allowedFields.filter(
     key => key !== 'positionColorSnapshot' &&
+      !optional.has(key) &&
       !Object.hasOwn(value, key)
   )
 
@@ -191,10 +206,37 @@ export const buildPublicScheduleShift = shift => {
     )
   }
 
+  if (String(shift?.requirementId || '').trim()) {
+    publicShift.requirementId = normalizeRequiredString(
+      shift.requirementId,
+      'Identyfikator wymagania'
+    )
+    publicShift.requirementFrom = normalizeRequiredString(
+      shift.requirementFrom,
+      'Początek wymaganego wakatu'
+    )
+    publicShift.requirementTo = normalizeRequiredString(
+      shift.requirementTo,
+      'Koniec wymaganego wakatu'
+    )
+    publicShift.segmentIndex = Number(shift.segmentIndex)
+    publicShift.segmentCount = Number(shift.segmentCount)
+    if (
+      !Number.isInteger(publicShift.segmentIndex) ||
+      !Number.isInteger(publicShift.segmentCount) ||
+      publicShift.segmentIndex < 1 ||
+      publicShift.segmentCount < 2 ||
+      publicShift.segmentIndex > publicShift.segmentCount
+    ) {
+      throw new Error('Podział publicznej zmiany jest nieprawidłowy.')
+    }
+  }
+
   const sanitizedShift = removeUndefinedFromPublicData(publicShift)
   assertOnlyAllowedFields({
     value: sanitizedShift,
     allowedFields: PUBLIC_SHIFT_FIELDS,
+    optionalFields: PUBLIC_SHIFT_OPTIONAL_FIELDS,
     label: 'Publiczna zmiana'
   })
 
@@ -252,6 +294,7 @@ export const buildPublicScheduleDay = ({
   publicDay.shifts.forEach(shift => assertOnlyAllowedFields({
     value: shift,
     allowedFields: PUBLIC_SHIFT_FIELDS,
+    optionalFields: PUBLIC_SHIFT_OPTIONAL_FIELDS,
     label: 'Publiczna zmiana'
   }))
 
@@ -325,6 +368,7 @@ export const assertPublicProjectionShape = ({
       assertOnlyAllowedFields({
         value: shift,
         allowedFields: PUBLIC_SHIFT_FIELDS,
+        optionalFields: PUBLIC_SHIFT_OPTIONAL_FIELDS,
         label: 'Publiczna zmiana'
       })
     })

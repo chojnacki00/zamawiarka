@@ -405,12 +405,121 @@ test('status wakatu ma tekst oraz czerwony, żółty lub zielony wariant', () =>
 
   assert.deepEqual(getScheduleDayVacancySummary({
     workingShifts: [
-      { employeeId: null },
-      { employeeId: 'e1', warnings: ['Uwaga'] },
-      { employeeId: 'e2', warnings: [] },
-      { employeeId: 'e3', origin: 'MANUAL_EXTRA', warnings: [] }
+      { id: 'empty', from: '09:00', to: '17:00', employeeId: null },
+      { id: 'warning', from: '09:00', to: '17:00', employeeId: 'e1', warnings: ['Uwaga'] },
+      { id: 'filled', from: '09:00', to: '17:00', employeeId: 'e2', warnings: [] },
+      { id: 'extra', from: '09:00', to: '17:00', employeeId: 'e3', origin: 'MANUAL_EXTRA', warnings: [] }
     ]
-  }), { unfilled: 1, warning: 1, filled: 1 })
+  }), { unfilled: 1, partial: 0, warning: 1, filled: 1 })
+})
+
+test('podzielony wakat ma jeden status częściowy i nie podwaja liczników', () => {
+  const workingShifts = [
+    {
+      id: 'slot__segment_1', requirementId: 'slot', segmentIndex: 1,
+      segmentCount: 2, from: '09:00', to: '16:00', employeeId: 'e1', warnings: []
+    },
+    {
+      id: 'slot__segment_2', requirementId: 'slot', segmentIndex: 2,
+      segmentCount: 2, from: '16:00', to: '22:00', employeeId: null, warnings: []
+    }
+  ]
+  assert.match(
+    getScheduleVacancyStatus(workingShifts[1], workingShifts).label,
+    /Częściowo obsadzony.*6 godz\./
+  )
+  assert.equal(
+    getScheduleVacancyStatus(workingShifts[0], [workingShifts[0]]).className,
+    'vacancy-filled'
+  )
+  assert.equal(
+    getScheduleVacancyStatus(workingShifts[1], [workingShifts[1]]).className,
+    'vacancy-unfilled'
+  )
+  assert.deepEqual(getScheduleDayVacancySummary({ workingShifts }), {
+    unfilled: 1, partial: 1, warning: 0, filled: 0
+  })
+})
+
+test('status całej obsadzonej zmiany uwzględnia ostrzeżenie dowolnej części', () => {
+  const workingShifts = [
+    {
+      id: 'slot__segment_1', requirementId: 'slot', segmentIndex: 1,
+      segmentCount: 2, from: '09:00', to: '16:00', employeeId: 'e1', warnings: []
+    },
+    {
+      id: 'slot__segment_2', requirementId: 'slot', segmentIndex: 2,
+      segmentCount: 2, from: '16:00', to: '22:00', employeeId: 'e2',
+      assignmentSource: 'MANUAL', warnings: ['Pracownik poprosił o wolne.']
+    }
+  ]
+
+  assert.equal(
+    getScheduleVacancyStatus(workingShifts[0], workingShifts).className,
+    'vacancy-warning'
+  )
+  assert.equal(
+    getScheduleVacancyStatus(workingShifts[0], workingShifts).label,
+    'Obsadzony z ostrzeżeniem'
+  )
+  assert.equal(
+    getScheduleVacancyStatus(workingShifts[0], [workingShifts[0]]).className,
+    'vacancy-filled'
+  )
+  assert.equal(
+    getScheduleVacancyStatus(workingShifts[1], [workingShifts[1]]).className,
+    'vacancy-warning'
+  )
+})
+
+test('ostrzeżenia dostępności zawierają pracownika, datę i godziny zmiany', () => {
+  const input = buildScheduleGeneratorPreviewInput({
+    schedule: schedule(), days: days(), planningContext: planningContext()
+  })
+  input.days[0].shifts.find(shift => shift.id === 'manual').warnings = [
+    'Pracownik oznaczył, że nie może pracować.'
+  ]
+  const result = {
+    assignments: [{
+      date: '2026-09-20', dayId: '2026-09-20', shiftId: 'automatic',
+      positionId: 'position-1', from: '09:00', to: '17:00',
+      employeeId: 'employee-2', employeeNameSnapshot: 'Jan Testowy',
+      warnings: [{
+        code: 'AVAILABILITY_PREFERRED_OFF',
+        message: 'Pracownik poprosił o wolne.'
+      }]
+    }],
+    protectedAssignments: [{
+      date: '2026-09-20', dayId: '2026-09-20', shiftId: 'manual',
+      employeeId: 'employee-1', employeeNameSnapshot: 'Anna Testowy',
+      assignmentSource: 'MANUAL'
+    }],
+    unfilled: [],
+    warnings: [{
+      code: 'AVAILABILITY_PREFERRED_OFF',
+      message: 'Pracownik poprosił o wolne.'
+    }],
+    limitations: [],
+    employeeSummaries: [],
+    diagnostics: { searchLimitReached: false }
+  }
+
+  const model = buildScheduleGeneratorPreviewModel({ input, result })
+  const messages = model.warnings.map(warning => warning.message)
+
+  assert.ok(messages.some(message => (
+    message.includes('Anna Testowy') &&
+    message.includes('20.09.2026') &&
+    message.includes('09:00–17:00') &&
+    message.includes('nie może pracować')
+  )))
+  assert.ok(messages.some(message => (
+    message.includes('Jan Testowy') &&
+    message.includes('20.09.2026') &&
+    message.includes('09:00–17:00') &&
+    message.includes('poprosił o wolne')
+  )))
+  assert.equal(messages.includes('Pracownik poprosił o wolne.'), false)
 })
 
 test('odmienia liczbę ostrzeżeń po polsku', () => {
@@ -799,6 +908,51 @@ test('widok udostępnia generowanie i zastosowanie propozycji tylko z uprawnieni
   assert.doesNotMatch(preview, />Zastosuj</)
   assert.doesNotMatch(preview, />Zapisz propozycję</)
   assert.match(worker, /generateScheduleProposal\(event\.data\.input\)/)
+})
+
+test('widok grupuje części w niebieskiej ramce i zachowuje ich osobne statusy', () => {
+  const view = fs.readFileSync('src/views/grafik/GrafikRoboczyView.vue', 'utf8')
+  const infoPopover = fs.readFileSync('src/components/common/InfoPopover.vue', 'utf8')
+
+  assert.match(view, /class="split-vacancy-group"/)
+  assert.match(view, />Podzielona zmiana</)
+  assert.match(view, /getSegmentVacancyStatus\(shift\)\.className/)
+  assert.match(view, /getRequirementVacancyStatus\(requirement, day\)\.label/)
+  assert.match(view, /class="editor-heading-summary"/)
+  assert.doesNotMatch(
+    view,
+    /formatDate\(schedule\.dateFrom\).*formatDate\(schedule\.dateTo\)/
+  )
+  assert.match(view, /Cofnij podział/)
+  assert.match(view, /Kopiuj podział/)
+  assert.match(view, /Dołącz obsadę/)
+  assert.match(view, /Podgląd docelowych zmian/)
+  assert.match(view, /Ostrzeżenia przed zapisem/)
+  assert.match(view, /Kopiować mimo ograniczeń/)
+  assert.match(view, /target\.occurrenceCount > 1/)
+  assert.match(view, /Brak wolnych wakatów o tym samym stanowisku i godzinach/)
+  assert.match(view, /:disabled="isSaving \|\| !splitCopyPreview\.targets\.length"/)
+  assert.match(view, /splitCopyWarningTargetIds\.has\(target\.id\)/)
+  assert.match(view, /aria-label="Ostrzeżenia dla tego wakatu"/)
+  assert.match(view, /targetId: target\.id/)
+  assert.match(view, /if \(includeSplitCopyAssignments\.value\)/)
+  assert.match(view, /copySplitWorkingShift/)
+  assert.match(view, /Najpierw usuń przydziały ze wszystkich części/)
+  assert.match(view, /type="text"[\s\S]*placeholder="HH:MM"/)
+  assert.doesNotMatch(view, /v-model="splitBoundaryTimes\[index\]" type="time"/)
+  assert.match(view, /Powstaną części/)
+  assert.doesNotMatch(view, /class="split-segment-accent">Podzielona/)
+  assert.match(view, /\.split-vacancy-segment strong,[\s\S]*\.split-vacancy-segment em[\s\S]*color: #1d4ed8/)
+  assert.match(view, /\.split-introduction :deep\(\.app-info-popover-panel\)[\s\S]*right: 4px;[\s\S]*left: 4px;[\s\S]*width: auto/)
+  assert.match(view, /formatDateWithWeekday\(selectedDay\?\.date\)/)
+  assert.match(view, /Podział nie zwiększa liczby wymaganych zmian/)
+  assert.match(view, /class="split-shift-scroll"/)
+  assert.match(view, /class="app-dialog-actions split-shift-actions"/)
+  assert.match(view, /max-height: min\(92dvh, 760px\)/)
+  assert.match(view, /overflow-y: auto/)
+  assert.match(infoPopover, /aria-expanded/)
+  assert.match(infoPopover, /@keydown\.esc\.stop\.prevent="close"/)
+  assert.match(infoPopover, /aria-label="Zamknij informację"/)
 })
 
 test('edytor i podgląd używają jednego pełnozakresowego obszaru roboczego', () => {
