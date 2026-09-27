@@ -168,7 +168,6 @@
                           >
                             <strong>{{ shift.from }}–{{ shift.to }}</strong>
                             <span>{{ getPositionName(shift) }}</span>
-                            <small class="split-segment-accent">Podzielona</small>
                             <em>{{ getSegmentVacancyStatus(shift).label }}</em>
                           </button>
                         </div>
@@ -3217,6 +3216,7 @@ const formatDayMonth = key => {
 }
 
 .split-introduction {
+  position: relative;
   display: flex;
   align-items: flex-start;
   justify-content: space-between;
@@ -3226,6 +3226,16 @@ const formatDayMonth = key => {
   font-size: 13px;
   font-weight: 650;
   line-height: 1.45;
+}
+
+.split-introduction :deep(.app-info-popover) {
+  position: static;
+}
+
+.split-introduction :deep(.app-info-popover-panel) {
+  right: 4px;
+  left: 4px;
+  width: auto;
 }
 
 .split-original-range strong {
@@ -3409,17 +3419,10 @@ const formatDayMonth = key => {
   box-shadow: 0 1px 2px rgba(15, 23, 42, .08);
 }
 
-.split-vacancy-segment .split-segment-accent {
-  display: inline-flex;
-  width: fit-content;
-  margin-top: 4px;
-  padding: 2px 5px;
-  border-radius: 999px;
+.split-vacancy-segment strong,
+.split-vacancy-segment span,
+.split-vacancy-segment em {
   color: #1d4ed8;
-  background: #dbeafe;
-  font-size: 8px;
-  font-weight: 900;
-  line-height: 1.2;
 }
 
 .schedule-workspace-screen .time-picker-overlay .schedule-time-dialog {
