@@ -727,7 +727,7 @@
       </div>
     </div>
 
-    <div v-if="showSplitShiftModal && selectedShift" class="app-dialog-overlay" @click.self="closeSplitShiftModal">
+    <div v-if="showSplitShiftModal && selectedShift" class="app-dialog-overlay split-shift-overlay" @click.self="closeSplitShiftModal">
       <div class="app-dialog-card split-shift-dialog">
         <button class="modal-close-button" type="button" aria-label="Zamknij" :disabled="isSaving" @click="closeSplitShiftModal">×</button>
         <div class="app-dialog-title">Podziel zmianę</div>
@@ -748,7 +748,7 @@
         </label>
         <div class="split-boundaries">
           <label v-for="(_, index) in splitBoundaryTimes" :key="index">
-            <span>Granica {{ index + 1 }}</span>
+            <span>{{ getSplitBoundaryLabel(index, splitPartCount) }}</span>
             <div class="split-time-entry">
               <input
                 v-model="splitBoundaryTimes[index]"
@@ -766,7 +766,7 @@
                 type="button"
                 :aria-label="`Wybierz godzinę granicy ${index + 1}`"
                 :disabled="isSaving"
-                @click="openSplitBoundaryPicker(index)"
+                @click="openSplitBoundaryPicker(index, $event)"
               >🕒</button>
             </div>
           </label>
@@ -875,8 +875,19 @@
       </div>
     </div>
 
-    <div v-if="showTimePickerModal" class="app-dialog-overlay time-picker-overlay" @click.self="closeTimePicker">
-      <div class="app-dialog-card schedule-time-dialog">
+    <div
+      v-if="showTimePickerModal"
+      class="app-dialog-overlay time-picker-overlay"
+      @click.self="closeTimePicker"
+      @keydown.esc.prevent.stop="handleTimePickerKeydown"
+    >
+      <div
+        ref="timePickerDialog"
+        class="app-dialog-card schedule-time-dialog"
+        role="dialog"
+        aria-modal="true"
+        aria-label="Wybierz godzinę"
+      >
         <button
           class="modal-close-button"
           type="button"
@@ -980,6 +991,10 @@ import {
   moveScheduleEmployee,
   sortScheduleEmployees
 } from '../../utils/scheduleEmployeeOrder.js'
+import {
+  createSplitTimePickerInteraction,
+  getSplitBoundaryLabel
+} from '../../utils/scheduleSplitTimePicker.js'
 
 const route = useRoute()
 const router = useRouter()
@@ -1008,6 +1023,7 @@ const pendingAssignment = ref(null)
 const isSaving = ref(false)
 const saveState = ref('')
 const matrixScroll = ref(null)
+const timePickerDialog = ref(null)
 const extraMode = ref('template')
 const extraTimeFrom = ref('00:00')
 const extraTimeTo = ref('00:00')
@@ -1039,6 +1055,16 @@ const previewDetailsSection = ref('')
 const previewScrollPosition = ref({ left: 0, top: 0 })
 const generatorRunner = createScheduleGeneratorWorkerRunner()
 let saveStateTimer = null
+
+const splitTimePickerInteraction = createSplitTimePickerInteraction({
+  splitModalOpen: showSplitShiftModal,
+  pickerOpen: showTimePickerModal,
+  activeTimeField,
+  boundaryTimes: splitBoundaryTimes,
+  selectedHour,
+  selectedMinute,
+  pickerDialog
+})
 
 const hours = Array.from(
   { length: 24 },
@@ -1935,13 +1961,9 @@ const closeSplitShiftModal = () => {
   showSplitShiftModal.value = false
   splitError.value = ''
 }
-const openSplitBoundaryPicker = index => {
-  const currentValue = normalizeTimeEntry(splitBoundaryTimes.value[index]) || '00:00'
-  const [hour, minute] = currentValue.split(':')
-  activeTimeField.value = `split:${index}`
-  selectedHour.value = hour
-  selectedMinute.value = minute
-  showTimePickerModal.value = true
+const openSplitBoundaryPicker = async (index, event) => {
+  splitError.value = ''
+  await splitTimePickerInteraction.open(index, event?.currentTarget || null)
 }
 const confirmSplitShift = async () => {
   if (
@@ -2312,28 +2334,37 @@ const openExtraTimePicker = field => {
   selectedMinute.value = minutes.includes(minute) ? minute : '00'
   showTimePickerModal.value = true
 }
-const closeTimePicker = () => {
+const closeTimePicker = async () => {
+  if (String(activeTimeField.value || '').startsWith('split:')) {
+    await splitTimePickerInteraction.close()
+    return
+  }
   showTimePickerModal.value = false
   activeTimeField.value = null
 }
-const applySelectedTime = () => {
+const applySelectedTime = async () => {
   if (!activeTimeField.value) return
 
   const value = `${selectedHour.value}:${selectedMinute.value}`
 
   if (activeTimeField.value.startsWith('split:')) {
-    const index = Number(activeTimeField.value.split(':')[1])
-    if (Number.isInteger(index) && index >= 0 && index < splitBoundaryTimes.value.length) {
-      splitBoundaryTimes.value[index] = value
-      splitError.value = ''
-    }
+    await splitTimePickerInteraction.apply()
+    splitError.value = ''
+    return
   } else if (activeTimeField.value === 'from') {
     extraTimeFrom.value = value
   } else {
     extraTimeTo.value = value
   }
 
-  closeTimePicker()
+  await closeTimePicker()
+}
+const handleTimePickerKeydown = async event => {
+  if (String(activeTimeField.value || '').startsWith('split:')) {
+    await splitTimePickerInteraction.handleKeydown(event)
+    return
+  }
+  await closeTimePicker()
 }
 
 const getDateFromKey = key => {
@@ -3127,6 +3158,10 @@ const formatDayMonth = key => {
 
 .split-shift-dialog {
   width: min(92vw, 460px);
+}
+
+.split-shift-overlay {
+  z-index: 4000;
 }
 
 .split-original-range {
