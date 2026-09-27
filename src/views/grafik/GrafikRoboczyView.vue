@@ -1063,7 +1063,7 @@ const splitTimePickerInteraction = createSplitTimePickerInteraction({
   boundaryTimes: splitBoundaryTimes,
   selectedHour,
   selectedMinute,
-  pickerDialog
+  pickerDialog: timePickerDialog
 })
 
 const hours = Array.from(

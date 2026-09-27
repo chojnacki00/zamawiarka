@@ -1,0 +1,260 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import fs from 'node:fs'
+import { compile } from '@vue/compiler-dom'
+import { compileScript, parse } from '@vue/compiler-sfc'
+import {
+  createRenderer,
+  nextTick
+} from 'vue'
+import * as Vue from 'vue'
+import { createPinia } from 'pinia'
+import {
+  createMemoryHistory,
+  createRouter
+} from 'vue-router'
+import { createServer } from 'vite'
+
+const HostDocument = globalThis.Document || class HostDocument {}
+if (!globalThis.Document) globalThis.Document = HostDocument
+const hostDocument = new HostDocument()
+hostDocument.activeElement = null
+
+const createHostNode = (type, text = '') => {
+  const node = {
+    type,
+    tag: type,
+    tagName: type.toUpperCase(),
+    text,
+    props: {},
+    children: [],
+    parent: null,
+    style: {},
+    listeners: {},
+    focused: false,
+    value: '',
+    addEventListener (name, handler) {
+      this.listeners[name] = handler
+    },
+    removeEventListener (name) {
+      delete this.listeners[name]
+    },
+    focus () {
+      this.focused = true
+    },
+    getRootNode () {
+      return hostDocument
+    },
+    querySelector (selector) {
+      if (!selector.startsWith('.')) return null
+      const className = selector.slice(1)
+      return findNode(this, candidate => String(candidate.props?.class || '')
+        .split(/\s+/)
+        .includes(className))
+    }
+  }
+  Object.defineProperty(node, 'options', {
+    get: () => node.children.filter(child => child.tag === 'option')
+  })
+  return node
+}
+
+const getNodeText = node => [
+  node?.text || '',
+  ...(node?.children || []).map(getNodeText)
+].join('')
+
+const findNode = (node, predicate) => {
+  if (!node) return null
+  if (predicate(node)) return node
+  for (const child of node.children || []) {
+    const found = findNode(child, predicate)
+    if (found) return found
+  }
+  return null
+}
+
+const findButton = (root, label) => findNode(root, node => (
+  node.tag === 'button' && getNodeText(node).trim() === label
+))
+
+const findByClass = (root, className) => findNode(root, node => (
+  String(node.props?.class || '').split(/\s+/).includes(className)
+))
+
+const click = async (node, root = null) => {
+  assert.ok(node, `Nie znaleziono elementu do kliknięcia.${root ? ` Render: ${getNodeText(root)}` : ''}`)
+  const handler = node.props?.onClick
+  assert.equal(typeof handler, 'function', 'Element nie ma aktywnej obsługi kliknięcia.')
+  await handler({ currentTarget: node, target: node })
+  await nextTick()
+}
+
+const renderer = createRenderer({
+  patchProp (element, key, previous, next) {
+    element.props[key] = next
+    if (!key.startsWith('on')) element[key] = next
+  },
+  insert (child, parent, anchor = null) {
+    child.parent = parent
+    const index = anchor ? parent.children.indexOf(anchor) : -1
+    if (index >= 0) parent.children.splice(index, 0, child)
+    else parent.children.push(child)
+  },
+  remove (child) {
+    const index = child.parent?.children.indexOf(child) ?? -1
+    if (index >= 0) child.parent.children.splice(index, 1)
+    child.parent = null
+  },
+  createElement: tag => createHostNode(tag),
+  createText: text => createHostNode('#text', text),
+  createComment: text => createHostNode('#comment', text),
+  setText (node, text) {
+    node.text = text
+  },
+  setElementText (node, text) {
+    node.text = text
+    node.children = []
+  },
+  parentNode: node => node.parent,
+  nextSibling (node) {
+    const siblings = node.parent?.children || []
+    return siblings[siblings.indexOf(node) + 1] || null
+  },
+  setScopeId () {},
+  cloneNode: node => ({ ...node, children: [...node.children] }),
+  insertStaticContent (content, parent, anchor) {
+    const node = createHostNode('#static', content)
+    this.insert?.(node, parent, anchor)
+    return [node, node]
+  }
+})
+
+const compileClientRender = source => {
+  const { descriptor } = parse(source, { filename: 'GrafikRoboczyView.vue' })
+  const script = compileScript(descriptor, { id: 'grafik-roboczy-setup-test' })
+  const compiled = compile(descriptor.template.content, {
+    mode: 'function',
+    prefixIdentifiers: true,
+    bindingMetadata: script.bindings
+  })
+  return new Function('Vue', compiled.code)(Vue)
+}
+
+test('GrafikRoboczyView uruchamia setup i pozwala wybrać granicę w modalach', async () => {
+  const vite = await createServer({
+    appType: 'custom',
+    server: { middlewareMode: true }
+  })
+  let app = null
+  try {
+    const module = await vite.ssrLoadModule(
+      '/src/views/grafik/GrafikRoboczyView.vue'
+    )
+    const { useScheduleDraftsStore } = await vite.ssrLoadModule(
+      '/src/stores/scheduleDraftsStore.js'
+    )
+    const { useAuthorizationStore } = await vite.ssrLoadModule(
+      '/src/stores/authorizationStore.js'
+    )
+    const component = {
+      ...module.default,
+      render: compileClientRender(fs.readFileSync(
+        'src/views/grafik/GrafikRoboczyView.vue',
+        'utf8'
+      )),
+      ssrRender: undefined
+    }
+    const pinia = createPinia()
+    const router = createRouter({
+      history: createMemoryHistory(),
+      routes: [{
+        path: '/grafik/grafiki/:id',
+        component: { render: () => null }
+      }]
+    })
+    await router.push('/grafik/grafiki/schedule-1')
+    await router.isReady()
+
+    const scheduleStore = useScheduleDraftsStore(pinia)
+    scheduleStore.currentSchedule = {
+      id: 'schedule-1',
+      name: 'Testowy grafik',
+      dateFrom: '2026-10-01',
+      dateTo: '2026-10-01',
+      publicationStatus: 'unpublished',
+      vacanciesCount: 1,
+      assignedCount: 0,
+      unfilledCount: 1,
+      extraShiftsCount: 0,
+      workingRevision: 1
+    }
+    scheduleStore.currentDays = [{
+      id: '2026-10-01',
+      date: '2026-10-01',
+      scheduleId: 'schedule-1',
+      workingRevision: 1,
+      workingShifts: [{
+        id: 'cook-slot',
+        positionId: 'cook',
+        positionNameSnapshot: 'Kucharz',
+        from: '09:00',
+        to: '22:00',
+        employeeId: null,
+        employeeNameSnapshot: null,
+        assignmentSource: null,
+        decision: null,
+        warnings: []
+      }]
+    }]
+    scheduleStore.planningPositions = [{ id: 'cook', name: 'Kucharz' }]
+    scheduleStore.fetchSchedule = async () => true
+    scheduleStore.fetchScheduleDays = async () => scheduleStore.currentDays
+    scheduleStore.fetchPlanningContext = async () => null
+
+    const authorizationStore = useAuthorizationStore(pinia)
+    authorizationStore.hasPermission = permission => permission === 'can_manage_schedule'
+
+    const root = createHostNode('#root')
+    app = renderer.createApp(component)
+    app.use(pinia)
+    app.use(router)
+    app.provide(Vue.ssrContextKey, { modules: new Set() })
+    app.mount(root)
+    await new Promise(resolve => setTimeout(resolve, 10))
+    await nextTick()
+    await nextTick()
+
+    await click(findButton(root, 'Rozwiń listę wakatów'), root)
+    const vacancy = findNode(root, node => (
+      node.tag === 'button' && getNodeText(node).includes('09:00–22:00')
+    ))
+    await click(vacancy)
+    await click(findButton(root, 'Podziel zmianę'))
+
+    assert.ok(findByClass(root, 'split-shift-overlay'))
+    const clockButton = findNode(root, node => (
+      node.tag === 'button' &&
+      node.props?.['aria-label'] === 'Wybierz godzinę granicy 1'
+    ))
+    await click(clockButton)
+    assert.ok(findByClass(root, 'split-shift-overlay'))
+    assert.ok(findByClass(root, 'time-picker-overlay'))
+
+    const picker = findByClass(root, 'time-picker-overlay')
+    await click(findButton(picker, '16'))
+    await click(findButton(picker, '30'))
+    await click(findButton(picker, 'Ustaw'))
+
+    assert.equal(findByClass(root, 'time-picker-overlay'), null)
+    assert.ok(findByClass(root, 'split-shift-overlay'))
+    const boundaryInput = findNode(root, node => (
+      node.tag === 'input' &&
+      node.props?.['aria-label'] === 'Godzina granicy 1 w formacie HH:MM'
+    ))
+    assert.equal(boundaryInput?.value, '16:30')
+  } finally {
+    app?.unmount()
+    await vite.close()
+  }
+})
