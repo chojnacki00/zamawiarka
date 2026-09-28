@@ -1,7 +1,14 @@
 const trimTrailingSlash = value => String(value || '').trim().replace(/\/+$/, '')
 
+const getConfiguredPublicAppUrl = () => {
+  const localHttpsUrl = typeof __GASTROMANAGER_TEST_PUBLIC_APP_URL__ === 'string'
+    ? __GASTROMANAGER_TEST_PUBLIC_APP_URL__
+    : ''
+  return localHttpsUrl || import.meta.env?.VITE_PUBLIC_APP_URL
+}
+
 export const resolvePublicAppBaseUrl = ({
-  configuredUrl = import.meta.env?.VITE_PUBLIC_APP_URL,
+  configuredUrl = getConfiguredPublicAppUrl(),
   currentOrigin = globalThis.location?.origin
 } = {}) => {
   const configured = trimTrailingSlash(configuredUrl)

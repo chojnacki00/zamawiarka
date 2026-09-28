@@ -207,7 +207,6 @@
 import { computed, nextTick, onMounted, onUnmounted, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { doc, serverTimestamp, setDoc } from 'firebase/firestore'
-import QRCode from 'qrcode'
 import { db } from '../firebase.js'
 import { useAccountSessionStore } from '../stores/accountSessionStore.js'
 import { useEmployeeAuthStore } from '../stores/employeeAuthStore.js'
@@ -218,9 +217,9 @@ import { usePermissionProfilesStore } from '../stores/permissionProfilesStore.js
 import { useScheduleEmploymentProfilesStore } from '../stores/scheduleEmploymentProfilesStore.js'
 import { useSchedulePositionsStore } from '../stores/schedulePositionsStore.js'
 import { cleanupExpiredPairingCodes } from '../services/temporaryDataCleanup.js'
-import { buildActivationUrl } from '../config/publicAppUrl.js'
 import { getCleanupFailureDetails } from '../utils/temporaryDataCleanup.js'
 import { buildEmployeeDeviceSummary } from '../utils/accountAccessUx.js'
+import { buildIdentityInvitationPresentation } from '../utils/identityInvitationPresentation.js'
 import {
   COMPENSATION_TYPES,
   getEffectiveHourlyRate,
@@ -770,16 +769,9 @@ const copyActivationLink = async () => {
 }
 
 const showIdentityInvitation = async invitation => {
-  const link = buildActivationUrl({ token: invitation.token })
-  identityInvitation.value = {
-    ...invitation,
-    link,
-    qrDataUrl: await QRCode.toDataURL(link, {
-      errorCorrectionLevel: 'M',
-      margin: 1,
-      width: 256
-    })
-  }
+  identityInvitation.value = await buildIdentityInvitationPresentation({
+    invitation
+  })
 }
 
 const closeIdentityInvitation = () => {

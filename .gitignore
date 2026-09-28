@@ -13,6 +13,14 @@ dist-ssr
 *.local
 .env.test.local
 
+# Lokalne certyfikaty HTTPS (nigdy nie zapisuj ich w repozytorium)
+*.pem
+*.key
+*.crt
+*.cer
+*.p12
+*.pfx
+
 # Editor directories and files
 .vscode/*
 !.vscode/extensions.json

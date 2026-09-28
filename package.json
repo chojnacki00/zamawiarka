@@ -6,6 +6,7 @@
   "scripts": {
     "dev": "vite",
     "dev:test": "node scripts/verifyFirebaseTestConfig.mjs && vite --mode test",
+    "dev:test:https": "node scripts/runFirebaseTestHttps.mjs",
     "dev:emulators": "vite --mode emulator",
     "emulators": "node scripts/verifyFirebaseEmulatorConfig.mjs && firebase emulators:start --only auth,firestore --project demo-gastromanager",
     "seed:emulator-owner": "node scripts/seedEmulatorOwner.mjs",
