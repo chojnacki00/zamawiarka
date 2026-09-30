@@ -78,8 +78,10 @@ test('kliknięcie opublikowanego dnia otwiera jeden modal szczegółów bez zmia
   assert.match(viewSource, />Pełna obsada dnia</)
   assert.match(
     viewSource,
-    /@click="dayDetailsMode = 'employee'"\s*>← Wróć<\/button>/
+    /class="zamawiarka-menu-back day-details-header-back"[\s\S]*?aria-label="Wróć do mojej zmiany"[\s\S]*?@click="dayDetailsMode = 'employee'"/
   )
+  assert.doesNotMatch(viewSource, /class="day-details-back"/)
+  assert.match(viewSource, /\.day-details-header \{[\s\S]*?position: sticky;[\s\S]*?top: 0;/)
   assert.doesNotMatch(viewSource, /Szczegóły wybranego pracownika/)
   assert.match(viewSource, /fetchAuthorizedEmployeeAvailability/)
   assert.match(viewSource, /Wybrany pracownik nie ma zmiany\./)

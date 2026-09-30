@@ -348,8 +348,28 @@ onBeforeUnmount(() => {
 </script>
 
 <style scoped>
-.pin-lock-screen { min-height: 100dvh; display: grid; box-sizing: border-box; place-items: center; padding: 18px; background: linear-gradient(180deg, #f5f8fc 0%, #eef2f7 100%); }
-.pin-lock-card { position: relative; display: grid; width: min(390px, 100%); box-sizing: border-box; justify-items: center; padding: 28px 22px 24px; border: 1px solid rgba(148, 163, 184, .26); border-radius: 26px; background: rgba(255, 255, 255, .96); box-shadow: 0 22px 55px rgba(15, 23, 42, .12); }
+.pin-lock-screen {
+  min-height: 100dvh;
+  display: flex;
+  box-sizing: border-box;
+  justify-content: center;
+  padding: max(18px, env(safe-area-inset-top)) max(16px, env(safe-area-inset-right)) max(18px, env(safe-area-inset-bottom)) max(16px, env(safe-area-inset-left));
+  background: linear-gradient(180deg, #f8faff 0%, #eef3f9 100%);
+}
+.pin-lock-card {
+  position: relative;
+  display: grid;
+  width: min(420px, 100%);
+  min-height: calc(100dvh - max(36px, env(safe-area-inset-top)) - max(36px, env(safe-area-inset-bottom)));
+  box-sizing: border-box;
+  align-content: center;
+  justify-items: center;
+  padding: 24px 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+}
 .device-settings-button { position: absolute; top: 12px; right: 12px; display: grid; width: 46px; height: 46px; place-items: center; padding: 0; border: 0; border-radius: 50%; color: #64748b; background: transparent; cursor: pointer; touch-action: manipulation; }
 .device-settings-button svg { width: 22px; height: 22px; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
 .device-settings-button:active:not(:disabled) { color: #0f172a; background: #eef2f7; transform: scale(.95); }
@@ -364,8 +384,8 @@ h1 { margin: 8px 0 0; color: #111827; font-size: clamp(22px, 7vw, 28px); line-he
 .pin-dots span.filled { border-color: #007aff; background: #007aff; transform: scale(1.08); }
 .pin-message { min-height: 21px; margin: 0 0 18px; color: #64748b; font-size: 13px; line-height: 1.45; text-align: center; }
 .error-message { color: #b91c1c; font-weight: 700; }
-.pin-keypad { display: grid; width: min(300px, 100%); grid-template-columns: repeat(3, 1fr); gap: 12px; }
-.pin-key { display: grid; min-width: 0; height: clamp(60px, 17vw, 72px); place-items: center; padding: 0; border: 1px solid #d8e0ea; border-radius: 19px; color: #111827; background: #fff; box-shadow: 0 5px 13px rgba(15, 23, 42, .07); font-size: 24px; font-weight: 800; cursor: pointer; touch-action: manipulation; transition: transform .1s ease, background .1s ease, box-shadow .1s ease; }
+.pin-keypad { display: grid; width: min(330px, 100%); grid-template-columns: repeat(3, 1fr); gap: 13px; }
+.pin-key { display: grid; min-width: 0; height: clamp(64px, 18vw, 76px); place-items: center; padding: 0; border: 1px solid #d8e0ea; border-radius: 21px; color: #111827; background: #fff; box-shadow: 0 5px 13px rgba(15, 23, 42, .07); font-size: 25px; font-weight: 800; cursor: pointer; touch-action: manipulation; transition: transform .1s ease, background .1s ease, box-shadow .1s ease; }
 .pin-key:active:not(:disabled) { background: #eef5ff; box-shadow: 0 2px 7px rgba(15, 23, 42, .08); transform: scale(.95); }
 .pin-key:focus-visible { outline: 3px solid rgba(0, 122, 255, .28); outline-offset: 2px; }
 .pin-key-secondary { color: #475569; background: #f8fafc; font-size: 22px; }
@@ -387,11 +407,12 @@ h1 { margin: 8px 0 0; color: #111827; font-size: clamp(22px, 7vw, 28px); line-he
 .disconnect-dialog-actions .confirm-disconnect-button { color: #fff; background: #dc2626; }
 .disconnect-dialog-actions button:disabled { opacity: .55; cursor: default; }
 @media (max-height: 670px) {
-  .pin-lock-screen { align-items: start; padding-top: 10px; }
-  .pin-lock-card { padding-top: 18px; padding-bottom: 18px; }
+  .pin-lock-screen { padding-top: max(10px, env(safe-area-inset-top)); padding-bottom: max(10px, env(safe-area-inset-bottom)); }
+  .pin-lock-card { min-height: auto; align-content: start; padding-top: 10px; padding-bottom: 10px; }
   .brand-mark { width: 45px; height: 45px; border-radius: 13px; }
   .pin-dots { margin-top: 18px; margin-bottom: 13px; }
   .pin-message { margin-bottom: 12px; }
-  .pin-key { height: 55px; }
+  .pin-keypad { gap: 9px; }
+  .pin-key { height: 56px; border-radius: 17px; }
 }
 </style>

@@ -2,7 +2,10 @@ import assert from 'node:assert/strict'
 import { resolve } from 'node:path'
 import { tmpdir } from 'node:os'
 import { test } from 'node:test'
-import { buildFirebaseTestHttpsConfig } from '../scripts/firebaseTestHttpsConfig.mjs'
+import {
+  buildFirebaseTestHttpsConfig,
+  selectFirebaseTestHttpsHost
+} from '../scripts/firebaseTestHttpsConfig.mjs'
 
 const repoPath = resolve(tmpdir(), 'gastro-repo')
 const certPath = resolve(tmpdir(), 'gastro-certs', 'lan-cert.pem')
@@ -65,4 +68,67 @@ test('brak kompletnej konfiguracji zatrzymuje tryb HTTPS', () => {
     cwd: repoPath,
     fileExists: () => true
   }), /GASTROMANAGER_TEST_HTTPS_HOST/)
+})
+
+test('automatycznie wybiera jedyny aktywny adres z dozwolonej listy', () => {
+  const selection = selectFirebaseTestHttpsHost({
+    allowedHosts: '192.0.2.10, 198.51.100.20',
+    networkInterfaces: {
+      'Wi-Fi': [
+        { address: '198.51.100.20', family: 'IPv4', internal: false }
+      ],
+      Loopback: [
+        { address: '127.0.0.1', family: 'IPv4', internal: true }
+      ]
+    }
+  })
+
+  assert.deepEqual(selection, {
+    host: '198.51.100.20',
+    interfaceName: 'Wi-Fi',
+    source: 'automatic'
+  })
+})
+
+test('jawny host ma pierwszeństwo przed automatycznym wyborem', () => {
+  const selection = selectFirebaseTestHttpsHost({
+    explicitHost: '192.0.2.10',
+    allowedHosts: '198.51.100.20',
+    networkInterfaces: {
+      'Wi-Fi': [
+        { address: '198.51.100.20', family: 'IPv4', internal: false }
+      ]
+    }
+  })
+
+  assert.equal(selection.host, '192.0.2.10')
+  assert.equal(selection.source, 'explicit')
+})
+
+test('wiele pasujących interfejsów wymaga jawnego wyboru', () => {
+  assert.throws(() => selectFirebaseTestHttpsHost({
+    allowedHosts: '192.0.2.10,198.51.100.20',
+    networkInterfaces: {
+      Ethernet: [
+        { address: '192.0.2.10', family: 'IPv4', internal: false }
+      ],
+      'Wi-Fi': [
+        { address: '198.51.100.20', family: 'IPv4', internal: false }
+      ]
+    }
+  }), /kilka pasujących interfejsów/)
+})
+
+test('nie wybiera adresu z interfejsu VPN ani spoza listy', () => {
+  assert.throws(() => selectFirebaseTestHttpsHost({
+    allowedHosts: '192.0.2.10',
+    networkInterfaces: {
+      'Firmowy VPN': [
+        { address: '192.0.2.10', family: 'IPv4', internal: false }
+      ],
+      Ethernet: [
+        { address: '203.0.113.30', family: 'IPv4', internal: false }
+      ]
+    }
+  }), /Nie znaleziono aktywnego adresu/)
 })

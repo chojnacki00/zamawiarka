@@ -173,7 +173,15 @@
         tabindex="-1"
       >
         <header class="day-details-header">
-          <div>
+          <button
+            v-if="dayDetailsMode === 'roster'"
+            type="button"
+            class="zamawiarka-menu-back day-details-header-back"
+            aria-label="Wróć do mojej zmiany"
+            title="Wróć do mojej zmiany"
+            @click="dayDetailsMode = 'employee'"
+          >←</button>
+          <div class="day-details-header-copy">
             <p class="day-details-eyebrow">
               {{ dayDetailsMode === 'roster'
                 ? 'Pełna obsada dnia'
@@ -248,12 +256,6 @@
           </template>
 
           <template v-else>
-            <button
-              type="button"
-              class="day-details-back"
-              @click="dayDetailsMode = 'employee'"
-            >← Wróć</button>
-
             <div v-if="selectedDayRoster.length" class="day-roster-list">
               <article
                 v-for="employee in selectedDayRoster"
@@ -1055,13 +1057,28 @@ onUnmounted(() => {
 }
 
 .day-details-header {
+  position: sticky;
+  z-index: 2;
+  top: 0;
   display: flex;
-  align-items: flex-start;
-  justify-content: space-between;
-  gap: 14px;
+  align-items: center;
+  gap: 12px;
+  flex: 0 0 auto;
   padding: 18px 18px 14px;
   border-bottom: 1px solid #e2e8f0;
   background: #f8fbff;
+}
+
+.day-details-header-copy {
+  min-width: 0;
+  flex: 1 1 auto;
+}
+
+.day-details-header-back {
+  width: 42px;
+  height: 42px;
+  flex: 0 0 42px;
+  font-size: 21px;
 }
 
 .day-details-header h3,
@@ -1201,8 +1218,7 @@ onUnmounted(() => {
   color: #b91c1c;
 }
 
-.day-details-primary,
-.day-details-back {
+.day-details-primary {
   min-height: 46px;
   padding: 0 15px;
   border-radius: 12px;
@@ -1213,13 +1229,6 @@ onUnmounted(() => {
   border: 0;
   color: #ffffff;
   background: #2563eb;
-}
-
-.day-details-back {
-  border: 1px solid #bfdbfe;
-  color: #1d4ed8;
-  background: #eff6ff;
-  text-align: left;
 }
 
 .day-roster-shift {

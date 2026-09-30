@@ -35,6 +35,22 @@ test('ekran PIN używa tego samego koła zębatego co menu Grafiku', async () =>
   assert.match(pinSource, /aria-label="Ustawienia urządzenia"/)
 })
 
+test('ekran PIN wykorzystuje pełną powierzchnię bez zagnieżdżonej karty', async () => {
+  const source = await readSource('src/views/LocalPinLockView.vue')
+  const styles = source.slice(source.indexOf('<style scoped>'))
+  const cardStyles = styles.slice(
+    styles.indexOf('.pin-lock-card {'),
+    styles.indexOf('}', styles.indexOf('.pin-lock-card {'))
+  )
+
+  assert.match(styles, /env\(safe-area-inset-top\)/)
+  assert.match(styles, /env\(safe-area-inset-bottom\)/)
+  assert.match(cardStyles, /border: 0/)
+  assert.match(cardStyles, /background: transparent/)
+  assert.match(cardStyles, /box-shadow: none/)
+  assert.match(styles, /\.pin-keypad \{[^}]*width: min\(330px, 100%\)/)
+})
+
 test('panel ustawień zamyka przycisk, kliknięcie tła i Escape', async () => {
   const source = await readSource('src/views/LocalPinLockView.vue')
 

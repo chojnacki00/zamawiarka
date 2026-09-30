@@ -4,30 +4,39 @@ import vue from '@vitejs/plugin-vue'
 import { VitePWA } from 'vite-plugin-pwa'
 import { buildFirebaseTestHttpsConfig } from './scripts/firebaseTestHttpsConfig.mjs'
 
-const createPlugins = () => [
-    vue(),
-    VitePWA({
-      registerType: 'prompt',
-      workbox: {
-        cleanupOutdatedCaches: true,
-        skipWaiting: false
-      },
-      manifest: {
-        name: 'GastroManager',
-        short_name: 'GastroManager',
-        description: 'Aplikacja do zarządzania restauracją i zamówieniami',
-        theme_color: '#ffffff',
-        background_color: '#f5f5f7',
-        display: 'standalone',
-        icons: [
-          {
-            src: '/icon.png',
-            sizes: '512x512',
-            type: 'image/png'
-          }
-        ]
+export const buildPwaOptions = ({ enableDev = false } = {}) => ({
+  registerType: 'prompt',
+  devOptions: {
+    enabled: enableDev
+  },
+  workbox: {
+    cleanupOutdatedCaches: true,
+    skipWaiting: false
+  },
+  manifest: {
+    id: '/',
+    name: 'GastroManager',
+    short_name: 'GastroManager',
+    lang: 'pl',
+    description: 'Aplikacja do zarządzania restauracją i zamówieniami',
+    theme_color: '#ffffff',
+    background_color: '#f5f5f7',
+    display: 'standalone',
+    start_url: '/',
+    scope: '/',
+    icons: [
+      {
+        src: '/icon.png',
+        sizes: '512x512',
+        type: 'image/png'
       }
-    })
+    ]
+  }
+})
+
+const createPlugins = ({ enablePwaDev = false } = {}) => [
+    vue(),
+    VitePWA(buildPwaOptions({ enableDev: enablePwaDev }))
   ]
 
 export default defineConfig(({ mode }) => {
@@ -43,7 +52,7 @@ export default defineConfig(({ mode }) => {
   })
 
   return {
-    plugins: createPlugins(),
+    plugins: createPlugins({ enablePwaDev: true }),
     define: {
       __GASTROMANAGER_TEST_PUBLIC_APP_URL__: JSON.stringify(
         httpsConfig.publicAppUrl

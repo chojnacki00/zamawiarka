@@ -77,6 +77,8 @@
         Aktywuj konto pracownika
       </button>
 
+      <ActivationInvitationEntry :disabled="isLoggingIn" />
+
       <p v-if="authMessage" class="login-message">{{ authMessage }}</p>
     </form>
   </div>
@@ -85,6 +87,7 @@
 <script setup>
 import { ref } from 'vue'
 import { useRouter } from 'vue-router'
+import ActivationInvitationEntry from '../components/ActivationInvitationEntry.vue'
 import { auth, authPersistenceReady } from '../firebase.js'
 import {
   sendPasswordResetEmail,

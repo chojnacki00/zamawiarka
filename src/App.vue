@@ -984,6 +984,10 @@ import {
 import { accessContextCanOpenRoute } from './utils/accessControl.js'
 import { clearPiniaBusinessSessionData } from './utils/businessSessionCleanup.js'
 import {
+  createInactivityLockController,
+  DEFAULT_INACTIVITY_LIMIT_MS
+} from './utils/inactivityLock.js'
+import {
   buildRestaurantHydrationDiagnostic,
   isRestaurantContextCurrent,
   isRestaurantSnapshotCurrent,
@@ -1265,35 +1269,96 @@ authStore.logout = handleLogout
 
 
 // =========================
-// SYSTEM 1: AUTO-WYLOGOWANIE PO BEZCZYNNOŚCI (10 MINUT)
+// SYSTEM 1: LOKALNA BLOKADA PO 10 MINUTACH BEZCZYNNOŚCI
 // =========================
-let inactivityTimer = null
-const INACTIVITY_LIMIT = 10 * 60 * 1000 // 10 minut (w milisekundach) czas wylogowania po bezczynności
+const INACTIVITY_LIMIT = DEFAULT_INACTIVITY_LIMIT_MS
+const testLifecycleDiagnosticsEnabled = import.meta.env.MODE === 'test'
 
-const resetInactivityTimer = () => {
-  clearTimeout(inactivityTimer)
-  
-  // Włączamy stoper TYLKO wtedy, gdy zalogowany jest PRACOWNIK (przez PIN)
-  if (employeeAuthStore.currentEmployee) {
-    inactivityTimer = setTimeout(() => {
-      if (
-        auth.currentUser &&
-        accountSessionStore.localPinConfigured
-      ) {
-        const result = accountSessionStore.lockApplication()
-        if (result.locked) return
-        return
-      }
+const formatDiagnosticTime = timestamp => (
+  Number.isFinite(timestamp)
+    ? new Date(timestamp).toISOString()
+    : null
+)
 
-      console.log('Brak aktywności. Wylogowywanie pracownika...')
-      handleLogout()
-    }, INACTIVITY_LIMIT)
-  }
+const logTestLifecycleDiagnostic = diagnostic => {
+  if (!testLifecycleDiagnosticsEnabled) return
+
+  console.info('[GastroManager:test][blokada PIN]', {
+    event: diagnostic.event,
+    reason: diagnostic.reason,
+    lastActivityAt: formatDiagnosticTime(diagnostic.lastActivityAt),
+    deadlineAt: formatDiagnosticTime(diagnostic.deadlineAt),
+    remainingMs: diagnostic.remainingMs,
+    visibilityState: document.visibilityState
+  })
 }
+
+const inactivityLockController = createInactivityLockController({
+  limitMs: INACTIVITY_LIMIT,
+  isSessionActive: () => Boolean(employeeAuthStore.currentEmployee),
+  onDiagnostic: logTestLifecycleDiagnostic,
+  onLock: ({ reason, trigger, snapshot }) => {
+    logTestLifecycleDiagnostic({
+      ...snapshot,
+      event: 'locking',
+      reason: `${reason}:${trigger}`
+    })
+
+    if (
+      auth.currentUser &&
+      accountSessionStore.localPinConfigured
+    ) {
+      accountSessionStore.lockApplication()
+      return
+    }
+
+    console.log('Brak aktywności. Wylogowywanie pracownika...')
+    handleLogout()
+  }
+})
+
+const resetInactivityTimer = event => {
+  inactivityLockController.recordActivity({
+    reason: event?.type || 'activity'
+  })
+}
+
+const handleVisibilityChange = () => {
+  const reason = `visibility-${document.visibilityState}`
+  if (document.visibilityState === 'visible') {
+    inactivityLockController.reconcile({ reason })
+    return
+  }
+  inactivityLockController.noteLifecycle({ reason })
+}
+
+const handlePageHide = () => {
+  inactivityLockController.noteLifecycle({ reason: 'pagehide' })
+}
+
+const handlePageShow = () => {
+  inactivityLockController.reconcile({ reason: 'pageshow' })
+}
+
+const inactivityActivityEvents = Object.freeze([
+  'pointerdown',
+  'mousemove',
+  'keydown',
+  'input',
+  'scroll',
+  'touchstart',
+  'click'
+])
 
 // Obserwujemy zmiany w logowaniu, żeby włączyć/wyłączyć stoper ORAZ reagować na Kill Switch
 watch(() => employeeAuthStore.currentEmployee, (newEmployee, oldEmployee) => {
-  resetInactivityTimer()
+  if (newEmployee) {
+    inactivityLockController.start({
+      reason: oldEmployee ? 'employee-session-changed' : 'employee-session-ready'
+    })
+  } else {
+    inactivityLockController.stop({ reason: 'employee-session-ended' })
+  }
 
   // Firebase PIN korzysta z centralnego czyszczenia zarejestrowanego poniżej.
   // Ten watcher zachowuje oddzielną obsługę sesji legacy oraz odebrania dostępu.
@@ -5923,10 +5988,16 @@ watch(
 onMounted(() => {
 
   // Nasłuchiwacze aktywności dla auto-wylogowania
-  window.addEventListener('mousemove', resetInactivityTimer)
-  window.addEventListener('keydown', resetInactivityTimer)
-  window.addEventListener('touchstart', resetInactivityTimer)
-  window.addEventListener('click', resetInactivityTimer)
+  inactivityActivityEvents.forEach(eventName => {
+    window.addEventListener(eventName, resetInactivityTimer, {
+      capture: true,
+      passive: true
+    })
+  })
+  document.addEventListener('visibilitychange', handleVisibilityChange)
+  window.addEventListener('pagehide', handlePageHide)
+  window.addEventListener('pageshow', handlePageShow)
+  inactivityLockController.reconcile({ reason: 'application-mounted' })
 
 
   unsubscribeAuth = onAuthStateChanged(auth, async (user) => {
@@ -6018,11 +6089,13 @@ onMounted(() => {
 
 onUnmounted(() => {
   // Czyszczenie nasłuchiwaczy aktywności
-  window.removeEventListener('mousemove', resetInactivityTimer)
-  window.removeEventListener('keydown', resetInactivityTimer)
-  window.removeEventListener('touchstart', resetInactivityTimer)
-  window.removeEventListener('click', resetInactivityTimer)
-  clearTimeout(inactivityTimer)
+  inactivityActivityEvents.forEach(eventName => {
+    window.removeEventListener(eventName, resetInactivityTimer, true)
+  })
+  document.removeEventListener('visibilitychange', handleVisibilityChange)
+  window.removeEventListener('pagehide', handlePageHide)
+  window.removeEventListener('pageshow', handlePageShow)
+  inactivityLockController.stop({ reason: 'application-unmounted' })
 
 
   if (unsubscribeAuth) {
@@ -6187,24 +6260,62 @@ const openZamawiarkaMenuFromHome = () => {
 // =========================
     // AKTUALIZACJA PWA (BEZWZGLĘDNA - TYLKO PRZYCISK OK)
     // =========================
+    let serviceWorkerVisibilityHandler = null
     const { needRefresh, updateServiceWorker } = useRegisterSW({
       onRegistered(r) {
-        document.addEventListener('visibilitychange', () => {
+        if (serviceWorkerVisibilityHandler) {
+          document.removeEventListener(
+            'visibilitychange',
+            serviceWorkerVisibilityHandler
+          )
+        }
+        serviceWorkerVisibilityHandler = () => {
           if (document.visibilityState === 'visible' && r) {
-            r.update() 
+            if (testLifecycleDiagnosticsEnabled) {
+              console.info(
+                '[GastroManager:test][PWA]',
+                'Powrót aplikacji na pierwszy plan — sprawdzanie aktualizacji.'
+              )
+            }
+            r.update()
           }
-        })
+        }
+        document.addEventListener(
+          'visibilitychange',
+          serviceWorkerVisibilityHandler
+        )
+      }
+    })
+
+    onUnmounted(() => {
+      if (serviceWorkerVisibilityHandler) {
+        document.removeEventListener(
+          'visibilitychange',
+          serviceWorkerVisibilityHandler
+        )
       }
     })
 
     watch(needRefresh, async (isNewVersionAvailable) => {
       if (isNewVersionAvailable) {
+        if (testLifecycleDiagnosticsEnabled) {
+          console.info(
+            '[GastroManager:test][PWA]',
+            'Nowa wersja Service Workera jest gotowa do aktywacji.'
+          )
+        }
         await showAlert(
           'Pobrano nową wersję aplikacji. Odświeżam system w celu aktualizacji.',
           'Aktualizacja',
           '📲'
         )
         
+        if (testLifecycleDiagnosticsEnabled) {
+          console.info(
+            '[GastroManager:test][PWA]',
+            'Aktywacja nowej wersji przeładuje dokument.'
+          )
+        }
         updateServiceWorker(true)
       }
     })

@@ -20,7 +20,8 @@
       </template>
 
       <template v-else-if="sessionStore.deviceApprovalRequired">
-        <p>To urządzenie nie ma dostępu do aplikacji. Poproś administratora o dostęp do aplikacji.</p>
+        <p>To urządzenie nie ma dostępu do aplikacji. Poproś managera o osobne zaproszenie dla tego urządzenia.</p>
+        <ActivationInvitationEntry :disabled="isBusy" />
         <button class="secondary-button" type="button" :disabled="isBusy" @click="returnToLogin">Wróć</button>
       </template>
 
@@ -91,6 +92,7 @@ import { computed, onMounted, onUnmounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import { sendEmailVerification } from 'firebase/auth'
 import { auth } from '../firebase.js'
+import ActivationInvitationEntry from '../components/ActivationInvitationEntry.vue'
 import { useAccountSessionStore } from '../stores/accountSessionStore.js'
 import {
   buildEmailChangeActionCodeSettings,

@@ -351,16 +351,17 @@ test('ustawianie PIN-u nie pokazuje przycisku wylogowania', async () => {
   assert.doesNotMatch(pinSetup, /Wyloguj to urządzenie/)
 })
 
-test('niezatwierdzone urządzenie ma prosty komunikat i bezpieczny powrót', async () => {
+test('niezatwierdzone urządzenie ma bezpieczną aktywację linkiem i powrót', async () => {
   const source = await readSource('src/views/AccountAccessView.vue')
   const state = source.slice(
     source.indexOf('sessionStore.deviceApprovalRequired'),
     source.indexOf('sessionStore.requiresRestaurantSelection')
   )
 
-  assert.match(state, /To urządzenie nie ma dostępu do aplikacji\. Poproś administratora o dostęp do aplikacji\./)
+  assert.match(state, /To urządzenie nie ma dostępu do aplikacji\. Poproś managera o osobne zaproszenie dla tego urządzenia\./)
+  assert.match(state, /<ActivationInvitationEntry :disabled="isBusy"/)
   assert.match(state, /@click="returnToLogin">Wróć</)
-  assert.doesNotMatch(state, /sesja|Wyloguj to urządzenie|Dodaj urządzenie/)
+  assert.doesNotMatch(state, /sesja|Wyloguj to urządzenie/)
   assert.match(source, /const returnToLogin[\s\S]*logoutCurrentDevice\(\)[\s\S]*router\.replace\('\/login'\)/)
 })
 

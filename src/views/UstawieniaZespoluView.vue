@@ -194,6 +194,7 @@
         <p>Przekaż pracownikowi link lub pokaż kod QR.</p>
         <img v-if="identityInvitation.qrDataUrl" class="invitation-qr" :src="identityInvitation.qrDataUrl" alt="Kod QR zaproszenia">
         <label class="form-field"><span>Link aktywacyjny</span><input :value="identityInvitation.link" type="text" readonly></label>
+        <small>Dla aplikacji z ekranu głównego skopiuj link i wklej go w tej aplikacji. Kod QR otwiera zaproszenie w Safari.</small>
         <small>Ważne do: {{ formatInvitationDate(identityInvitation.expiresAt) }}</small>
         <button class="invite-button full" type="button" @click="copyActivationLink">Kopiuj link</button>
         <button class="block-access-button full" type="button" :disabled="isAccountActionPending" @click="cancelVisibleInvitation">Anuluj zaproszenie</button>
