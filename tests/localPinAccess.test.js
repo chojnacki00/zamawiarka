@@ -107,6 +107,8 @@ test('PIN jest związany z bieżącym authTime, kontem, restauracją, pracowniki
 })
 
 test('klawiatura przyjmuje tylko cyfry, ogranicza PIN do czterech znaków i usuwa ostatnią cyfrę', () => {
+  assert.equal(appendLocalPinDigit('', 0), '0')
+  assert.equal(appendLocalPinDigit('23', 0), '230')
   assert.equal(appendLocalPinDigit('', 1), '1')
   assert.equal(appendLocalPinDigit('12', 'x'), '12')
   assert.equal(appendLocalPinDigit('1234', 5), '1234')

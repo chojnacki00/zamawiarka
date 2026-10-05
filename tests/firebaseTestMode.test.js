@@ -80,6 +80,33 @@ test('produkcyjny build nie może włączyć konfiguracji projektu testowego', (
   assert.equal(result.useFirebaseTestProject, false)
 })
 
+test('jawny build testowego Hostingu nadal odrzuca każdy projekt poza testowym', () => {
+  const result = resolveFirebaseRuntimeConfig({
+    environment: {
+      ...validTestEnvironment,
+      DEV: false,
+      PROD: true,
+      VITE_ALLOW_FIREBASE_TEST_HOSTING_BUILD: 'true'
+    },
+    productionConfig,
+    emulatorConfig
+  })
+  assert.equal(result.firebaseConfig.projectId, TEST_FIREBASE_PROJECT_ID)
+  assert.equal(result.useFirebaseTestProject, true)
+
+  assert.throws(() => resolveFirebaseRuntimeConfig({
+    environment: {
+      ...validTestEnvironment,
+      DEV: false,
+      PROD: true,
+      VITE_ALLOW_FIREBASE_TEST_HOSTING_BUILD: 'true',
+      VITE_FIREBASE_PROJECT_ID: PRODUCTION_FIREBASE_PROJECT_ID
+    },
+    productionConfig,
+    emulatorConfig
+  }), /produkcyjnego/)
+})
+
 test('tryb emulatorowy pozostaje odseparowany od prawdziwych projektów', () => {
   const result = resolveFirebaseRuntimeConfig({
     environment: {

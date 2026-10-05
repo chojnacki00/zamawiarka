@@ -11,6 +11,7 @@
     "emulators": "node scripts/verifyFirebaseEmulatorConfig.mjs && firebase emulators:start --only auth,firestore --project demo-gastromanager",
     "seed:emulator-owner": "node scripts/seedEmulatorOwner.mjs",
     "build": "vite build",
+    "build:test:hosting": "node scripts/buildFirebaseTestHosting.mjs",
     "test": "node scripts/runAllTests.mjs",
     "test:employment-rules": "node --test tests/employmentRules.test.js",
     "test:schedule-availability": "node --test tests/scheduleAvailability.test.js",

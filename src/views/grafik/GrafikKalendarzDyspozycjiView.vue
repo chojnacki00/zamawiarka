@@ -16,6 +16,14 @@
     </div>
 
     <div class="scroll-area">
+  <p
+    v-if="notificationTargetError"
+    class="notification-target-error"
+    role="alert"
+    style="max-width: 760px; margin: 12px auto; padding: 12px 14px; border: 1px solid #fecaca; border-radius: 12px; color: #991b1b; background: #fef2f2; font-weight: 700;"
+  >
+    {{ notificationTargetError }}
+  </p>
   <div
     v-if="canManageSchedule"
     class="schedule-view-switcher"
@@ -59,24 +67,12 @@
       Wybierz pracownika
     </label>
 
-    <select
+    <AppSelectDropdown
       v-model="selectedEmployeeId"
-      translate="no"
-      class="notranslate"
-      style="width: 100%; min-height: 48px; padding: 0 42px 0 14px; border: 1px solid #dbe3ee; border-radius: 14px; background: white; color: #1e293b; font-size: 15px; font-weight: 700; outline: none;"
-    >
-      <option :value="null" disabled>
-        Wybierz osobę...
-      </option>
-
-      <option
-        v-for="employee in activeEmployees"
-        :key="employee.id"
-        :value="employee.id"
-      >
-        {{ employee.nazwisko }} {{ employee.imie }}
-      </option>
-    </select>
+      aria-label="Wybierz pracownika"
+      :options="availabilityEmployeeOptions"
+      placeholder="Wybierz osobę..."
+    />
   </div>
 
 
@@ -326,20 +322,22 @@
       selectedDayDemandControl.status === 'preferred'
   }"
 >
-  <div class="schedule-demand-control-header">
-    <div class="schedule-demand-control-title">
-      Kontrola zapotrzebowania
-    </div>
-
-    <div
-      v-if="selectedDayDemandControl.modelName"
-      class="schedule-demand-control-model"
+  <button
+    type="button"
+    class="schedule-demand-control-toggle"
+    :aria-expanded="isDemandDetailsExpanded ? 'true' : 'false'"
+    aria-controls="selected-day-demand-details"
+    @click="isDemandDetailsExpanded = !isDemandDetailsExpanded"
+  >
+    <span>Zapotrzebowanie</span>
+    <svg
+      :class="{ open: isDemandDetailsExpanded }"
+      viewBox="0 0 20 20"
+      aria-hidden="true"
     >
-      {{ selectedDayDemandControl.periodName }}
-      •
-      {{ selectedDayDemandControl.modelName }}
-    </div>
-  </div>
+      <path d="M5.5 7.5 10 12l4.5-4.5" />
+    </svg>
+  </button>
 
   <div
     v-if="!selectedDayDemandControl.message"
@@ -382,9 +380,19 @@
   </div>
 
   <div
-    v-else
+    v-if="isDemandDetailsExpanded && !selectedDayDemandControl.message"
+    id="selected-day-demand-details"
     class="schedule-demand-control-list"
   >
+    <div
+      v-if="selectedDayDemandControl.modelName"
+      class="schedule-demand-control-model"
+    >
+      {{ selectedDayDemandControl.periodName }}
+      •
+      {{ selectedDayDemandControl.modelName }}
+    </div>
+
     <section
       v-for="group in selectedDayDemandControl.groups"
       :key="group.positionId"
@@ -429,22 +437,12 @@
     Filtr stanowiska
   </label>
 
-  <select
+  <AppSelectDropdown
     v-model="selectedPositionFilter"
-    class="schedule-team-position-filter-select"
-  >
-    <option value="">
-      Wszystkie stanowiska
-    </option>
-
-    <option
-      v-for="position in positionsStore.positions"
-      :key="position.id"
-      :value="position.id"
-    >
-      {{ position.nazwa }}
-    </option>
-  </select>
+    aria-label="Filtr stanowiska"
+    :options="positionFilterOptions"
+    placeholder="Wszystkie stanowiska"
+  />
 </div>
 
 
@@ -1412,7 +1410,8 @@ import {
   ref,
   watch
 } from 'vue'
-import { useRouter } from 'vue-router'
+import { useRoute, useRouter } from 'vue-router'
+import AppSelectDropdown from '../../components/common/AppSelectDropdown.vue'
 import { useEmployeeAuthStore } from '../../stores/employeeAuthStore.js'
 import { useAuthorizationStore } from '../../stores/authorizationStore.js'
 import { useEmployeesStore } from '../../stores/employeesStore.js'
@@ -1441,6 +1440,7 @@ import {
 } from '../../utils/scheduleAvailabilityAccess.js'
 
 const router = useRouter()
+const route = useRoute()
 const employeeAuthStore = useEmployeeAuthStore()
 const authorizationStore = useAuthorizationStore()
 const employeesStore = useEmployeesStore()
@@ -1455,11 +1455,25 @@ const periodsClock = ref(Date.now())
 let periodsClockInterval = null
 let isAvailabilityViewMounted = false
 let scheduleAccessRevision = 0
+const notificationTargetError = ref('')
 
 onMounted(async () => {
   isAvailabilityViewMounted = true
 
   await periodsStore.fetchPeriods()
+  if (route.query.fromNotification === '1' && route.query.periodId) {
+    const requestedPeriodId = String(route.query.periodId).trim()
+    const requestedPeriod = periodsStore.periods.find(
+      period => period.id === requestedPeriodId
+    )
+    if (requestedPeriod?.dateFrom) {
+      const [year, month] = requestedPeriod.dateFrom.split('-').map(Number)
+      displayedMonth.value = new Date(year, month - 1, 1)
+    } else {
+      notificationTargetError.value =
+        'Okres dyspozycji wskazany w powiadomieniu nie jest już dostępny.'
+    }
+  }
   await synchronizeScheduleAvailabilityAccess()
 
   periodsClockInterval = window.setInterval(() => {
@@ -1504,6 +1518,7 @@ const setViewMode = async (mode) => {
   }
 
   selectedViewMode.value = mode
+  isDemandDetailsExpanded.value = false
 
   if (mode !== 'all') {
     stopTeamAvailabilityListener()
@@ -1786,6 +1801,7 @@ const monthAvailabilityListenerSlot = createScheduleListenerSlot(
 )
 const expandedTeamEmployeeId = ref(null)
 const selectedPositionFilter = ref('')
+const isDemandDetailsExpanded = ref(false)
 const editingTeamEmployee = ref(null)
 const isTeamAvailabilityEditOpen = ref(false)
 const teamEditAvailabilityType = ref('full')
@@ -3132,6 +3148,7 @@ const clearManagerScheduleAvailabilityData = () => {
   monthAvailabilityRecords.value = {}
   expandedTeamEmployeeId.value = null
   selectedPositionFilter.value = ''
+  isDemandDetailsExpanded.value = false
   isTeamAvailabilityEditOpen.value = false
   editingTeamEmployee.value = null
   managerCoverageWarningModal.value = {
@@ -3708,6 +3725,9 @@ const selectCalendarDay = async (day) => {
     return
   }
 
+  if (selectedDateKey.value !== dateKey) {
+    isDemandDetailsExpanded.value = false
+  }
   selectedDateKey.value = dateKey
 
   if (selectedViewMode.value === 'all') {
@@ -3734,6 +3754,7 @@ watch(
   () => {
     showAvailabilityAdditionalInfo.value = false
     selectedDateKey.value = null
+    isDemandDetailsExpanded.value = false
     expandedTeamEmployeeId.value = null
     stopTeamAvailabilityListener()
     teamAvailabilityRecords.value = {}
@@ -4253,6 +4274,21 @@ const activeEmployees = computed(() => {
       )
     })
 })
+
+const availabilityEmployeeOptions = computed(() => (
+  activeEmployees.value.map(employee => ({
+    value: employee.id,
+    label: `${employee.nazwisko || ''} ${employee.imie || ''}`.trim()
+  }))
+))
+
+const positionFilterOptions = computed(() => [
+  { value: '', label: 'Wszystkie stanowiska' },
+  ...positionsStore.positions.map(position => ({
+    value: position.id,
+    label: position.nazwa
+  }))
+])
 
 
 const demandDayKeys = [

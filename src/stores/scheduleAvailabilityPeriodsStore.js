@@ -17,6 +17,7 @@ import {
   Timestamp,
   serverTimestamp
 } from 'firebase/firestore'
+import { getAuth } from 'firebase/auth'
 import { db } from '../firebase.js'
 import { useAuthorizationStore } from './authorizationStore.js'
 import { isRestaurantContextCurrent } from '../utils/restaurantDataContext.js'
@@ -35,6 +36,10 @@ import {
   getAvailabilityEntryAfterPeriodDeletion,
   hasAvailabilityPeriodBeenOpened
 } from '../utils/schedulePeriodDemandLifecycle.js'
+import {
+  buildAvailabilityPeriodOpenedEvent,
+  buildAvailabilityPeriodOpenedEventId
+} from '../utils/notificationRules.js'
 
 export const AVAILABILITY_PERIOD_ERROR_CODES = Object.freeze({
   SCHEDULE_CONFLICT: 'availability-period/schedule-conflict',
@@ -343,6 +348,16 @@ export const useScheduleAvailabilityPeriodsStore = defineStore(
           { merge: true }
         )
       })
+    }
+
+    const assertOpenBatchCapacity = period => {
+      const dateKeys = getDateKeysInRange(period.dateFrom, period.dateTo)
+      // Po jednej operacji rezerwujemy dla dokumentu okresu i zdarzenia.
+      if (dateKeys.length > 498) {
+        throw new Error(
+          'Okres otwierany dla pracowników może obejmować maksymalnie 498 dni.'
+        )
+      }
     }
 
     const fetchPeriods = async () => {
@@ -1355,6 +1370,7 @@ export const useScheduleAvailabilityPeriodsStore = defineStore(
       isSaving.value = true
 
       try {
+        assertOpenBatchCapacity(period)
         await assertPeriodDoesNotOverlapSchedule(
           restaurantId,
           period
@@ -1400,6 +1416,18 @@ export const useScheduleAvailabilityPeriodsStore = defineStore(
         })
 
         const batch = writeBatch(db)
+        const notificationOpenSequence = 1
+        const notificationEventRef = doc(
+          db,
+          'restaurants',
+          restaurantId,
+          'notificationEvents',
+          buildAvailabilityPeriodOpenedEventId(
+            periodId,
+            notificationOpenSequence
+          )
+        )
+        const notificationOpenEventId = notificationEventRef.id
 
         batch.update(periodRef, {
           status: 'open',
@@ -1412,6 +1440,8 @@ export const useScheduleAvailabilityPeriodsStore = defineStore(
 
           openedAt: serverTimestamp(),
           firstOpenedAt: serverTimestamp(),
+          notificationOpenSequence,
+          notificationOpenEventId,
           periodRevision,
           demandModelNameSnapshot:
             openedDaySnapshots[0]?.demandModelNameSnapshot || '',
@@ -1441,6 +1471,18 @@ export const useScheduleAvailabilityPeriodsStore = defineStore(
           editorData,
           openedDaySnapshots
         })
+        batch.set(
+          notificationEventRef,
+          buildAvailabilityPeriodOpenedEvent({
+            restaurantId,
+            periodId,
+            openSequence: notificationOpenSequence,
+            dateFrom: period.dateFrom,
+            dateTo: period.dateTo,
+            createdAt: serverTimestamp(),
+            createdByAuthUid: getAuth().currentUser?.uid || null
+          })
+        )
 
         await batch.commit()
       } catch (error) {
@@ -1703,6 +1745,7 @@ export const useScheduleAvailabilityPeriodsStore = defineStore(
       isSaving.value = true
 
       try {
+        assertOpenBatchCapacity(period)
         await assertPeriodDoesNotOverlapSchedule(
           restaurantId,
           period
@@ -1710,6 +1753,19 @@ export const useScheduleAvailabilityPeriodsStore = defineStore(
 
         const newClosesAt = getEndOfDayTimestamp(closesOn)
         const batch = writeBatch(db)
+        const notificationOpenSequence =
+          (Number(period.notificationOpenSequence) || 0) + 1
+        const notificationEventRef = doc(
+          db,
+          'restaurants',
+          restaurantId,
+          'notificationEvents',
+          buildAvailabilityPeriodOpenedEventId(
+            periodId,
+            notificationOpenSequence
+          )
+        )
+        const notificationOpenEventId = notificationEventRef.id
 
         batch.update(
           doc(
@@ -1725,6 +1781,8 @@ export const useScheduleAvailabilityPeriodsStore = defineStore(
             reopenedById: editorData?.id || null,
             reopenedByName: editorData?.name || '',
             reopenedAt: serverTimestamp(),
+            notificationOpenSequence,
+            notificationOpenEventId,
             updatedById: editorData?.id || null,
             updatedByName: editorData?.name || '',
             updatedAt: serverTimestamp()
@@ -1740,6 +1798,18 @@ export const useScheduleAvailabilityPeriodsStore = defineStore(
           blockedDates: period.blockedDates,
           editorData
         })
+        batch.set(
+          notificationEventRef,
+          buildAvailabilityPeriodOpenedEvent({
+            restaurantId,
+            periodId,
+            openSequence: notificationOpenSequence,
+            dateFrom: period.dateFrom,
+            dateTo: period.dateTo,
+            createdAt: serverTimestamp(),
+            createdByAuthUid: getAuth().currentUser?.uid || null
+          })
+        )
 
         await batch.commit()
       } catch (error) {

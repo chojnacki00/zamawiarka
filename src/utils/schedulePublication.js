@@ -283,7 +283,9 @@ export const assertAtomicPublicationSize = daysCount => {
     throw new Error('Publikacja musi obejmować co najmniej jeden dzień.')
   }
 
-  const writesCount = (normalizedDaysCount * 2) + 2
+  // Dwa zapisy na dzień, nagłówek roboczy, publiczny nagłówek oraz
+  // jedno atomowe zdarzenie powiadomienia tej konkretnej publikacji.
+  const writesCount = (normalizedDaysCount * 2) + 3
 
   if (writesCount > FIRESTORE_ATOMIC_WRITE_LIMIT) {
     throw new Error(

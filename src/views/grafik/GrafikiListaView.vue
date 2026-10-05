@@ -56,6 +56,7 @@
           v-for="schedule in scheduleDraftsStore.schedules"
           :key="schedule.id"
           class="schedule-list-item"
+          :class="`schedule-status-${getStatusClass(schedule)}`"
           role="link"
           tabindex="0"
           :aria-label="`Otwórz grafik ${schedule.name || 'bez nazwy'}`"
@@ -64,32 +65,22 @@
           @keydown.space.prevent.self="openSchedule(schedule.id)"
         >
           <div class="schedule-list-open-area">
-            <div class="schedule-list-item-top">
-              <div class="schedule-list-item-name">
-                {{ schedule.name || 'Grafik bez nazwy' }}
-              </div>
-
+            <div class="schedule-list-item-name">
+              {{ schedule.name || 'Grafik bez nazwy' }}
+            </div>
+            <div class="schedule-list-updated-at">
+              Ostatni zapis: {{ formatUpdatedAt(schedule.updatedAt) }}
+            </div>
+            <div class="schedule-list-status-row">
               <span
                 class="schedule-list-status"
                 :class="getStatusClass(schedule)"
               >
                 {{ getStatusLabel(schedule) }}
               </span>
-            </div>
-
-            <div class="schedule-list-range">
-              {{ formatDate(schedule.dateFrom) }} –
-              {{ formatDate(schedule.dateTo) }}
-            </div>
-
-            <div
-              v-if="schedule.hasUnpublishedChanges"
-              class="schedule-list-unpublished-changes"
-            >
-              <strong>Nieopublikowane zmiany</strong>
-              <span>
-                Grafik został zmieniony po publikacji. Pracownicy nadal
-                widzą poprzednią wersję.
+              <span class="schedule-list-range">
+                {{ formatDate(schedule.dateFrom) }} –
+                {{ formatDate(schedule.dateTo) }}
               </span>
             </div>
 
@@ -104,12 +95,20 @@
                 {{ schedule.unfilledCount || 0 }} nieobsadzonych
               </span>
             </div>
+
+            <div
+              v-if="schedule.hasUnpublishedChanges"
+              class="schedule-list-unpublished-changes"
+            >
+              <strong>Nieopublikowane zmiany</strong>
+              <span>
+                Grafik został zmieniony po publikacji. Pracownicy nadal
+                widzą poprzednią wersję.
+              </span>
+            </div>
           </div>
 
           <div class="schedule-list-item-bottom">
-            <span>
-              Ostatni zapis: {{ formatUpdatedAt(schedule.updatedAt) }}
-            </span>
             <div class="schedule-list-actions">
               <button
                 v-if="canPublishChanges(schedule)"
@@ -529,8 +528,9 @@ const getStatusClass = schedule => {
 .schedule-list-item {
   width: 100%;
   padding: 18px;
-  border: 1px solid #e2e8f0;
+  border: 2px solid #e2e8f0;
   border-radius: 19px;
+  box-sizing: border-box;
   color: inherit;
   background: #ffffff;
   box-shadow: 0 6px 20px rgba(15, 23, 42, 0.05);
@@ -538,11 +538,22 @@ const getStatusClass = schedule => {
   cursor: pointer;
 }
 
+.schedule-list-item.schedule-status-unpublished {
+  border-color: #93c5fd;
+}
+
+.schedule-list-item.schedule-status-published {
+  border-color: #86efac;
+}
+
+.schedule-list-item.schedule-status-partially-published {
+  border-color: #fcd34d;
+}
+
 .schedule-list-item:active {
   transform: scale(0.992);
 }
 
-.schedule-list-item-top,
 .schedule-list-item-bottom {
   display: flex;
   align-items: center;
@@ -557,6 +568,21 @@ const getStatusClass = schedule => {
   font-size: 17px;
   font-weight: 850;
   overflow-wrap: anywhere;
+}
+
+.schedule-list-updated-at {
+  margin-top: 4px;
+  color: #64748b;
+  font-size: 12px;
+}
+
+.schedule-list-status-row {
+  display: flex;
+  min-width: 0;
+  align-items: center;
+  justify-content: space-between;
+  gap: 9px;
+  margin-top: 11px;
 }
 
 .schedule-list-status {
@@ -587,10 +613,12 @@ const getStatusClass = schedule => {
 }
 
 .schedule-list-range {
-  margin-top: 8px;
+  min-width: 0;
   color: #475569;
   font-size: 14px;
   font-weight: 650;
+  text-align: right;
+  overflow-wrap: anywhere;
 }
 
 .schedule-list-unpublished-changes {
@@ -615,22 +643,29 @@ const getStatusClass = schedule => {
 }
 
 .schedule-list-counts {
-  display: flex;
-  flex-wrap: wrap;
+  display: grid;
+  grid-template-columns:
+    minmax(0, .55fr)
+    minmax(0, 1fr)
+    minmax(0, 1.35fr);
   gap: 7px;
   margin-top: 13px;
 }
 
 .schedule-list-counts span {
+  min-width: 0;
   padding: 5px 8px;
   border-radius: 9px;
   color: #475569;
   background: #f1f5f9;
   font-size: 12px;
   font-weight: 700;
+  text-align: center;
+  white-space: nowrap;
 }
 
 .schedule-list-item-bottom {
+  justify-content: flex-end;
   margin-top: 15px;
   padding-top: 12px;
   border-top: 1px solid #eef2f7;
@@ -789,11 +824,6 @@ const getStatusClass = schedule => {
     width: 100%;
   }
 
-  .schedule-list-item-top {
-    align-items: flex-start;
-    flex-wrap: wrap;
-  }
-
   .schedule-list-item-bottom {
     align-items: flex-start;
     flex-direction: column;
@@ -806,6 +836,29 @@ const getStatusClass = schedule => {
 
   .schedule-list-actions button {
     flex: 1;
+  }
+
+  .schedule-list-status-row {
+    gap: 7px;
+  }
+
+  .schedule-list-status,
+  .schedule-list-range {
+    font-size: 10px;
+  }
+
+  .schedule-list-counts {
+    grid-template-columns:
+      minmax(0, .5fr)
+      minmax(0, 1fr)
+      minmax(0, 1.4fr);
+    gap: 5px;
+  }
+
+  .schedule-list-counts span {
+    padding-right: 4px;
+    padding-left: 4px;
+    font-size: 10px;
   }
 }
 </style>

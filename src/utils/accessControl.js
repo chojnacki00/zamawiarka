@@ -179,6 +179,10 @@ const EXACT_ROUTE_REQUIREMENTS = Object.freeze({
   '/grafik/szablony/nowy': ['can_manage_schedule']
 })
 
+const OWNER_ONLY_ROUTES = new Set([
+  '/ustawienia/wlasne'
+])
+
 export const getRoutePermissionRequirement = path => {
   const normalizedPath = String(path || '').trim()
   if (EXACT_ROUTE_REQUIREMENTS[normalizedPath]) {
@@ -194,6 +198,10 @@ export const getRoutePermissionRequirement = path => {
 }
 
 export const accessContextCanOpenRoute = (context, path) => {
+  const normalizedPath = String(path || '').trim()
+  if (OWNER_ONLY_ROUTES.has(normalizedPath)) {
+    return context?.principal === ACCESS_PRINCIPALS.OWNER
+  }
   const requiredPermissions = getRoutePermissionRequirement(path)
   return requiredPermissions.length === 0 ||
     accessContextHasAnyPermission(context, requiredPermissions)

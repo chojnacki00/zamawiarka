@@ -6,7 +6,7 @@ await import('./verifyFirebaseEmulatorConfig.mjs')
 const modes = {
   rules: {
     only: 'firestore',
-    command: 'node --test tests/firestoreRules.emulator.test.js'
+    command: 'node --test --test-concurrency=1 tests/firestoreRules.emulator.test.js tests/notificationRules.emulator.test.js'
   },
   auth: {
     only: 'auth,firestore',
@@ -14,7 +14,7 @@ const modes = {
   },
   all: {
     only: 'auth,firestore',
-    command: 'node --test --test-concurrency=1 tests/firestoreRules.emulator.test.js tests/employeeAuthEmulator.test.js'
+    command: 'node --test --test-concurrency=1 tests/firestoreRules.emulator.test.js tests/notificationRules.emulator.test.js tests/employeeAuthEmulator.test.js'
   }
 }
 

@@ -4,10 +4,10 @@
       <button
         v-if="canSeeSettings" 
         @click="router.push('/ustawienia')"
-        style="position: absolute; top: 97px; right: -1px; background: none; border: none; font-size: 35px; cursor: pointer; padding: 10px;"
+        style="position: absolute; top: 97px; right: -1px; display: grid; width: 52px; height: 52px; place-items: center; padding: 10px; color: #111827; background: none; border: none; cursor: pointer;"
         aria-label="Ustawienia"
       >
-        ⚙️
+        <SettingsGearIcon />
       </button>
 
       <h1 class="home-title-ios">GastroManager</h1>
@@ -119,6 +119,7 @@ import { useRouter } from 'vue-router'
 import { useAuthStore } from '../stores/authStore.js'
 import { useEmployeeAuthStore } from '../stores/employeeAuthStore.js'
 import { useAuthorizationStore } from '../stores/authorizationStore.js'
+import SettingsGearIcon from '../components/common/SettingsGearIcon.vue'
 
 const router = useRouter()
 const authStore = useAuthStore()

@@ -7,12 +7,9 @@
         :disabled="isBusy"
         aria-label="Ustawienia urządzenia"
         title="Ustawienia urządzenia"
-        @click="isSettingsOpen = true"
+        @click="openSettings"
       >
-        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="white" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-          <circle cx="12" cy="12" r="3"/>
-          <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09c.7 0 1.31-.4 1.51-1a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06c.5.5 1.24.66 1.82.33h0c.6-.2 1-.8 1-1.51V3a2 2 0 1 1 4 0v.09c0 .7.4 1.31 1 1.51.58.33 1.32.17 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06c-.5.5-.66 1.24-.33 1.82.2.6.8 1 1.51 1H21a2 2 0 1 1 0 4h-.09c-.7 0-1.31.4-1.51 1z"/>
-        </svg>
+        <SettingsGearIcon />
       </button>
 
       <div class="brand-mark" aria-hidden="true">GM</div>
@@ -94,7 +91,16 @@
         aria-labelledby="device-settings-title"
       >
         <header>
-          <h2 id="device-settings-title">Ustawienia urządzenia</h2>
+          <button
+            v-if="settingsSection !== 'list'"
+            class="panel-back-button"
+            type="button"
+            aria-label="Wróć do ustawień urządzenia"
+            @click="settingsSection = 'list'"
+          >←</button>
+          <h2 id="device-settings-title">
+            {{ settingsSection === 'notifications' ? 'Powiadomienia' : 'Ustawienia urządzenia' }}
+          </h2>
           <button
             class="panel-close-button"
             type="button"
@@ -102,13 +108,43 @@
             @click="closeSettings"
           >×</button>
         </header>
-        <button
-          class="settings-disconnect-button"
-          type="button"
-          @click="openDisconnectConfirmation"
+        <nav
+          v-if="settingsSection === 'list'"
+          class="settings-menu"
+          aria-label="Ustawienia urządzenia"
         >
-          Odłącz urządzenie
-        </button>
+          <button
+            v-if="sessionStore.currentMembership?.role === 'employee'"
+            type="button"
+            class="settings-menu-item"
+            @click="settingsSection = 'notifications'"
+          >
+            <span class="settings-menu-icon notifications" aria-hidden="true">
+              <svg viewBox="0 0 24 24">
+                <path d="M18 8a6 6 0 0 0-12 0c0 7-3 7-3 9h18c0-2-3-2-3-9M10 21h4" />
+              </svg>
+            </span>
+            <span>Powiadomienia</span>
+            <span class="settings-menu-chevron" aria-hidden="true">›</span>
+          </button>
+          <button
+            type="button"
+            class="settings-menu-item danger"
+            @click="openDisconnectConfirmation"
+          >
+            <span class="settings-menu-icon" aria-hidden="true">
+              <svg viewBox="0 0 24 24">
+                <path d="M10 7V5a2 2 0 0 1 2-2h7a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2h-7a2 2 0 0 1-2-2v-2" />
+                <path d="M15 12H3m4-4-4 4 4 4" />
+              </svg>
+            </span>
+            <span>Odłącz urządzenie</span>
+            <span class="settings-menu-chevron" aria-hidden="true">›</span>
+          </button>
+        </nav>
+        <DeviceNotificationSetting
+          v-if="sessionStore.currentMembership?.role === 'employee' && settingsSection === 'notifications'"
+        />
       </aside>
     </div>
 
@@ -154,7 +190,10 @@
 <script setup>
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
+import DeviceNotificationSetting from '../components/DeviceNotificationSetting.vue'
+import SettingsGearIcon from '../components/common/SettingsGearIcon.vue'
 import { useAccountSessionStore } from '../stores/accountSessionStore.js'
+import { resumeNotificationRouteAfterPin } from '../utils/notificationNavigation.js'
 import {
   appendLocalPinDigit,
   getLocalPinAccessMessage,
@@ -168,6 +207,7 @@ const digits = Object.freeze([1, 2, 3, 4, 5, 6, 7, 8, 9])
 const pin = ref('')
 const isBusy = ref(false)
 const isSettingsOpen = ref(false)
+const settingsSection = ref('list')
 const isDisconnectConfirmationOpen = ref(false)
 const disconnectError = ref('')
 const errorMessage = ref('')
@@ -235,7 +275,11 @@ const submitPin = async () => {
     pin.value = ''
 
     if (result.ok) {
-      await router.replace('/')
+      await resumeNotificationRouteAfterPin({
+        router,
+        authUid: sessionStore.authUser?.uid,
+        restaurantId: sessionStore.currentRestaurantId
+      })
       return
     }
 
@@ -265,9 +309,15 @@ const submitPin = async () => {
   }
 }
 
+const openSettings = () => {
+  settingsSection.value = 'list'
+  isSettingsOpen.value = true
+}
+
 const closeSettings = () => {
   if (isBusy.value) return
   isSettingsOpen.value = false
+  settingsSection.value = 'list'
 }
 
 const openDisconnectConfirmation = () => {
@@ -311,7 +361,8 @@ const handleKeyboard = event => {
       closeDisconnectConfirmation()
     } else if (isSettingsOpen.value) {
       event.preventDefault()
-      closeSettings()
+      if (settingsSection.value !== 'list') settingsSection.value = 'list'
+      else closeSettings()
     }
     return
   }
@@ -373,7 +424,7 @@ onBeforeUnmount(() => {
 .device-settings-button { position: absolute; top: 12px; right: 12px; display: grid; width: 46px; height: 46px; place-items: center; padding: 0; border: 0; border-radius: 50%; color: #64748b; background: transparent; cursor: pointer; touch-action: manipulation; }
 .device-settings-button svg { width: 22px; height: 22px; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
 .device-settings-button:active:not(:disabled) { color: #0f172a; background: #eef2f7; transform: scale(.95); }
-.device-settings-button:focus-visible, .panel-close-button:focus-visible, .settings-disconnect-button:focus-visible, .disconnect-dialog-actions button:focus-visible { outline: 3px solid rgba(0, 122, 255, .28); outline-offset: 2px; }
+.device-settings-button:focus-visible, .panel-close-button:focus-visible, .panel-back-button:focus-visible, .settings-menu-item:focus-visible, .disconnect-dialog-actions button:focus-visible { outline: 3px solid rgba(0, 122, 255, .28); outline-offset: 2px; }
 .device-settings-button:disabled { opacity: .4; }
 .brand-mark { display: grid; width: 54px; height: 54px; place-items: center; border-radius: 16px; color: #fff; background: #007aff; font-size: 15px; font-weight: 900; box-shadow: 0 8px 20px rgba(0, 122, 255, .24); }
 .app-name { margin: 12px 0 0; color: #64748b; font-size: 13px; font-weight: 800; letter-spacing: .04em; }
@@ -394,10 +445,17 @@ h1 { margin: 8px 0 0; color: #111827; font-size: clamp(22px, 7vw, 28px); line-he
 .device-settings-overlay, .disconnect-dialog-overlay { position: fixed; z-index: 5000; inset: 0; display: flex; box-sizing: border-box; padding: max(14px, env(safe-area-inset-top)) 14px max(14px, env(safe-area-inset-bottom)); background: rgba(15, 23, 42, .3); }
 .device-settings-overlay { align-items: flex-start; justify-content: flex-end; }
 .device-settings-panel { width: min(360px, 100%); box-sizing: border-box; padding: 17px; border: 1px solid rgba(148, 163, 184, .3); border-radius: 20px; background: #fff; box-shadow: 0 20px 50px rgba(15, 23, 42, .2); }
-.device-settings-panel header { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
-.device-settings-panel h2, .disconnect-dialog h2 { margin: 0; color: #111827; font-size: 19px; }
+.device-settings-panel header { display: flex; align-items: center; gap: 9px; }
+.device-settings-panel h2, .disconnect-dialog h2 { flex: 1; margin: 0; color: #111827; font-size: 19px; }
 .panel-close-button { display: grid; width: 42px; height: 42px; flex: 0 0 auto; place-items: center; padding: 0; border: 0; border-radius: 50%; color: #fff; background: #ef4444; font-size: 25px; line-height: 1; cursor: pointer; }
-.settings-disconnect-button { width: 100%; min-height: 48px; margin-top: 16px; padding: 11px 14px; border: 1px solid #fecaca; border-radius: 13px; color: #b91c1c; background: #fff1f2; font-size: 15px; font-weight: 800; text-align: left; cursor: pointer; }
+.panel-back-button { display: grid; width: 42px; height: 42px; place-items: center; padding: 0; border: 0; border-radius: 50%; color: #2563eb; background: #eff6ff; font-size: 23px; font-weight: 800; cursor: pointer; }
+.settings-menu { display: grid; gap: 10px; margin-top: 16px; }
+.settings-menu-item { display: grid; width: 100%; min-height: 62px; grid-template-columns: 42px 1fr auto; gap: 12px; align-items: center; padding: 9px 11px; border: 1px solid #dbe3ef; border-radius: 15px; color: #0f172a; background: #f8fafc; font-size: 15px; font-weight: 800; text-align: left; cursor: pointer; }
+.settings-menu-icon { display: grid; width: 40px; height: 40px; place-items: center; border-radius: 12px; color: #fff; background: #dc2626; }
+.settings-menu-icon.notifications { background: #2563eb; }
+.settings-menu-icon svg { width: 21px; height: 21px; fill: none; stroke: currentColor; stroke-width: 1.9; stroke-linecap: round; stroke-linejoin: round; }
+.settings-menu-chevron { color: #64748b; font-size: 27px; font-weight: 500; line-height: 1; }
+.settings-menu-item.danger { color: #991b1b; border-color: #fecaca; background: #fff7f7; }
 .disconnect-dialog-overlay { align-items: center; justify-content: center; }
 .disconnect-dialog { width: min(420px, 100%); box-sizing: border-box; padding: 22px; border-radius: 22px; background: #fff; box-shadow: 0 24px 65px rgba(15, 23, 42, .25); }
 .disconnect-dialog p { margin: 13px 0 0; color: #475569; font-size: 14px; line-height: 1.55; }

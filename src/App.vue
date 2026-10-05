@@ -13,6 +13,10 @@
        WŁAŚCIWA APLIKACJA (PO WERYFIKACJI)
   ========================== -->
   <template v-else>
+    <NotificationCenter
+      v-if="accountSessionStore.hasActiveContext && !accountSessionStore.isPinLocked"
+      :show-bell="showNotificationBell"
+    />
     <!-- =========================
          ROUTER: WIDOK LOGOWANIA (Tylko gdy nikt nie jest zalogowany)
     ========================== -->
@@ -947,6 +951,11 @@
 <script>
 import ZamawiarkaPomocView from './views/ZamawiarkaPomocView.vue'
 import ZamawiarkaUstawieniaView from './views/ZamawiarkaUstawieniaView.vue'
+import NotificationCenter from './components/NotificationCenter.vue'
+import {
+  openNotificationRoute,
+  rememberNotificationRoute
+} from './utils/notificationNavigation.js'
 import { ref, computed, watch, onMounted, onUnmounted, nextTick, provide } from 'vue'
 import jsPDF from 'jspdf'
 import html2canvas from 'html2canvas'
@@ -1000,17 +1009,36 @@ import {
 
 export default {
   components: {
+    NotificationCenter,
     ZamawiarkaPomocView,
     ZamawiarkaUstawieniaView
   },
   setup() {
     const router = useRouter()
     const route = useRoute()
+    const showNotificationBell = computed(() => route.path === '/')
     const redirectToLocalPin = createLocalPinRedirector(router)
     const authStore = useAuthStore()
     const employeeAuthStore = useEmployeeAuthStore()
     const accountSessionStore = useAccountSessionStore()
     const authorizationStore = useAuthorizationStore()
+
+    const getNotificationNavigationContext = () => ({
+      authUid: auth.currentUser?.uid || accountSessionStore.authUser?.uid,
+      restaurantId: accountSessionStore.currentRestaurantId
+    })
+
+    const handleServiceWorkerNotificationClick = event => {
+      if (event.data?.type !== 'GM_NOTIFICATION_CLICKED') return
+      const targetUrl = String(event.data.targetUrl || '')
+      const resolved = router.resolve(targetUrl)
+      void openNotificationRoute({
+        router,
+        route: resolved,
+        isPinLocked: accountSessionStore.isPinLocked,
+        ...getNotificationNavigationContext()
+      })
+    }
 
     const getCurrentRestaurantId = () => (
       authorizationStore.requireRestaurantId()
@@ -2176,6 +2204,10 @@ if (backupData.collections) {
         route.matched.length > 0 &&
         route.path !== LOCAL_PIN_LOCK_PATH
       ) {
+        rememberNotificationRoute({
+          route,
+          ...getNotificationNavigationContext()
+        })
         redirectToLocalPin()
         return
       }
@@ -5987,6 +6019,11 @@ watch(
 
 onMounted(() => {
 
+  navigator.serviceWorker?.addEventListener(
+    'message',
+    handleServiceWorkerNotificationClick
+  )
+
   // Nasłuchiwacze aktywności dla auto-wylogowania
   inactivityActivityEvents.forEach(eventName => {
     window.addEventListener(eventName, resetInactivityTimer, {
@@ -6088,6 +6125,10 @@ onMounted(() => {
 })
 
 onUnmounted(() => {
+  navigator.serviceWorker?.removeEventListener(
+    'message',
+    handleServiceWorkerNotificationClick
+  )
   // Czyszczenie nasłuchiwaczy aktywności
   inactivityActivityEvents.forEach(eventName => {
     window.removeEventListener(eventName, resetInactivityTimer, true)
@@ -6263,6 +6304,27 @@ const openZamawiarkaMenuFromHome = () => {
     let serviceWorkerVisibilityHandler = null
     const { needRefresh, updateServiceWorker } = useRegisterSW({
       onRegistered(r) {
+        if (testLifecycleDiagnosticsEnabled) {
+          const safeWorkerLocation = value => {
+            try {
+              const url = new URL(String(value || ''), window.location.origin)
+              return `${url.pathname}${url.search}`
+            } catch {
+              return ''
+            }
+          }
+          console.info('[GastroManager:test][PWA]', {
+            event: 'service-worker-zarejestrowany',
+            controlled: Boolean(navigator.serviceWorker.controller),
+            controllerScript: safeWorkerLocation(
+              navigator.serviceWorker.controller?.scriptURL
+            ),
+            registrationScope: safeWorkerLocation(r?.scope),
+            activeWorkerScript: safeWorkerLocation(r?.active?.scriptURL),
+            waitingWorkerScript: safeWorkerLocation(r?.waiting?.scriptURL),
+            installingWorkerScript: safeWorkerLocation(r?.installing?.scriptURL)
+          })
+        }
         if (serviceWorkerVisibilityHandler) {
           document.removeEventListener(
             'visibilitychange',
@@ -6284,6 +6346,14 @@ const openZamawiarkaMenuFromHome = () => {
           'visibilitychange',
           serviceWorkerVisibilityHandler
         )
+      },
+      onRegisterError(error) {
+        if (testLifecycleDiagnosticsEnabled) {
+          console.error('[GastroManager:test][PWA]', {
+            event: 'service-worker-rejestracja-błąd',
+            name: String(error?.name || 'Error')
+          })
+        }
       }
     })
 
@@ -6323,6 +6393,8 @@ const openZamawiarkaMenuFromHome = () => {
 
 
     const appContext = {
+      accountSessionStore,
+      showNotificationBell,
       isAppReady, // <-- DODANA ZMIENNA DLA EKRANU ŁADOWANIA
       settingsView,
       appVersion,

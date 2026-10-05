@@ -76,7 +76,9 @@ const confirm = async () => {
         dateTo: selectedSchedule.dateTo,
         publicationStatus: selectedSchedule.publicationStatus,
         publishedUntil: selectedSchedule.publishedUntil ?? null,
-        publishedRevision: Number(selectedSchedule.publishedRevision) || 0
+        publishedRevision: Number(selectedSchedule.publishedRevision) || 0,
+        notificationPublicationSequence:
+          Number(selectedSchedule.notificationPublicationSequence) || 0
       }
     })
     emit('published')

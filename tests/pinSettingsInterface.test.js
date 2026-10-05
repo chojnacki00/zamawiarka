@@ -16,22 +16,29 @@ test('ekran PIN pokazuje odłączanie wyłącznie w ustawieniach urządzenia', a
   )
 
   assert.match(template, /aria-label="Ustawienia urządzenia"/)
-  assert.match(template, /id="device-settings-title">Ustawienia urządzenia</)
-  assert.match(template, /class="settings-disconnect-button"/)
+  assert.match(template, /id="device-settings-title"[\s\S]*Ustawienia urządzenia/)
+  assert.match(template, /class="settings-menu-item danger"[\s\S]*@click="openDisconnectConfirmation"/)
+  assert.match(template, /class="settings-menu-item"[\s\S]*Powiadomienia/)
   assert.doesNotMatch(pinCard, /Odłącz urządzenie/)
 })
 
-test('ekran PIN używa tego samego koła zębatego co menu Grafiku', async () => {
-  const [pinSource, scheduleMenuSource] = await Promise.all([
+test('ekran PIN i ekran główny używają wspólnej dużej ikony ustawień', async () => {
+  const [pinSource, homeSource, scheduleMenuSource, iconSource] = await Promise.all([
     readSource('src/views/LocalPinLockView.vue'),
-    readSource('src/views/grafik/GrafikHomeView.vue')
+    readSource('src/views/HomeView.vue'),
+    readSource('src/views/grafik/GrafikHomeView.vue'),
+    readSource('src/components/common/SettingsGearIcon.vue')
   ])
-  const gearPath = /<path d="(M19\.4 15a1\.65[^\"]+)"\/>/
-  const pinGear = pinSource.match(gearPath)?.[1]
-  const menuGear = scheduleMenuSource.match(gearPath)?.[1]
 
-  assert.ok(pinGear)
-  assert.equal(pinGear, menuGear)
+  assert.match(pinSource, /import SettingsGearIcon/)
+  assert.match(homeSource, /import SettingsGearIcon/)
+  assert.match(pinSource, /<SettingsGearIcon \/>/)
+  assert.match(homeSource, /<SettingsGearIcon \/>/)
+  assert.match(iconSource, />⚙️<\/span>/)
+  assert.match(iconSource, /font-size: 35px/)
+  assert.doesNotMatch(scheduleMenuSource, /SettingsGearIcon/)
+  assert.match(scheduleMenuSource, /<path d="M19\.4 15a1\.65/)
+  assert.match(pinSource, /\.device-settings-button \{[^}]*width: 46px; height: 46px/)
   assert.match(pinSource, /aria-label="Ustawienia urządzenia"/)
 })
 

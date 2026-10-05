@@ -5,13 +5,16 @@ import { VitePWA } from 'vite-plugin-pwa'
 import { buildFirebaseTestHttpsConfig } from './scripts/firebaseTestHttpsConfig.mjs'
 
 export const buildPwaOptions = ({ enableDev = false } = {}) => ({
+  strategies: 'injectManifest',
+  srcDir: 'src',
+  filename: 'sw.js',
   registerType: 'prompt',
   devOptions: {
-    enabled: enableDev
+    enabled: enableDev,
+    type: 'module'
   },
-  workbox: {
-    cleanupOutdatedCaches: true,
-    skipWaiting: false
+  injectManifest: {
+    globPatterns: ['**/*.{js,css,html,ico,png,svg,woff2}']
   },
   manifest: {
     id: '/',

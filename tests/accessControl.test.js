@@ -154,6 +154,22 @@ test('router odrzuca bezpośredni adres ekranu bez uprawnienia', () => {
   assert.equal(accessContextCanOpenRoute(context, '/grafik/grafiki/abc'), false)
 })
 
+test('ustawienia własne otwiera wyłącznie administrator, nie manager aplikacji', () => {
+  const ownerContext = resolveAccessContext({
+    firebaseAuthUid: 'auth-owner',
+    hasActiveAccountContext: true,
+    membership: activeMembership({ role: 'owner', authUid: 'auth-owner' })
+  })
+  const managerContext = resolveEmployee({
+    can_manage_roles: true,
+    can_manage_employees: true,
+    can_manage_schedule: true,
+    can_edit_products: true
+  })
+  assert.equal(accessContextCanOpenRoute(ownerContext, '/ustawienia/wlasne'), true)
+  assert.equal(accessContextCanOpenRoute(managerContext, '/ustawienia/wlasne'), false)
+})
+
 test('właściwe uprawnienie pozwala otworzyć ekran i wykonać operację', () => {
   const context = resolveEmployee({ can_edit_products: true })
 

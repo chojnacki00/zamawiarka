@@ -101,6 +101,11 @@ import {
   createGeneratorApplicationError,
   restoreGeneratorApplicationDay
 } from '../utils/scheduleGeneratorApplication.js'
+import {
+  buildLegacySchedulePublishedEventId,
+  buildSchedulePublishedEvent,
+  getNextSchedulePublicationNotification
+} from '../utils/notificationRules.js'
 
 export const SCHEDULE_CREATION_ERROR_CODES = {
   RANGE_PROBLEMS: 'schedule/range-problems',
@@ -1060,8 +1065,16 @@ export const useScheduleDraftsStore = defineStore(
         publishedUntil:
           expectedSchedule?.publishedUntil ?? null,
         publishedRevision:
-          Number(expectedSchedule?.publishedRevision) || 0
+          Number(expectedSchedule?.publishedRevision) || 0,
+        notificationPublicationSequence:
+          Number(expectedSchedule?.notificationPublicationSequence) || 0
       }
+      const notificationPublication =
+        getNextSchedulePublicationNotification({
+          scheduleId,
+          previousSequence:
+            expectedHeader.notificationPublicationSequence
+        })
       const dateKeys = getPublicationDateKeys({
         schedule: expectedHeader,
         publishUntil
@@ -1095,6 +1108,20 @@ export const useScheduleDraftsStore = defineStore(
         'grafik_opublikowane_dni',
         getScheduleDayDocumentId(dateKey)
       ))
+      const notificationEventRef = doc(
+        db,
+        'restaurants',
+        restaurantId,
+        'notificationEvents',
+        notificationPublication.eventId
+      )
+      const legacyNotificationEventRef = doc(
+        db,
+        'restaurants',
+        restaurantId,
+        'notificationEvents',
+        buildLegacySchedulePublishedEventId(scheduleId)
+      )
       const performer = {
         employeeId:
           authorizationStore.employeeId || null,
@@ -1112,7 +1139,9 @@ export const useScheduleDraftsStore = defineStore(
             transaction.get(scheduleRef),
             transaction.get(publicScheduleRef),
             ...dayRefs.map(dayRef => transaction.get(dayRef)),
-            ...publicDayRefs.map(dayRef => transaction.get(dayRef))
+            ...publicDayRefs.map(dayRef => transaction.get(dayRef)),
+            transaction.get(notificationEventRef),
+            transaction.get(legacyNotificationEventRef)
           ])
           const scheduleSnapshot = publicationSnapshots[0]
           const publicScheduleSnapshot = publicationSnapshots[1]
@@ -1121,14 +1150,32 @@ export const useScheduleDraftsStore = defineStore(
             2 + dayRefs.length
           )
           const publicDaySnapshots = publicationSnapshots.slice(
-            2 + dayRefs.length
+            2 + dayRefs.length,
+            2 + dayRefs.length + publicDayRefs.length
           )
+          const notificationEventSnapshot = publicationSnapshots.at(-2)
+          const legacyNotificationEventSnapshot = publicationSnapshots.at(-1)
 
           if (!scheduleSnapshot.exists()) {
             throw new Error('Nie znaleziono nagłówka grafiku.')
           }
 
           const scheduleData = scheduleSnapshot.data()
+
+          if (
+            (Number(scheduleData.notificationPublicationSequence) || 0) !==
+              expectedHeader.notificationPublicationSequence
+          ) {
+            throw new Error(
+              'Grafik został opublikowany na innym urządzeniu. Odśwież widok.'
+            )
+          }
+
+          if (notificationEventSnapshot.exists()) {
+            throw new Error(
+              'Ta publikacja została już zapisana. Odśwież widok.'
+            )
+          }
 
           if (
             scheduleData.dateFrom !== expectedHeader.dateFrom ||
@@ -1166,8 +1213,16 @@ export const useScheduleDraftsStore = defineStore(
           const publishedAt = serverTimestamp()
           const isFirstPublication =
             scheduleData.publicationStatus === 'unpublished'
+          const wasPreviouslyPublished =
+            expectedHeader.notificationPublicationSequence > 0 ||
+            legacyNotificationEventSnapshot.exists() ||
+            scheduleData.publicationStatus !== 'unpublished'
           const headerUpdate = {
             ...prepared.header,
+            notificationPublicationSequence:
+              notificationPublication.publicationSequence,
+            notificationPublicationEventId:
+              notificationPublication.eventId,
             lastPublishedAt: publishedAt,
             lastPublishedByEmployeeId: performer.employeeId,
             lastPublishedByEmployeeNameSnapshot:
@@ -1239,6 +1294,18 @@ export const useScheduleDraftsStore = defineStore(
           })
           transaction.update(scheduleRef, headerUpdate)
           transaction.set(publicScheduleRef, publicProjection.header)
+          transaction.set(
+            notificationEventRef,
+            buildSchedulePublishedEvent({
+              restaurantId,
+              scheduleId,
+              publicationSequence:
+                notificationPublication.publicationSequence,
+              isRepublish: wasPreviouslyPublished,
+              createdAt: publishedAt,
+              createdByAuthUid: auth.currentUser?.uid || null
+            })
+          )
 
           return {
             schedule: {
@@ -1305,8 +1372,16 @@ export const useScheduleDraftsStore = defineStore(
         id: scheduleId,
         publishedUntil: expectedSchedule?.publishedUntil ?? null,
         publishedRevision:
-          Number(expectedSchedule?.publishedRevision) || 0
+          Number(expectedSchedule?.publishedRevision) || 0,
+        notificationPublicationSequence:
+          Number(expectedSchedule?.notificationPublicationSequence) || 0
       }
+      const notificationPublication =
+        getNextSchedulePublicationNotification({
+          scheduleId,
+          previousSequence:
+            expectedHeader.notificationPublicationSequence
+        })
       const publishedDateKeys = getDateKeysInRange(
         expectedHeader.dateFrom,
         expectedHeader.publishedUntil
@@ -1339,6 +1414,20 @@ export const useScheduleDraftsStore = defineStore(
         'grafik_opublikowane_dni',
         getScheduleDayDocumentId(dateKey)
       ))
+      const notificationEventRef = doc(
+        db,
+        'restaurants',
+        restaurantId,
+        'notificationEvents',
+        notificationPublication.eventId
+      )
+      const legacyNotificationEventRef = doc(
+        db,
+        'restaurants',
+        restaurantId,
+        'notificationEvents',
+        buildLegacySchedulePublishedEventId(scheduleId)
+      )
       const auth = getAuth()
       const performer = {
         employeeId: authorizationStore.employeeId || null,
@@ -1354,18 +1443,38 @@ export const useScheduleDraftsStore = defineStore(
           transaction.get(scheduleRef),
           transaction.get(publicScheduleRef),
           ...dayRefs.map(dayRef => transaction.get(dayRef)),
-          ...publicDayRefs.map(dayRef => transaction.get(dayRef))
+          ...publicDayRefs.map(dayRef => transaction.get(dayRef)),
+          transaction.get(notificationEventRef),
+          transaction.get(legacyNotificationEventRef)
         ])
         const scheduleSnapshot = snapshots[0]
         const publicScheduleSnapshot = snapshots[1]
         const daySnapshots = snapshots.slice(2, 2 + dayRefs.length)
-        const publicDaySnapshots = snapshots.slice(2 + dayRefs.length)
+        const publicDaySnapshots = snapshots.slice(
+          2 + dayRefs.length,
+          2 + dayRefs.length + publicDayRefs.length
+        )
+        const notificationEventSnapshot = snapshots.at(-2)
+        const legacyNotificationEventSnapshot = snapshots.at(-1)
 
         if (!scheduleSnapshot.exists()) {
           throw new Error('Nie znaleziono nagĹ‚Ăłwka grafiku.')
         }
 
         const scheduleData = scheduleSnapshot.data()
+        if (
+          (Number(scheduleData.notificationPublicationSequence) || 0) !==
+            expectedHeader.notificationPublicationSequence
+        ) {
+          throw new Error(
+            'Grafik został opublikowany na innym urządzeniu. Odśwież widok.'
+          )
+        }
+        if (notificationEventSnapshot.exists()) {
+          throw new Error(
+            'Ta publikacja została już zapisana. Odśwież widok.'
+          )
+        }
         const existingDays = daySnapshots
           .filter(snapshot => snapshot.exists())
           .map(snapshot => ({
@@ -1388,6 +1497,10 @@ export const useScheduleDraftsStore = defineStore(
         const publishedAt = serverTimestamp()
         const headerUpdate = {
           ...prepared.header,
+          notificationPublicationSequence:
+            notificationPublication.publicationSequence,
+          notificationPublicationEventId:
+            notificationPublication.eventId,
           lastPublishedAt: publishedAt,
           lastPublishedByEmployeeId: performer.employeeId,
           lastPublishedByEmployeeNameSnapshot:
@@ -1446,6 +1559,21 @@ export const useScheduleDraftsStore = defineStore(
         })
         transaction.update(scheduleRef, headerUpdate)
         transaction.set(publicScheduleRef, publicProjection.header)
+        transaction.set(
+          notificationEventRef,
+          buildSchedulePublishedEvent({
+            restaurantId,
+            scheduleId,
+            publicationSequence:
+              notificationPublication.publicationSequence,
+            isRepublish:
+              expectedHeader.notificationPublicationSequence > 0 ||
+              legacyNotificationEventSnapshot.exists() ||
+              scheduleData.publicationStatus !== 'unpublished',
+            createdAt: publishedAt,
+            createdByAuthUid: auth.currentUser?.uid || null
+          })
+        )
 
         return {
           schedule: {

@@ -440,9 +440,9 @@ test('publikacja zachowuje liczniki i rozdziela rewizje nagłówka oraz dnia', (
 })
 
 test('jawna kontrola limitu uwzględnia dni wewnętrzne i publiczne', () => {
-  assert.equal(assertAtomicPublicationSize(249), 500)
+  assert.equal(assertAtomicPublicationSize(248), 499)
   assert.throws(
-    () => assertAtomicPublicationSize(250),
+    () => assertAtomicPublicationSize(249),
     /zbyt długi, aby zapisać go atomowo/
   )
 })

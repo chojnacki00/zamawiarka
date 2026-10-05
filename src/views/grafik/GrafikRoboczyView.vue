@@ -389,7 +389,7 @@
     >
       <div class="app-dialog-card publication-dialog">
         <button
-          class="modal-close-button"
+          class="modal-close-button publication-close-button"
           type="button"
           aria-label="Zamknij"
           title="Zamknij"
@@ -1814,7 +1814,9 @@ const confirmPublication = async () => {
         publicationStatus: schedule.value.publicationStatus,
         publishedUntil: schedule.value.publishedUntil || null,
         publishedRevision:
-          Number(schedule.value.publishedRevision) || 0
+          Number(schedule.value.publishedRevision) || 0,
+        notificationPublicationSequence:
+          Number(schedule.value.notificationPublicationSequence) || 0
       },
       expectedDayRevisions
     })
@@ -3421,11 +3423,44 @@ const formatDayMonth = key => {
   z-index: 4200;
 }
 
+.publication-overlay {
+  padding-right: max(12px, env(safe-area-inset-right));
+  padding-left: max(12px, env(safe-area-inset-left));
+}
+
 .publication-dialog {
-  width: min(92vw, 440px);
+  width: min(440px, 100%);
+  inline-size: min(440px, 100%);
+  max-width: 100%;
+  min-width: 0;
+  min-inline-size: 0;
   max-height: min(88dvh, 700px);
+  box-sizing: border-box;
   overflow-y: auto;
   text-align: left;
+}
+
+.publication-dialog > * {
+  min-width: 0;
+  min-inline-size: 0;
+  max-width: 100%;
+  max-inline-size: 100%;
+  box-sizing: border-box;
+}
+
+.publication-close-button {
+  width: 42px;
+  height: 42px;
+  margin-right: 0;
+  border: 0;
+  color: #ffffff;
+  background: #ef4444;
+  box-shadow: 0 5px 14px rgba(220, 38, 38, .2);
+  font-size: 25px;
+}
+
+.publication-close-button:active {
+  background: #dc2626;
 }
 
 .publication-icon,
@@ -3441,11 +3476,20 @@ const formatDayMonth = key => {
 
 .publication-message {
   line-height: 1.5;
+  overflow-wrap: anywhere;
 }
 
 .publication-date-field {
   display: flex;
+  width: 230px;
+  inline-size: 230px;
+  max-width: calc(100% - 2px);
+  max-inline-size: calc(100% - 2px);
+  min-width: 0;
+  min-inline-size: 0;
   margin-top: 17px;
+  box-sizing: border-box;
+  align-self: flex-start;
   flex-direction: column;
   gap: 7px;
 }
@@ -3457,10 +3501,15 @@ const formatDayMonth = key => {
   text-transform: uppercase;
 }
 
-.publication-date-field input {
+label.publication-date-field > input[type="date"] {
   display: block;
-  width: 100%;
+  width: 230px;
+  inline-size: 230px;
   max-width: 100%;
+  max-inline-size: 100%;
+  min-width: 0;
+  min-inline-size: 0;
+  -webkit-min-logical-width: 0;
   min-height: 52px;
   padding: 11px 14px;
   border: 1.5px solid #86efac;
@@ -3484,6 +3533,7 @@ const formatDayMonth = key => {
   font-size: 12px;
   font-weight: 700;
   line-height: 1.45;
+  overflow-wrap: anywhere;
 }
 
 .publication-confirm-button {
@@ -3505,7 +3555,20 @@ const formatDayMonth = key => {
 }
 
 .publication-actions {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
   margin-top: 24px;
+}
+
+.publication-actions .app-dialog-button {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+@media (max-width: 360px) {
+  .publication-actions {
+    grid-template-columns: 1fr;
+  }
 }
 
 @media (max-width: 420px) {

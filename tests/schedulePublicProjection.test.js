@@ -544,11 +544,11 @@ test('niespodziewany nagłówek blokuje pierwszą publikację', () => {
   )
 })
 
-test('limit publikacji liczy 2N + 2 zapisów', () => {
-  assert.equal(assertAtomicPublicationSize(1), 4)
-  assert.equal(assertAtomicPublicationSize(249), 500)
+test('limit publikacji liczy 2N + 3 zapisy wraz ze zdarzeniem', () => {
+  assert.equal(assertAtomicPublicationSize(1), 5)
+  assert.equal(assertAtomicPublicationSize(248), 499)
   assert.throws(
-    () => assertAtomicPublicationSize(250),
+    () => assertAtomicPublicationSize(249),
     /zbyt długi, aby zapisać go atomowo/
   )
 })

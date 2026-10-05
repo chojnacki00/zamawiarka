@@ -5,6 +5,7 @@ export const TEST_FIREBASE_PROJECT_ID = 'gasteomanager---test'
 
 const TEST_MODE = 'test'
 const TEST_FLAG = 'VITE_USE_FIREBASE_TEST_PROJECT'
+const TEST_HOSTING_BUILD_FLAG = 'VITE_ALLOW_FIREBASE_TEST_HOSTING_BUILD'
 const REQUIRED_TEST_CONFIG = Object.freeze({
   apiKey: 'VITE_FIREBASE_API_KEY',
   authDomain: 'VITE_FIREBASE_AUTH_DOMAIN',
@@ -68,9 +69,16 @@ export const resolveFirebaseRuntimeConfig = ({
   }
 
   if (testProjectRequested) {
-    if (environment.DEV !== true || environment.MODE !== TEST_MODE) {
+    const isExplicitTestHostingBuild =
+      environment.PROD === true &&
+      environment.MODE === TEST_MODE &&
+      environment[TEST_HOSTING_BUILD_FLAG] === 'true'
+    if (
+      environment.MODE !== TEST_MODE ||
+      (environment.DEV !== true && !isExplicitTestHostingBuild)
+    ) {
       throw new Error(
-        'Prawdziwy projekt testowy jest dostępny wyłącznie przez lokalny tryb dev:test.'
+        'Prawdziwy projekt testowy jest dostępny wyłącznie przez lokalny tryb dev:test albo jawny build testowego Hostingu.'
       )
     }
     return {

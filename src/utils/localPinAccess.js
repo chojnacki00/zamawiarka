@@ -95,7 +95,7 @@ export const getLocalPinAccessMessage = failure => ({
 
 export const appendLocalPinDigit = (pin, digit, maximumLength = 4) => {
   const normalizedPin = String(pin || '').replace(/\D/g, '')
-  const normalizedDigit = String(digit || '')
+  const normalizedDigit = String(digit ?? '')
   if (!/^\d$/.test(normalizedDigit)) return normalizedPin
   return `${normalizedPin}${normalizedDigit}`.slice(0, maximumLength)
 }

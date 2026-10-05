@@ -2880,20 +2880,6 @@ button {
   text-transform: uppercase;
 }
 
-.schedule-team-position-filter-select {
-  width: 100%;
-  min-height: 46px;
-  padding: 0 42px 0 14px;
-  border: 1px solid #dbe3ee;
-  border-radius: 12px;
-  background: white;
-  color: #1e293b;
-  font-size: 14px;
-  font-weight: 700;
-  outline: none;
-}
-
-
 .schedule-employee-newer-entry-warning {
   display: block;
   margin-top: 7px;
@@ -3791,28 +3777,55 @@ button {
   box-shadow: 0 0 0 2px rgba(234, 179, 8, 0.08);
 }
 
-.schedule-demand-control-header {
+.schedule-demand-control-toggle {
   display: flex;
-  align-items: flex-start;
+  width: 100%;
+  min-height: 42px;
+  padding: 8px 10px;
+  align-items: center;
   justify-content: space-between;
   gap: 10px;
-}
-
-.schedule-demand-control-title {
+  border: 1px solid #bfdbfe;
+  border-radius: 11px;
   color: #0f172a;
+  background: #ffffff;
   font-size: 13px;
   font-weight: 900;
+  text-align: left;
+}
+
+.schedule-demand-control-toggle svg {
+  width: 22px;
+  height: 22px;
+  flex: 0 0 22px;
+  color: #2563eb;
+  transition: transform .16s ease;
+}
+
+.schedule-demand-control-toggle svg.open {
+  transform: rotate(180deg);
+}
+
+.schedule-demand-control-toggle path {
+  fill: none;
+  stroke: currentColor;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  stroke-width: 2;
+}
+
+.schedule-demand-control-toggle:focus-visible {
+  outline: 3px solid rgba(37, 99, 235, .24);
+  outline-offset: 2px;
 }
 
 .schedule-demand-control-model {
   min-width: 0;
-  overflow: hidden;
   color: #64748b;
   font-size: 10px;
   font-weight: 750;
-  text-align: right;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  line-height: 1.4;
+  overflow-wrap: anywhere;
 }
 
 .schedule-demand-control-message {
@@ -3912,15 +3925,6 @@ button {
 @media (max-width: 390px) {
   .schedule-demand-control-panel {
     padding: 10px;
-  }
-
-  .schedule-demand-control-header {
-    display: block;
-  }
-
-  .schedule-demand-control-model {
-    margin-top: 3px;
-    text-align: left;
   }
 
   .schedule-demand-control-row {

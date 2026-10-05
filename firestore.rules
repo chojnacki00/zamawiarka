@@ -94,6 +94,297 @@ service cloud.firestore {
         activeMembershipMatches(restaurantId);
     }
 
+    function validNotificationPreferences(preferences) {
+      return preferences is map &&
+        preferences.keys().hasOnly([
+          'schedulePublished',
+          'availabilityPeriodOpened'
+        ]) &&
+        preferences.schedulePublished is bool &&
+        preferences.availabilityPeriodOpened is bool;
+    }
+
+    function validNotificationSubscriptionShape(
+      restaurantId,
+      memberId,
+      installationId,
+      data
+    ) {
+      let authTime = request.auth.token.get('auth_time', 0);
+      return hasActiveMembership(restaurantId) &&
+        memberId == request.auth.uid &&
+        authTime is int &&
+        authTime > 0 &&
+        data.keys().hasOnly([
+          'authUid',
+          'restaurantId',
+          'employeeId',
+          'deviceId',
+          'installationId',
+          'sessionId',
+          'authTime',
+          'principal',
+          'endpoint',
+          'expirationTime',
+          'keys',
+          'preferences',
+          'status',
+          'createdAt',
+          'updatedAt'
+        ]) &&
+        data.authUid == request.auth.uid &&
+        data.restaurantId == restaurantId &&
+        data.deviceId == installationId &&
+        data.installationId == installationId &&
+        data.endpoint is string &&
+        data.endpoint.size() > 0 &&
+        data.keys.p256dh is string &&
+        data.keys.auth is string &&
+        validNotificationPreferences(data.preferences) &&
+        data.status == 'active' &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function ownCurrentNotificationSubscriptionIsValid(
+      restaurantId,
+      memberId,
+      installationId,
+      data
+    ) {
+      let authTime = request.auth.token.get('auth_time', 0);
+      let sessionPath = /databases/$(database)/documents/restaurants/$(restaurantId)/members/$(memberId)/deviceSessions/$(authTime);
+      let session = get(sessionPath);
+      let member = memberDocument(restaurantId);
+      return validNotificationSubscriptionShape(
+          restaurantId,
+          memberId,
+          installationId,
+          data
+        ) && (
+          (
+            member.data.role == 'employee' &&
+            data.principal == 'employee' &&
+            exists(sessionPath) &&
+            session.data.status == 'active' &&
+            session.data.deviceId == installationId &&
+            data.employeeId == member.data.employeeId &&
+            data.authTime == authTime &&
+            data.sessionId == string(authTime)
+          ) ||
+          (
+            member.data.role == 'owner' &&
+            data.principal == 'owner' &&
+            data.employeeId == null &&
+            data.authTime == null &&
+            data.sessionId == null
+          )
+        );
+    }
+
+    function ownCurrentNotificationSubscriptionExists(
+      restaurantId,
+      memberId,
+      installationId
+    ) {
+      let authTime = request.auth.token.get('auth_time', 0);
+      let sessionPath = /databases/$(database)/documents/restaurants/$(restaurantId)/members/$(memberId)/deviceSessions/$(authTime);
+      let session = get(sessionPath);
+      let member = memberDocument(restaurantId);
+      return hasActiveMembership(restaurantId) &&
+        memberId == request.auth.uid &&
+        resource.data.authUid == request.auth.uid &&
+        resource.data.restaurantId == restaurantId &&
+        resource.data.deviceId == installationId &&
+        resource.data.installationId == installationId &&
+        (
+          (
+            member.data.role == 'employee' &&
+            authTime is int &&
+            authTime > 0 &&
+            exists(sessionPath) &&
+            session.data.status == 'active' &&
+            session.data.deviceId == installationId &&
+            resource.data.principal == 'employee'
+          ) ||
+          (
+            member.data.role == 'owner' &&
+            resource.data.principal == 'owner'
+          )
+        );
+    }
+
+    function canAccessCurrentNotificationInstallation(
+      restaurantId,
+      memberId,
+      installationId
+    ) {
+      let authTime = request.auth.token.get('auth_time', 0);
+      let sessionPath = /databases/$(database)/documents/restaurants/$(restaurantId)/members/$(memberId)/deviceSessions/$(authTime);
+      let session = get(sessionPath);
+      let member = memberDocument(restaurantId);
+      return hasActiveMembership(restaurantId) &&
+        memberId == request.auth.uid &&
+        (
+          member.data.role == 'owner' ||
+          (
+            member.data.role == 'employee' &&
+            authTime is int &&
+            authTime > 0 &&
+            exists(sessionPath) &&
+            session.data.status == 'active' &&
+            session.data.deviceId == installationId
+          )
+        );
+    }
+
+    function validSchedulePublishedNotificationEvent(
+      restaurantId,
+      eventId,
+      data
+    ) {
+      let schedulePath = /databases/$(database)/documents/users/$(restaurantId)/grafiki/$(data.sourceId);
+      let before = get(schedulePath);
+      let after = getAfter(schedulePath);
+      let previousSequence = before.data.get('notificationPublicationSequence', 0);
+      let legacyEventId = 'schedule_published__' + data.sourceId;
+      let legacyEventPath = /databases/$(database)/documents/restaurants/$(restaurantId)/notificationEvents/$(legacyEventId);
+      let wasPreviouslyPublished =
+        previousSequence > 0 ||
+        exists(legacyEventPath) ||
+        before.data.publicationStatus in ['partially_published', 'published'];
+      return eventId == after.data.notificationPublicationEventId &&
+        eventId.matches('schedule_published__' + data.sourceId + '__[0-9]+') &&
+        exists(schedulePath) &&
+        after.data.publicationStatus in ['partially_published', 'published'] &&
+        after.data.publishedRevision ==
+          before.data.get('publishedRevision', 0) + 1 &&
+        data.sourceRevision == previousSequence + 1 &&
+        data.sourceRevision == after.data.notificationPublicationSequence &&
+        after.data.notificationPublicationEventId == eventId &&
+        (
+          (!wasPreviouslyPublished && data.title == 'Opublikowano grafik') ||
+          (wasPreviouslyPublished && data.title == 'Ponownie opublikowano grafik')
+        ) &&
+        data.body == 'Sprawdź swój opublikowany grafik.' &&
+        data.target.name == 'published_schedule' &&
+        data.target.scheduleId == data.sourceId;
+    }
+
+    function validAvailabilityOpenedNotificationEvent(
+      restaurantId,
+      eventId,
+      data
+    ) {
+      let periodPath = /databases/$(database)/documents/users/$(restaurantId)/grafik_okresy_dyspozycji/$(data.sourceId);
+      let before = get(periodPath);
+      let after = getAfter(periodPath);
+      return eventId == after.data.notificationOpenEventId &&
+        exists(periodPath) &&
+        before.data.status != 'open' &&
+        after.data.status == 'open' &&
+        data.sourceRevision == after.data.notificationOpenSequence &&
+        data.sourceRevision ==
+          before.data.get('notificationOpenSequence', 0) + 1 &&
+        data.title == 'Otwarto okres dyspozycji' &&
+        data.body == '' &&
+        data.dateRange is map &&
+        data.dateRange.keys().hasOnly(['dateFrom', 'dateTo']) &&
+        data.dateRange.dateFrom == after.data.dateFrom &&
+        data.dateRange.dateTo == after.data.dateTo &&
+        data.target.name == 'availability_period' &&
+        data.target.periodId == data.sourceId;
+    }
+
+    function validNotificationEventCreate(restaurantId, eventId) {
+      let data = request.resource.data;
+      return canManageSchedule(restaurantId) &&
+        data.keys().hasOnly([
+          'id',
+          'restaurantId',
+          'type',
+          'sourceId',
+          'sourceRevision',
+          'title',
+          'body',
+          'dateRange',
+          'target',
+          'status',
+          'createdAt',
+          'createdByAuthUid'
+        ]) &&
+        data.id == eventId &&
+        data.restaurantId == restaurantId &&
+        data.sourceId is string &&
+        data.sourceRevision is int &&
+        data.sourceRevision > 0 &&
+        data.status == 'pending' &&
+        data.createdAt == request.time &&
+        data.createdByAuthUid == request.auth.uid &&
+        (
+          (
+            data.type == 'schedule_published' &&
+            validSchedulePublishedNotificationEvent(
+              restaurantId,
+              eventId,
+              data
+            )
+          ) ||
+          (
+            data.type == 'availability_period_opened' &&
+            validAvailabilityOpenedNotificationEvent(
+              restaurantId,
+              eventId,
+              data
+            )
+          )
+        );
+    }
+
+    function schedulePublicationTransitionHasNotification(
+      restaurantId,
+      scheduleId
+    ) {
+      let beforeSequence = resource.data.get('notificationPublicationSequence', 0);
+      let afterSequence = request.resource.data.get('notificationPublicationSequence', 0);
+      let eventId = request.resource.data.get('notificationPublicationEventId', '');
+      let isPublication =
+        request.resource.data.publicationStatus in [
+          'partially_published',
+          'published'
+        ] &&
+        request.resource.data.publishedRevision ==
+          resource.data.get('publishedRevision', 0) + 1;
+      return (
+          isPublication &&
+          afterSequence == beforeSequence + 1 &&
+          eventId.matches('schedule_published__' + scheduleId + '__[0-9]+') &&
+          existsAfter(
+            /databases/$(database)/documents/restaurants/$(restaurantId)/notificationEvents/$(eventId)
+          )
+        ) || (
+          !isPublication &&
+          afterSequence == beforeSequence &&
+          eventId == resource.data.get('notificationPublicationEventId', '')
+        );
+    }
+
+    function availabilityOpenTransitionHasNotification(restaurantId) {
+      let eventId = request.resource.data.get('notificationOpenEventId', '');
+      return !(
+          resource.data.status != 'open' &&
+          request.resource.data.status == 'open'
+        ) || (
+          eventId is string &&
+          eventId.size() > 0 &&
+          request.resource.data.notificationOpenSequence ==
+            resource.data.get('notificationOpenSequence', 0) + 1 &&
+          existsAfter(
+            /databases/$(database)/documents/restaurants/$(restaurantId)/notificationEvents/$(eventId)
+          )
+        );
+    }
+
     function isRestaurantOwner(restaurantId) {
       return hasActiveMembership(restaurantId) &&
         memberDocument(restaurantId).data.role == 'owner';
@@ -755,6 +1046,75 @@ service cloud.firestore {
             sessionId
           );
         }
+
+        match /notificationSubscriptions/{installationId} {
+          allow get: if canAccessCurrentNotificationInstallation(
+            restaurantId,
+            memberId,
+            installationId
+          );
+          allow list: if false;
+          allow create, update: if ownCurrentNotificationSubscriptionIsValid(
+            restaurantId,
+            memberId,
+            installationId,
+            request.resource.data
+          );
+          allow delete: if ownCurrentNotificationSubscriptionExists(
+            restaurantId,
+            memberId,
+            installationId
+          );
+        }
+
+        match /notifications/{notificationId} {
+          allow get, list: if hasActiveMembership(restaurantId) &&
+            memberId == request.auth.uid;
+          allow update: if hasActiveMembership(restaurantId) &&
+            memberId == request.auth.uid &&
+            request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+              'readAt'
+            ]) &&
+            request.resource.data.readAt is timestamp;
+          allow delete: if hasActiveMembership(restaurantId) &&
+            memberId == request.auth.uid;
+          allow create: if false;
+        }
+
+        match /notificationState/{stateId} {
+          allow get: if hasActiveMembership(restaurantId) &&
+            memberId == request.auth.uid &&
+            stateId == 'history';
+          allow list, delete: if false;
+          allow create, update: if hasActiveMembership(restaurantId) &&
+            memberId == request.auth.uid &&
+            stateId == 'history' &&
+            request.resource.data.keys().hasOnly([
+              'clearedAt',
+              'updatedAt'
+            ]) &&
+            request.resource.data.keys().hasAll([
+              'clearedAt',
+              'updatedAt'
+            ]) &&
+            request.resource.data.clearedAt == request.time &&
+            request.resource.data.updatedAt == request.time;
+        }
+      }
+
+      match /notificationEvents/{eventId} {
+        allow create: if validNotificationEventCreate(
+          restaurantId,
+          eventId
+        );
+        // Każda atomowa publikacja ma osobny, stabilny dokument zdarzenia.
+        // Starsze zdarzenia bez numeru sekwencji pozostają tylko do odczytu.
+        allow get: if canManageSchedule(restaurantId);
+        allow list, update, delete: if false;
+
+        match /deliveries/{deliveryId} {
+          allow read, write: if false;
+        }
       }
 
       match /invitations/{invitationId} {
@@ -1080,7 +1440,9 @@ service cloud.firestore {
 
       match /grafik_okresy_dyspozycji/{periodId} {
         allow read: if hasActiveMembership(restaurantId);
-        allow create, update, delete: if canManageSchedule(restaurantId);
+        allow create, delete: if canManageSchedule(restaurantId);
+        allow update: if canManageSchedule(restaurantId) &&
+          availabilityOpenTransitionHasNotification(restaurantId);
       }
 
       match /dyspozycje_dni/{dateKey} {
@@ -1099,7 +1461,12 @@ service cloud.firestore {
       }
 
       match /grafiki/{scheduleId} {
-        allow read, create, update, delete: if canManageSchedule(restaurantId);
+        allow read, create, delete: if canManageSchedule(restaurantId);
+        allow update: if canManageSchedule(restaurantId) &&
+          schedulePublicationTransitionHasNotification(
+            restaurantId,
+            scheduleId
+          );
       }
 
       match /grafik_dni/{scheduleDayId} {

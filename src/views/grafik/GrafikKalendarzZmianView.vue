@@ -12,24 +12,17 @@
 
     <div class="scroll-area published-calendar-scroll">
       <div class="employee-control">
-        <label
+        <div
           v-if="access.canSelectEmployee"
           class="employee-selector"
         >
-          <select
+          <AppSelectDropdown
             v-model="selectedEmployeeId"
             aria-label="Pracownik"
-          >
-            <option value="">Wybierz pracownika</option>
-            <option
-              v-for="employee in selectableEmployees"
-              :key="employee.id"
-              :value="employee.id"
-            >
-              {{ employee.displayName }}
-            </option>
-          </select>
-        </label>
+            :options="selectableEmployeeOptions"
+            placeholder="Wybierz pracownika"
+          />
+        </div>
 
         <div
           v-else
@@ -292,7 +285,8 @@ import {
   ref,
   watch
 } from 'vue'
-import { useRouter } from 'vue-router'
+import { useRoute, useRouter } from 'vue-router'
+import AppSelectDropdown from '../../components/common/AppSelectDropdown.vue'
 import { useEmployeeAuthStore } from '../../stores/employeeAuthStore.js'
 import { useAuthorizationStore } from '../../stores/authorizationStore.js'
 import { useEmployeesStore } from '../../stores/employeesStore.js'
@@ -319,6 +313,7 @@ import {
 } from '../../utils/publishedScheduleDayDetails.js'
 
 const router = useRouter()
+const route = useRoute()
 const employeeAuthStore = useEmployeeAuthStore()
 const authorizationStore = useAuthorizationStore()
 const employeesStore = useEmployeesStore()
@@ -347,6 +342,11 @@ const getTodayDateKey = () => {
 
 const todayDateKey = getTodayDateKey()
 const currentMonthKey = todayDateKey.slice(0, 7)
+const requestedScheduleId = computed(() => (
+  route.query.fromNotification === '1'
+    ? String(route.query.scheduleId || '').trim()
+    : ''
+))
 const access = computed(() => getPublishedCalendarAccess({
   hasEmployeeSession: authorizationStore.isEmployee,
   employeeId: authorizationStore.employeeId,
@@ -374,6 +374,13 @@ const selectableEmployees = computed(() => (
       : {}
   })
 ))
+const selectableEmployeeOptions = computed(() => [
+  { value: '', label: 'Wybierz pracownika' },
+  ...selectableEmployees.value.map(employee => ({
+    value: employee.id,
+    label: employee.displayName
+  }))
+])
 const publishedMonthKeys = computed(() => (
   calendarStore.calendarIndex.publishedMonthKeys || []
 ))
@@ -564,16 +571,37 @@ const loadDisplayedMonth = async () => {
   })
 }
 
+const getNotificationMonth = index => {
+  if (!requestedScheduleId.value) return ''
+  const header = index.headersById?.[requestedScheduleId.value]
+  return String(header?.dateFrom || '').slice(0, 7)
+}
+
+const applyNotificationTarget = index => {
+  if (!requestedScheduleId.value) return false
+  const monthKey = getNotificationMonth(index)
+  if (!monthKey || !index.publishedMonthKeys.includes(monthKey)) {
+    loadError.value = 'Grafik wskazany w powiadomieniu nie jest już dostępny.'
+    return false
+  }
+  displayedMonthKey.value = monthKey
+  loadError.value = ''
+  return true
+}
+
 const handleLiveHeadersUpdate = async index => {
   const currentDisplayedMonth = displayedMonthKey.value
-  displayedMonthKey.value = index.publishedMonthKeys.includes(
-    currentDisplayedMonth
-  )
-    ? currentDisplayedMonth
-    : chooseInitialPublishedMonth({
-        currentMonthKey,
-        publishedMonthKeys: index.publishedMonthKeys
-      })
+  if (!applyNotificationTarget(index)) {
+    if (requestedScheduleId.value) return
+    displayedMonthKey.value = index.publishedMonthKeys.includes(
+      currentDisplayedMonth
+    )
+      ? currentDisplayedMonth
+      : chooseInitialPublishedMonth({
+          currentMonthKey,
+          publishedMonthKeys: index.publishedMonthKeys
+        })
+  }
 
   try {
     await loadDisplayedMonth()
@@ -596,14 +624,17 @@ const refreshCalendar = async () => {
     })
     const currentDisplayedMonth = displayedMonthKey.value
 
-    displayedMonthKey.value = index.publishedMonthKeys.includes(
-      currentDisplayedMonth
-    )
-      ? currentDisplayedMonth
-      : chooseInitialPublishedMonth({
-          currentMonthKey,
-          publishedMonthKeys: index.publishedMonthKeys
-        })
+    if (!applyNotificationTarget(index)) {
+      if (requestedScheduleId.value) return
+      displayedMonthKey.value = index.publishedMonthKeys.includes(
+        currentDisplayedMonth
+      )
+        ? currentDisplayedMonth
+        : chooseInitialPublishedMonth({
+            currentMonthKey,
+            publishedMonthKeys: index.publishedMonthKeys
+          })
+    }
 
     await loadDisplayedMonth()
   } catch (error) {
@@ -712,7 +743,6 @@ onUnmounted(() => {
   display: block;
 }
 
-.employee-selector select,
 .employee-readonly {
   width: 100%;
   height: 44px;
@@ -725,6 +755,11 @@ onUnmounted(() => {
   background: #eff6ff;
   font-size: 16px;
   font-weight: 750;
+}
+
+.employee-selector :deep(.app-select-dropdown-trigger) {
+  height: 44px;
+  min-height: 44px;
 }
 
 .employee-readonly {

@@ -10,6 +10,7 @@ import {
   accessContextCanOpenRoute,
   getRoutePermissionRequirement
 } from './utils/accessControl.js'
+import { rememberNotificationRoute } from './utils/notificationNavigation.js'
 import {
   hasStoredLegacyPinSession,
   ensureAccountSessionForRoute,
@@ -43,6 +44,7 @@ const routes = [
   { path: '/zamawiarka', name: 'Zamawiarka', component: ZamawiarkaView },
   { path: '/rentownosc', name: 'Rentownosc', component: RentownoscView },
   { path: '/ustawienia', name: 'Ustawienia', component: () => import('./views/UstawieniaView.vue') },
+  { path: '/ustawienia/wlasne', name: 'UstawieniaWlasne', component: () => import('./views/UstawieniaWlasneView.vue') },
   { path: '/ustawienia/profile-zatrudnienia', name: 'ProfileZatrudnienia', component: () => import('./views/grafik/GrafikProfileZatrudnieniaView.vue') },
   { path: '/ustawienia/grupy-pracownicze', name: 'GrupyPracownicze', component: () => import('./views/UstawieniaGrupPracowniczychView.vue') },
   { path: '/profile-uprawnien', name: 'ProfileUprawnien', component: () => import('./views/UstawieniaProfiliView.vue') },
@@ -127,7 +129,16 @@ router.beforeEach(async (to, from, next) => {
       })
     : null
 
-  if (localPinRedirect) return next(localPinRedirect)
+  if (localPinRedirect) {
+    if (localPinRedirect === LOCAL_PIN_LOCK_PATH) {
+      rememberNotificationRoute({
+        route: to,
+        authUid: firebaseUser.uid,
+        restaurantId: accountSessionStore.currentRestaurantId
+      })
+    }
+    return next(localPinRedirect)
+  }
 
   if (
     firebaseUser &&
@@ -166,10 +177,7 @@ router.beforeEach(async (to, from, next) => {
   }
 
   const requiredPermissions = getRoutePermissionRequirement(to.path)
-  if (
-    requiredPermissions.length > 0 &&
-    !accessContextCanOpenRoute(authorizationStore.context, to.path)
-  ) {
+  if (!accessContextCanOpenRoute(authorizationStore.context, to.path)) {
     console.warn('Strażnik: Brak uprawnienia do wybranego widoku.')
     return next('/')
   }
