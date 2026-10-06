@@ -65,8 +65,21 @@
           @keydown.space.prevent.self="openSchedule(schedule.id)"
         >
           <div class="schedule-list-open-area">
-            <div class="schedule-list-item-name">
-              {{ schedule.name || 'Grafik bez nazwy' }}
+            <div class="schedule-list-title-row">
+              <div class="schedule-list-item-name">
+                {{ schedule.name || 'Grafik bez nazwy' }}
+              </div>
+              <button
+                class="schedule-list-pdf-button"
+                type="button"
+                :aria-label="`Eksportuj grafik ${schedule.name || 'bez nazwy'} do PDF`"
+                title="Generuj PDF"
+                @click.stop="openPdfExport(schedule)"
+                @keydown.enter.stop
+                @keydown.space.stop
+              >
+                <PdfDocumentIcon :size="26" />
+              </button>
             </div>
             <div class="schedule-list-updated-at">
               Ostatni zapis: {{ formatUpdatedAt(schedule.updatedAt) }}
@@ -145,6 +158,16 @@
       :schedule="scheduleToPublishChanges"
       @close="closePublishChangesConfirm"
       @published="closePublishChangesConfirm"
+    />
+
+    <SchedulePdfExportDialog
+      v-if="scheduleToExport"
+      :schedule="scheduleToExport"
+      :groups="employeeGroupsStore.groups"
+      :is-generating="isGeneratingPdf"
+      :error="pdfExportError"
+      @close="closePdfExport"
+      @generate="confirmPdfExport"
     />
 
     <div
@@ -246,9 +269,13 @@
 <script setup>
 import { computed, onMounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
+import PdfDocumentIcon from '../../components/PdfDocumentIcon.vue'
 import SchedulePublishChangesDialog from '../../components/grafik/SchedulePublishChangesDialog.vue'
+import SchedulePdfExportDialog from '../../components/grafik/SchedulePdfExportDialog.vue'
 import { useScheduleDraftsStore } from '../../stores/scheduleDraftsStore.js'
 import { useAuthorizationStore } from '../../stores/authorizationStore.js'
+import { useEmployeeGroupsStore } from '../../stores/employeeGroupsStore.js'
+import { useEmployeesStore } from '../../stores/employeesStore.js'
 import { canDeleteUnpublishedSchedule } from '../../utils/scheduleStructure.js'
 import { PUBLICATION_STATUSES } from '../../utils/schedulePublication.js'
 import {
@@ -258,6 +285,8 @@ import {
 const router = useRouter()
 const scheduleDraftsStore = useScheduleDraftsStore()
 const authorizationStore = useAuthorizationStore()
+const employeeGroupsStore = useEmployeeGroupsStore()
+const employeesStore = useEmployeesStore()
 const isLoading = ref(false)
 const loadError = ref('')
 const scheduleToDelete = ref(null)
@@ -268,6 +297,9 @@ const isUnpublishing = ref(false)
 const unpublishError = ref('')
 const showUnpublishSuccess = ref(false)
 const scheduleToPublishChanges = ref(null)
+const scheduleToExport = ref(null)
+const isGeneratingPdf = ref(false)
+const pdfExportError = ref('')
 
 const canManageSchedule = computed(() => canUnpublishSchedule({
   employeePermissions: authorizationStore.permissions,
@@ -292,6 +324,86 @@ onMounted(async () => {
 
 const openSchedule = scheduleId => {
   router.push(`/grafik/grafiki/${scheduleId}`)
+}
+
+const openPdfExport = async schedule => {
+  if (!schedule || isGeneratingPdf.value) return
+  scheduleToExport.value = schedule
+  pdfExportError.value = ''
+  await Promise.all([
+    employeeGroupsStore.fetchGroups(),
+    employeesStore.fetchEmployees()
+  ])
+}
+
+const closePdfExport = () => {
+  if (isGeneratingPdf.value) return
+  scheduleToExport.value = null
+  pdfExportError.value = ''
+}
+
+const confirmPdfExport = async options => {
+  const selectedSchedule = scheduleToExport.value
+  if (!selectedSchedule || isGeneratingPdf.value) return
+
+  isGeneratingPdf.value = true
+  pdfExportError.value = ''
+
+  try {
+    const freshSchedule = await scheduleDraftsStore.fetchSchedule(
+      selectedSchedule.id
+    )
+    if (!freshSchedule) {
+      throw new Error('Wybrany grafik już nie istnieje.')
+    }
+    const [days] = await Promise.all([
+      scheduleDraftsStore.fetchScheduleDays(selectedSchedule.id),
+      scheduleDraftsStore.fetchPlanningContext(selectedSchedule.id)
+    ])
+    const confirmedSchedule = await scheduleDraftsStore.fetchSchedule(
+      selectedSchedule.id
+    )
+    if (
+      !confirmedSchedule ||
+      Number(confirmedSchedule.workingRevision) !==
+        Number(freshSchedule.workingRevision)
+    ) {
+      throw new Error(
+        'Grafik zmienił się podczas przygotowywania PDF. Uruchom eksport ponownie.'
+      )
+    }
+    const { generateSchedulePdf } = await import(
+      '../../services/schedulePdfExport.js'
+    )
+    const currentEmployeesById = new Map(
+      employeesStore.employees.map(employee => [employee.id, employee])
+    )
+    const pdfEmployees = scheduleDraftsStore.planningEmployees.map(employee => ({
+      ...employee,
+      employeeGroupIds:
+        currentEmployeesById.get(employee.id)?.archived === true
+          ? []
+          : [
+              ...(currentEmployeesById.get(employee.id)?.employeeGroupIds || [])
+            ]
+    }))
+
+    await generateSchedulePdf({
+      schedule: confirmedSchedule,
+      days,
+      employees: pdfEmployees,
+      positions: scheduleDraftsStore.planningPositions,
+      groups: employeeGroupsStore.groups,
+      ...options
+    })
+    scheduleToExport.value = null
+  } catch (error) {
+    console.error('Błąd generowania PDF grafiku:', error)
+    pdfExportError.value = error?.message ||
+      'Nie udało się wygenerować PDF. Spróbuj ponownie.'
+  } finally {
+    isGeneratingPdf.value = false
+  }
 }
 
 const canDeleteSchedule = schedule => {
@@ -567,7 +679,35 @@ const getStatusClass = schedule => {
   color: #111827;
   font-size: 17px;
   font-weight: 850;
-  overflow-wrap: anywhere;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.schedule-list-title-row {
+  display: flex;
+  min-width: 0;
+  align-items: center;
+  gap: 10px;
+}
+
+.schedule-list-pdf-button {
+  display: grid;
+  width: 44px;
+  height: 44px;
+  flex: 0 0 44px;
+  place-items: center;
+  padding: 0;
+  border: 1px solid #e2e8f0;
+  border-radius: 13px;
+  background: #ffffff;
+  box-shadow: 0 3px 10px rgba(15, 23, 42, 0.07);
+  cursor: pointer;
+}
+
+.schedule-list-pdf-button:active {
+  transform: scale(0.95);
+  background: #f8fafc;
 }
 
 .schedule-list-updated-at {

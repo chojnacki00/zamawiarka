@@ -536,6 +536,39 @@ test('konto nie wykonuje bootstrapu cudzej restauracji', async () => {
   }))
 })
 
+test('manager grafiku odczytuje grupy do filtrowania eksportu, ale ich nie zmienia', async () => {
+  await seedEmployeeAccess({
+    uid: 'schedule-manager',
+    employeeId: 'schedule-manager-employee',
+    profileId: 'schedule-manager-profile',
+    permissions: {
+      can_view_schedule: true,
+      can_manage_schedule: true
+    }
+  })
+  await seed([[
+    'users/restaurant-a/employeeGroups/kitchen',
+    { id: 'kitchen', name: 'Kuchnia', active: true }
+  ]])
+  const db = context({
+    uid: 'schedule-manager',
+    email: 'schedule-manager@example.com'
+  }).firestore()
+
+  await assertSucceeds(getDocs(collection(
+    db,
+    'users/restaurant-a/employeeGroups'
+  )))
+  await assertFails(setDoc(doc(
+    db,
+    'users/restaurant-a/employeeGroups/floor'
+  ), {
+    id: 'floor',
+    name: 'Sala',
+    active: true
+  }))
+})
+
 test('bootstrap nie nadpisuje istniejącego właściciela', async () => {
   await seed([
     ['users/account-1/app/state', { initialized: true }],
