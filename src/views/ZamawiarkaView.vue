@@ -153,44 +153,8 @@
   <div class="ios-menu-subtitle">Konfiguracja</div>
 </button>
 
-<button
-  @click="zmienWidokZOpuznieniem('pomoc')"
-  class="ios-menu-tile efekt-kliku"
->
-  <div class="ios-menu-icon ios-menu-icon-red">
-    <svg
-      xmlns="http://www.w3.org/2000/svg"
-      viewBox="0 0 24 24"
-      fill="none"
-      stroke="white"
-      stroke-width="2"
-      stroke-linecap="round"
-      stroke-linejoin="round"
-    >
-      <circle cx="12" cy="12" r="10"/>
-      <path d="M9 9h.01"/>
-      <path d="M15 9h.01"/>
-      <path d="M8 15s1.5-2 4-2 4 2 4 2"/>
-    </svg>
-  </div>
-
-  <div class="ios-menu-title">Pomoc</div>
-  <div class="ios-menu-subtitle">Wsparcie</div>
-</button>
-
-
       </div>
     </div>
-
-
-
-    <!-- =========================
-     WIDOK: POMOC
-========================== -->
-<ZamawiarkaPomocView 
-  v-if="currentScreen === 'zamawiarka' && zamawiarkaView === 'pomoc'" 
-  @close="zamawiarkaView = 'menu'" 
-/>
 
 
 
@@ -985,7 +949,7 @@ selectedWhoOrders !== 'wszystkie'
     </div>
 
     <div class="towary-col-price">
-      {{ item.value.toFixed(2) }}
+      {{ formatCartItemAmount(item.value) }}
     </div>
 
     <div
@@ -1013,8 +977,44 @@ selectedWhoOrders !== 'wszystkie'
       font-size:16px;
     "
   >
-    <div>Suma</div>
-    <div>{{ cartTotal.toFixed(2) }}</div>
+    <div>Suma netto</div>
+    <div>{{ formatCartAmount(cartTotal) }}</div>
+  </div>
+
+  <div
+    style="
+      margin-top:8px;
+      display:flex;
+      justify-content:space-between;
+      font-weight:700;
+      font-size:16px;
+    "
+  >
+    <div>Suma brutto</div>
+    <div>{{ formatCartAmount(cartGrossTotal) }}</div>
+  </div>
+
+  <div v-if="omittedCartItems.length" class="cart-omitted-summary">
+    <p class="cart-omitted-message">
+      Sumy nie obejmują części towarów — brakuje ceny netto lub stawki VAT.
+    </p>
+
+    <button
+      type="button"
+      class="cart-omitted-toggle"
+      :aria-expanded="showOmittedCartItems"
+      @click="showOmittedCartItems = !showOmittedCartItems"
+    >
+      {{ showOmittedCartItems ? 'Zwiń' : 'Rozwiń' }}
+      ({{ omittedCartItems.length }})
+    </button>
+
+    <ul v-if="showOmittedCartItems" class="cart-omitted-list">
+      <li v-for="item in omittedCartItems" :key="item.id" class="cart-omitted-item">
+        <span class="cart-omitted-name">{{ item.name }}</span>
+        <span class="cart-omitted-reason">{{ item.reason }}</span>
+      </li>
+    </ul>
   </div>
 </div>
 
@@ -1023,10 +1023,11 @@ selectedWhoOrders !== 'wszystkie'
  <!-- MODAL: DODAJ POZYCJĘ RĘCZNĄ DO KOSZYKA -->
 <div
   v-if="showCustomCartItemModal"
-  class="supplier-modal-overlay"
+  class="supplier-modal-overlay custom-cart-item-modal"
 >
-  <div class="supplier-modal-card">
-    <h3 class="supplier-modal-title">DODAJ POZYCJĘ DO KOSZYKA</h3>
+  <div class="supplier-modal-card custom-cart-item-modal-card">
+    <div class="custom-cart-item-modal-body">
+      <h3 class="supplier-modal-title">DODAJ POZYCJĘ DO KOSZYKA</h3>
 
     <div class="supplier-form-group">
       <label class="supplier-form-label">Nazwa</label>
@@ -1069,17 +1070,30 @@ selectedWhoOrders !== 'wszystkie'
     </div>
 
 
-    <div class="supplier-form-group">
-  <label class="supplier-form-label">Cena netto</label>
-  <input
-    v-model="customCartItemForm.price"
-    type="number"
-    min="0"
-    step="0.01"
-    placeholder="Np. 5.50"
-    class="supplier-form-input"
-  />
-</div>
+      <div class="supplier-form-group">
+        <label class="supplier-form-label">Cena netto (opcjonalnie)</label>
+        <input
+          v-model="customCartItemForm.price"
+          type="number"
+          min="0"
+          step="0.01"
+          placeholder="Np. 5.50"
+          class="supplier-form-input"
+        />
+      </div>
+
+      <div class="supplier-form-group">
+        <label class="supplier-form-label">Stawka VAT (opcjonalnie)</label>
+        <input
+          v-model="customCartItemForm.vat"
+          type="number"
+          min="0"
+          step="1"
+          inputmode="numeric"
+          placeholder="Np. 23"
+          class="supplier-form-input"
+        />
+      </div>
 
 
 
@@ -1102,7 +1116,9 @@ selectedWhoOrders !== 'wszystkie'
       </select>
     </div>
 
-    <div class="supplier-modal-actions">
+    </div>
+
+    <div class="supplier-modal-actions custom-cart-item-modal-actions">
       <button
         @click="closeCustomCartItemModal"
         class="supplier-cancel-button"
@@ -1380,30 +1396,37 @@ selectedWhoOrders !== 'wszystkie'
 ========================== -->
 <div
   v-if="showQtyModal"
-  class="supplier-modal-overlay"
+  class="supplier-modal-overlay contained-modal-overlay qty-modal-overlay"
 >
-  <div class="supplier-modal-card">
-    <h3 class="supplier-modal-title">USTAW ILOŚĆ</h3>
+  <div
+    class="supplier-modal-card contained-modal-card qty-modal-card"
+    role="dialog"
+    aria-modal="true"
+    aria-labelledby="qty-modal-title"
+  >
+    <div class="contained-modal-body">
+      <h3 id="qty-modal-title" class="supplier-modal-title">USTAW ILOŚĆ</h3>
 
-    <div style="margin-bottom:14px; font-size:16px; font-weight:600; color:#111827;">
-      {{ selectedProductForQty?.name || '' }}
-    </div>
+      <div style="margin-bottom:14px; font-size:16px; font-weight:600; color:#111827;">
+        {{ selectedProductForQty?.name || '' }}
+      </div>
 
-    <div class="supplier-form-group">
-      <label class="supplier-form-label">Ilość</label>
-      <input
-        v-model="tempQty"
-        type="number"
-        min="0"
-        class="supplier-form-input"
-        placeholder="Wpisz ilość"
-        ref="qtyInput"
-        @keydown.enter.prevent="saveQtyModal()"
-      />
+      <div class="supplier-form-group">
+        <label class="supplier-form-label">Ilość</label>
+        <input
+          v-model="tempQty"
+          type="number"
+          min="0"
+          class="supplier-form-input"
+          placeholder="Wpisz ilość"
+          ref="qtyInput"
+          @keydown.enter.prevent="saveQtyModal()"
+        />
+      </div>
     </div>
 
     <div
-      class="supplier-modal-actions"
+      class="supplier-modal-actions contained-modal-actions qty-modal-actions"
       style="display:flex; justify-content:space-between; align-items:center;"
     >
       <!-- LEWA STRONA -->
@@ -2062,7 +2085,7 @@ selectedWhoOrders !== 'wszystkie'
           </div>
 
           <div class="supplier-form-group">
-            <label class="supplier-form-label">Cena netto</label>
+            <label class="supplier-form-label">Cena netto (opcjonalnie)</label>
             <input
   v-model="towarForm.netPrice"
   type="text"
@@ -2073,7 +2096,7 @@ selectedWhoOrders !== 'wszystkie'
           </div>
 
           <div class="supplier-form-group">
-            <label class="supplier-form-label">Stawka VAT</label>
+            <label class="supplier-form-label">Stawka VAT (opcjonalnie)</label>
            <input
   v-model="towarForm.vat"
   type="text"
@@ -2165,7 +2188,9 @@ selectedWhoOrders !== 'wszystkie'
   <label class="supplier-form-label">Pozycja wyświetlania w zrób zamówienie</label>
   <input
   v-model="towarForm.displayOrder"
-  type="number"
+  type="text"
+  inputmode="decimal"
+  placeholder="Np. 2,5"
   class="supplier-form-input"
   :class="fieldFilledClass(towarForm.displayOrder)"
 />
@@ -2232,12 +2257,13 @@ selectedWhoOrders !== 'wszystkie'
                 <!-- MODAL: KIEDY ZAMÓWIENIE -->
         <div
           v-if="showOrderTimingModal"
-          class="supplier-modal-overlay"
+          class="supplier-modal-overlay contained-modal-overlay product-field-modal-overlay"
         >
-          <div class="supplier-modal-card">
-            <h3 class="supplier-modal-title">WYBIERZ: KIEDY ZAMÓWIENIE</h3>
+          <div class="supplier-modal-card contained-modal-card product-field-modal-card">
+            <div class="contained-modal-body">
+              <h3 class="supplier-modal-title">WYBIERZ: KIEDY ZAMÓWIENIE</h3>
 
-            <div class="towary-checkbox-list">
+              <div class="towary-checkbox-list">
               <label
                 v-for="item in orderTimings"
                 :key="item.id"
@@ -2257,9 +2283,10 @@ selectedWhoOrders !== 'wszystkie'
               >
                 Brak pozycji w ustawieniach
               </div>
+              </div>
             </div>
 
-            <div class="supplier-modal-actions">
+            <div class="supplier-modal-actions contained-modal-actions">
               <button
                 @click="closeOrderTimingModal()"
                 class="supplier-cancel-button"
@@ -2284,12 +2311,13 @@ selectedWhoOrders !== 'wszystkie'
         <!-- MODAL: KTO ZAMAWIA -->
         <div
           v-if="showWhoOrdersModal"
-          class="supplier-modal-overlay"
+          class="supplier-modal-overlay contained-modal-overlay product-field-modal-overlay"
         >
-          <div class="supplier-modal-card">
-            <h3 class="supplier-modal-title">WYBIERZ: KTO ZAMAWIA</h3>
+          <div class="supplier-modal-card contained-modal-card product-field-modal-card">
+            <div class="contained-modal-body">
+              <h3 class="supplier-modal-title">WYBIERZ: KTO ZAMAWIA</h3>
 
-            <div class="towary-checkbox-list">
+              <div class="towary-checkbox-list">
               <label
                 v-for="item in whoOrders"
                 :key="item.id"
@@ -2309,9 +2337,10 @@ selectedWhoOrders !== 'wszystkie'
               >
                 Brak pozycji w ustawieniach
               </div>
+              </div>
             </div>
 
-            <div class="supplier-modal-actions">
+            <div class="supplier-modal-actions contained-modal-actions">
               <button
                 @click="closeWhoOrdersModal()"
                 class="supplier-cancel-button"
@@ -2338,12 +2367,13 @@ selectedWhoOrders !== 'wszystkie'
         <!-- MODAL: KATEGORIA TOWARU -->
         <div
           v-if="showCategoriesModal"
-          class="supplier-modal-overlay"
+          class="supplier-modal-overlay contained-modal-overlay product-field-modal-overlay"
         >
-          <div class="supplier-modal-card">
-            <h3 class="supplier-modal-title">WYBIERZ: KATEGORIA TOWARU</h3>
+          <div class="supplier-modal-card contained-modal-card product-field-modal-card">
+            <div class="contained-modal-body">
+              <h3 class="supplier-modal-title">WYBIERZ: KATEGORIA TOWARU</h3>
 
-            <div class="towary-checkbox-list">
+              <div class="towary-checkbox-list">
               <label
                 v-for="item in categories"
                 :key="item.id"
@@ -2363,9 +2393,10 @@ selectedWhoOrders !== 'wszystkie'
               >
                 Brak pozycji w ustawieniach
               </div>
+              </div>
             </div>
 
-            <div class="supplier-modal-actions">
+            <div class="supplier-modal-actions contained-modal-actions">
               <button
                 @click="closeCategoriesModal()"
                 class="supplier-cancel-button"
@@ -2388,12 +2419,13 @@ selectedWhoOrders !== 'wszystkie'
         <!-- MODAL: ILOŚĆ MAX -->
         <div
           v-if="showMaxQtyModal"
-          class="supplier-modal-overlay"
+          class="supplier-modal-overlay contained-modal-overlay product-field-modal-overlay"
         >
-          <div class="supplier-modal-card">
-            <h3 class="supplier-modal-title">USTAW: ILOŚĆ MAX</h3>
+          <div class="supplier-modal-card contained-modal-card product-field-modal-card">
+            <div class="contained-modal-body">
+              <h3 class="supplier-modal-title">USTAW: ILOŚĆ MAX</h3>
 
-            <div class="towary-checkbox-list">
+              <div class="towary-checkbox-list">
               <div
                 v-for="itemName in towarForm.orderTimings"
                 :key="itemName"
@@ -2411,9 +2443,10 @@ selectedWhoOrders !== 'wszystkie'
                 style="width:160px; padding:8px 10px;"
                 />
               </div>
+              </div>
             </div>
 
-            <div class="supplier-modal-actions">
+            <div class="supplier-modal-actions contained-modal-actions">
               <button
                 @click="closeMaxQtyModal()"
                 class="supplier-cancel-button"
@@ -2533,7 +2566,6 @@ selectedWhoOrders !== 'wszystkie'
 import { inject, onMounted, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import PdfDocumentIcon from '../components/PdfDocumentIcon.vue'
-import ZamawiarkaPomocView from './ZamawiarkaPomocView.vue'
 import ZamawiarkaUstawieniaView from './ZamawiarkaUstawieniaView.vue'
 
 // --- KROK 1: DODAJEMY IMPORTY SKLEPÓW ---
@@ -2542,7 +2574,6 @@ import { usePermissions } from '../composables/usePermissions.js'
 export default {
   components: {
     PdfDocumentIcon,
-    ZamawiarkaPomocView,
     ZamawiarkaUstawieniaView
   },
   setup() {

@@ -1,0 +1,367 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import { readFile, readdir } from 'node:fs/promises'
+import { resolve } from 'node:path'
+import {
+  ACCESS_PRINCIPALS
+} from '../src/utils/accessControl.js'
+import {
+  canAccessHelpTopic,
+  createHelpCatalog,
+  filterHelpTopics,
+  highlightHelpText,
+  parseHelpMarkdown,
+  resolveHelpArticleAccess,
+  sanitizeHelpLink,
+  searchHelpTopics
+} from '../src/utils/helpSystem.js'
+import {
+  consumeHelpScrollPosition,
+  readHelpListState,
+  rememberHelpListState,
+  resetHelpListState
+} from '../src/help/helpNavigation.js'
+
+const topicSource = ({
+  id = 'test-topic',
+  title = 'Żółty grafik',
+  category = 'Grafik',
+  order = 10,
+  access = 'can_manage_schedule',
+  body = '# Eksport\n\nPełne godziny i kolejność pracowników.'
+} = {}) => `---
+id: ${id}
+title: ${title}
+category: ${category}
+order: ${order}
+access: ${access}
+---
+${body}`
+
+const context = ({ principal = ACCESS_PRINCIPALS.EMPLOYEE, permissions = {} } = {}) => ({
+  principal,
+  permissions
+})
+
+test('katalog waliduje metadane, identyfikatory i znaczniki dostępu z nazwą pliku', () => {
+  assert.throws(() => createHelpCatalog({
+    './topics/bad.md': topicSource({ access: 'unknown_permission' })
+  }), /bad\.md.*nieznany dostęp/u)
+
+  assert.throws(() => createHelpCatalog({
+    './topics/one.md': topicSource({ id: 'duplicate' }),
+    './topics/two.md': topicSource({ id: 'duplicate' })
+  }), /two\.md.*powielone id/u)
+
+  assert.throws(() => createHelpCatalog({
+    './topics/no-title.md': topicSource().replace('title: Żółty grafik\n', '')
+  }), /no-title\.md.*title/u)
+})
+
+test('wyszukiwanie nadaje priorytet tytułowi i znajduje treść bez polskich znaków', () => {
+  const topics = createHelpCatalog({
+    './topics/title.md': topicSource({
+      id: 'title-match',
+      title: 'Żółty grafik',
+      body: 'Krótka instrukcja.'
+    }),
+    './topics/content.md': topicSource({
+      id: 'content-match',
+      title: 'Eksport PDF',
+      order: 1,
+      body: 'W raporcie znajdziesz żółty znacznik ostrzeżenia.'
+    })
+  })
+  const results = searchHelpTopics(topics, 'zolty')
+
+  assert.deepEqual(results.map(result => result.topic.id), [
+    'title-match',
+    'content-match'
+  ])
+  assert.equal(results[1].snippets.length, 1)
+  assert.match(results[1].snippets[0], /żółty/u)
+})
+
+test('podświetlenie zachowuje oryginalne polskie znaki dla zapytania bez znaków', () => {
+  const segments = highlightHelpText('Wybierz żółty znacznik.', 'zolty')
+  const highlighted = segments.filter(segment => segment.highlighted)
+
+  assert.deepEqual(highlighted, [{ text: 'żółty', highlighted: true }])
+
+  const phrase = highlightHelpText(
+    'Kolejność pracowników pozostaje zapisana.',
+    'kolejnosc pracownikow'
+  )
+  assert.deepEqual(phrase.filter(segment => segment.highlighted), [{
+    text: 'Kolejność pracowników',
+    highlighted: true
+  }])
+})
+
+test('wynik treści zwraca najwyżej trzy kontekstowe fragmenty', () => {
+  const topic = createHelpCatalog({
+    './topics/long.md': topicSource({
+      body: [
+        'Eksport zawiera grafik.',
+        '',
+        'Drugi eksport dotyczy grup.',
+        '',
+        'Trzeci eksport zachowuje kolejność.',
+        '',
+        'Czwarty eksport nie powinien być pokazany.'
+      ].join('\n')
+    })
+  })
+  const [result] = searchHelpTopics(topic, 'eksport')
+
+  assert.equal(result.snippets.length, 3)
+})
+
+test('filtrowanie tematów respektuje dowolne wymagane uprawnienie i właściciela', () => {
+  const topics = createHelpCatalog({
+    './topics/general.md': topicSource({
+      id: 'general',
+      access: 'authenticated'
+    }),
+    './topics/orders.md': topicSource({
+      id: 'orders',
+      access: 'can_create_orders, can_edit_products'
+    }),
+    './topics/schedule.md': topicSource({
+      id: 'schedule',
+      access: 'can_manage_schedule',
+      body: 'Poufny generator grafiku.'
+    })
+  })
+  const employeeTopics = filterHelpTopics(topics, context({
+    permissions: { can_edit_products: true }
+  }))
+  const ownerTopics = filterHelpTopics(topics, context({
+    principal: ACCESS_PRINCIPALS.OWNER
+  }))
+
+  assert.deepEqual(employeeTopics.map(topic => topic.id), ['general', 'orders'])
+  assert.equal(ownerTopics.length, 3)
+  assert.equal(canAccessHelpTopic(topics[2], context()), false)
+  assert.equal(searchHelpTopics(employeeTopics, 'poufny').length, 0)
+})
+
+test('bezpośrednia trasa artykułu odmawia dostępu po odebraniu uprawnienia', () => {
+  const [topic] = createHelpCatalog({
+    './topics/schedule.md': topicSource({ access: 'can_manage_schedule' })
+  })
+
+  assert.equal(resolveHelpArticleAccess({
+    topic,
+    context: context({ permissions: { can_manage_schedule: true } })
+  }), 'allowed')
+  assert.equal(resolveHelpArticleAccess({ topic, context: context() }), 'denied')
+  assert.equal(resolveHelpArticleAccess({ topic: null, context: context() }), 'not-found')
+})
+
+test('stan listy przywraca zapytanie i pozycję przewinięcia tylko raz', () => {
+  resetHelpListState()
+  rememberHelpListState({ query: 'grafik pdf', scrollY: 418 })
+
+  assert.deepEqual(readHelpListState(), {
+    query: 'grafik pdf',
+    scrollY: 418,
+    shouldRestoreScroll: true
+  })
+  assert.equal(consumeHelpScrollPosition(), 418)
+  assert.equal(consumeHelpScrollPosition(), null)
+})
+
+test('Markdown nie wykonuje HTML i odrzuca niebezpieczne odnośniki', () => {
+  const blocks = parseHelpMarkdown([
+    '# Tytuł',
+    '',
+    '<script>alert(1)</script>',
+    '',
+    '[Bezpieczny](https://example.com) i [zły](javascript:alert(1))'
+  ].join('\n'))
+  const paragraphTokens = blocks.at(-1).inline
+
+  assert.equal(sanitizeHelpLink('javascript:alert(1)'), null)
+  assert.equal(sanitizeHelpLink('https://example.com'), 'https://example.com')
+  assert.equal(blocks[1].inline[0].text, '<script>alert(1)</script>')
+  assert.equal(paragraphTokens.some(token => token.type === 'link'), true)
+  assert.equal(paragraphTokens.some(token => token.href?.startsWith('javascript:')), false)
+})
+
+test('tematy są automatycznie odkrywane, a Pomoc znajduje się tylko w menu głównym', async () => {
+  const topicsDirectory = resolve('src/help/topics')
+  const files = (await readdir(topicsDirectory)).filter(file => file.endsWith('.md'))
+  const modules = Object.fromEntries(await Promise.all(files.map(async file => [
+    `./topics/${file}`,
+    await readFile(resolve(topicsDirectory, file), 'utf8')
+  ])))
+  const catalogSource = await readFile(resolve('src/help/helpCatalog.js'), 'utf8')
+  const homeSource = await readFile(resolve('src/views/HomeView.vue'), 'utf8')
+  const zamawiarkaSource = await readFile(resolve('src/views/ZamawiarkaView.vue'), 'utf8')
+  const routerSource = await readFile(resolve('src/router.js'), 'utf8')
+  const topics = createHelpCatalog(modules)
+
+  assert.equal(topics.length, 8)
+  assert.match(catalogSource, /import\.meta\.glob\('\.\/topics\/\*\.md'/u)
+  assert.match(homeSource, /navigateWithEffect\('\/pomoc'\)/u)
+  assert.doesNotMatch(zamawiarkaSource, /ZamawiarkaPomocView|nowyWidok.*pomoc/u)
+  assert.match(routerSource, /resolveHelpArticleAccess/u)
+  assert.match(routerSource, /to\.name === 'PomocArtykul'/u)
+})
+
+test('pomoc łączy eksport PDF i opisuje przygotowanie do utworzenia grafiku', async () => {
+  const topicsDirectory = resolve('src/help/topics')
+  const files = (await readdir(topicsDirectory)).filter(file => file.endsWith('.md'))
+  const modules = Object.fromEntries(await Promise.all(files.map(async file => [
+    `./topics/${file}`,
+    await readFile(resolve(topicsDirectory, file), 'utf8')
+  ])))
+  const topics = createHelpCatalog(modules)
+  const pdfTopic = topics.find(topic => topic.id === 'eksport-grafiku-pdf')
+  const creationTopic = topics.find(topic => topic.id === 'tworzenie-grafiku')
+
+  assert.equal(pdfTopic?.title, 'Zapisywanie i drukowanie grafiku PDF')
+  assert.deepEqual(pdfTopic?.access, ['can_manage_schedule'])
+  assert.match(pdfTopic?.body || '', /jedną lub kilka grup/u)
+  assert.match(pdfTopic?.body || '', /Opcja \*\*Wszyscy\*\* obejmuje także osoby bez przypisanej grupy/u)
+  assert.match(pdfTopic?.body || '', /Nieobsadzone wakaty pojawiają się tylko przy opcji \*\*Wszyscy\*\*/u)
+  assert.doesNotMatch(pdfTopic?.body || '', /chwili eksportu|Filtr wybiera osoby/u)
+  assert.equal(topics.some(topic => [
+    'grupy-w-eksporcie-pdf',
+    'wakaty-w-eksporcie-pdf',
+    'kolejnosc-i-strony-pdf'
+  ].includes(topic.id)), false)
+
+  assert.equal(creationTopic?.title, 'Tworzenie grafiku')
+  assert.deepEqual(creationTopic?.access, ['can_manage_schedule'])
+  assert.match(creationTopic?.body || '', /\*\*Grafik → Grafiki\*\*/u)
+  assert.match(creationTopic?.body || '', /\*\*Wstrzymaj\*\*/u)
+  assert.match(creationTopic?.body || '', /jednym lub kilkoma okresami dyspozycji/u)
+  assert.match(creationTopic?.body || '', /ilu pracowników, na jakich stanowiskach i w jakich godzinach/u)
+})
+
+test('temat ustawień Zamawiarki opisuje słowniki i wymaga zarządzania towarami', async () => {
+  const topicsDirectory = resolve('src/help/topics')
+  const files = (await readdir(topicsDirectory)).filter(file => file.endsWith('.md'))
+  const modules = Object.fromEntries(await Promise.all(files.map(async file => [
+    `./topics/${file}`,
+    await readFile(resolve(topicsDirectory, file), 'utf8')
+  ])))
+  const topics = createHelpCatalog(modules)
+  const settingsTopic = topics.find(topic => topic.id === 'ustawienia-zamawiarki')
+  const zamawiarkaSource = await readFile(resolve('src/views/ZamawiarkaView.vue'), 'utf8')
+
+  assert.equal(settingsTopic?.title, 'Ustawienia Zamawiarki')
+  assert.equal(settingsTopic?.category, 'Zamawiarka')
+  assert.deepEqual(settingsTopic?.access, ['can_edit_products'])
+  assert.match(settingsTopic?.body || '', /## Hurtownie/u)
+  assert.match(settingsTopic?.body || '', /## Magazyny/u)
+  assert.match(settingsTopic?.body || '', /## Jednostki miary \(JM\)/u)
+  assert.match(settingsTopic?.body || '', /## Kiedy zamawiane/u)
+  assert.match(settingsTopic?.body || '', /Każdemu towarowi możesz przypisać kilka opcji/u)
+  assert.match(settingsTopic?.body || '', /## Kategorie towarów/u)
+  assert.match(settingsTopic?.body || '', /Jeden towar może należeć do kilku kategorii/u)
+  assert.match(settingsTopic?.body || '', /## Kto zamawia/u)
+  assert.match(settingsTopic?.body || '', /nie są kontami pracowników i nie nadają uprawnień/u)
+  assert.doesNotMatch(settingsTopic?.body || '', /automatycz/u)
+  assert.match(
+    zamawiarkaSource,
+    /zamawiarkaView === 'ustawienia' && hasPerm\('can_edit_products'\)/u
+  )
+})
+
+test('temat bazy towarów opisuje rzeczywiste filtry, PDF i formularz', async () => {
+  const topicsDirectory = resolve('src/help/topics')
+  const files = (await readdir(topicsDirectory)).filter(file => file.endsWith('.md'))
+  const modules = Object.fromEntries(await Promise.all(files.map(async file => [
+    `./topics/${file}`,
+    await readFile(resolve(topicsDirectory, file), 'utf8')
+  ])))
+  const topics = createHelpCatalog(modules)
+  const productsTopic = topics.find(
+    topic => topic.id === 'towary-baza-i-dodawanie-towaru'
+  )
+  const settingsTopic = topics.find(topic => topic.id === 'ustawienia-zamawiarki')
+  const zamawiarkaSource = await readFile(resolve('src/views/ZamawiarkaView.vue'), 'utf8')
+  const appSource = await readFile(resolve('src/App.vue'), 'utf8')
+
+  assert.equal(productsTopic?.title, 'Towary — baza i dodawanie towaru')
+  assert.deepEqual(productsTopic?.access, ['can_edit_products'])
+  assert.equal(canAccessHelpTopic(productsTopic, context({
+    permissions: { can_edit_products: true }
+  })), true)
+  assert.equal(canAccessHelpTopic(productsTopic, context({
+    permissions: { can_view_zamawiarka: true }
+  })), false)
+  assert.match(productsTopic?.body || '', /hurtowni, magazynu i kategorii/u)
+  assert.match(productsTopic?.body || '', /aktualnie widocznych, przefiltrowanych towarów aktywnych/u)
+  assert.match(productsTopic?.body || '', /nie zamówienie z koszyka/u)
+  assert.match(productsTopic?.body || '', /\*\*Kiedy zamówienie\*\*/u)
+  assert.match(productsTopic?.body || '', /Towar może należeć do kilku kategorii/u)
+  assert.match(productsTopic?.body || '', /\*\*Cena netto\*\* — opcjonalna/u)
+  assert.match(productsTopic?.body || '', /\*\*Stawka VAT\*\* — opcjonalna/u)
+  assert.match(productsTopic?.body || '', /nie oblicza tej różnicy automatycznie/u)
+  assert.match(
+    productsTopic?.body || '',
+    /\[«Ustawienia Zamawiarki»\]\(\/pomoc\/ustawienia-zamawiarki\)/u
+  )
+  assert.match(productsTopic?.body || '', /wpisz `2,5`/u)
+  assert.ok(settingsTopic)
+  assert.equal(sanitizeHelpLink('/pomoc/ustawienia-zamawiarki'), '/pomoc/ustawienia-zamawiarki')
+  assert.match(zamawiarkaSource, /title="Generuj PDF"/u)
+  assert.match(zamawiarkaSource, /aria-label="Dodaj towar"/u)
+  assert.match(zamawiarkaSource, /Pozycja wyświetlania w zrób zamówienie/u)
+  assert.match(appSource, /activeFilteredTowary = filteredTowary\.value\.filter\(item => item\.active !== false\)/u)
+  assert.match(appSource, /if \(aValid && bValid\) return aOrder - bOrder/u)
+})
+
+test('tematy zamówień opisują rzeczywisty koszyk, rejestr i składanie zamówienia', async () => {
+  const topicsDirectory = resolve('src/help/topics')
+  const files = (await readdir(topicsDirectory)).filter(file => file.endsWith('.md'))
+  const modules = Object.fromEntries(await Promise.all(files.map(async file => [
+    `./topics/${file}`,
+    await readFile(resolve(topicsDirectory, file), 'utf8')
+  ])))
+  const topics = createHelpCatalog(modules)
+  const registerTopic = topics.find(topic => topic.id === 'rejestr-zamowien')
+  const cartTopic = topics.find(topic => topic.id === 'koszyk')
+  const orderingTopic = topics.find(topic => topic.id === 'skladanie-zamowienia')
+
+  for (const topic of [registerTopic, cartTopic, orderingTopic]) {
+    assert.deepEqual(topic?.access, ['can_create_orders'])
+    assert.equal(canAccessHelpTopic(topic, context({
+      permissions: { can_create_orders: true }
+    })), true)
+    assert.equal(canAccessHelpTopic(topic, context({
+      permissions: { can_view_zamawiarka: true }
+    })), false)
+  }
+
+  assert.match(registerTopic?.body || '', /zapisane podczas tworzenia PDF/u)
+  assert.match(registerTopic?.body || '', /Nie tworzy przy tym drugiego wpisu/u)
+  assert.doesNotMatch(registerTopic?.body || '', /przechowywan.*PDF/u)
+
+  assert.match(cartTopic?.body || '', /ilość większą od zera/u)
+  assert.match(cartTopic?.body || '', /aktualnych filtrów/u)
+  assert.match(cartTopic?.body || '', /nie jest zapisywana jako stały towar/u)
+  assert.match(cartTopic?.body || '', /## Wartość koszyka/u)
+  assert.match(cartTopic?.body || '', /nie zwiększa żadnej z sum/u)
+  assert.match(cartTopic?.body || '', /Wybierz \*\*Rozwiń\*\*/u)
+
+  assert.match(orderingTopic?.body || '', /\*\*Zamówienia — Złóż zamówienie\*\*/u)
+  assert.match(orderingTopic?.body || '', /\*\*ZRÓB ZAMÓWIENIE\*\*/u)
+  assert.match(orderingTopic?.body || '', /\*\*Kiedy zamawiane\*\*/u)
+  assert.match(orderingTopic?.body || '', /Aplikacja nie odejmuje automatycznie/u)
+})
+
+test('artykuł zachowuje zapytanie i wraca do wyników zamiast menu głównego', async () => {
+  const articleSource = await readFile(resolve('src/views/HelpArticleView.vue'), 'utf8')
+  const listSource = await readFile(resolve('src/views/HelpView.vue'), 'utf8')
+
+  assert.match(articleSource, /query:\s*query\.value \? \{ q: query\.value \} : \{\}/u)
+  assert.match(articleSource, /highlight-query="query"/u)
+  assert.match(articleSource, /watch\(hasAccess/u)
+  assert.match(listSource, /consumeHelpScrollPosition/u)
+  assert.match(listSource, /window\.scrollTo/u)
+})

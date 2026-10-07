@@ -11,6 +11,8 @@ import {
   getRoutePermissionRequirement
 } from './utils/accessControl.js'
 import { rememberNotificationRoute } from './utils/notificationNavigation.js'
+import { getHelpTopic } from './help/helpCatalog.js'
+import { resolveHelpArticleAccess } from './utils/helpSystem.js'
 import {
   hasStoredLegacyPinSession,
   ensureAccountSessionForRoute,
@@ -41,6 +43,8 @@ const routes = [
   { path: '/konto', name: 'KontoDostep', component: () => import('./views/AccountAccessView.vue') },
   { path: LOCAL_PIN_LOCK_PATH, name: 'BlokadaPIN', component: () => import('./views/LocalPinLockView.vue') },
   { path: '/', name: 'Home', component: HomeView },
+  { path: '/pomoc', name: 'Pomoc', component: () => import('./views/HelpView.vue') },
+  { path: '/pomoc/:id', name: 'PomocArtykul', component: () => import('./views/HelpArticleView.vue') },
   { path: '/zamawiarka', name: 'Zamawiarka', component: ZamawiarkaView },
   { path: '/rentownosc', name: 'Rentownosc', component: RentownoscView },
   { path: '/ustawienia', name: 'Ustawienia', component: () => import('./views/UstawieniaView.vue') },
@@ -169,6 +173,14 @@ router.beforeEach(async (to, from, next) => {
 
   if (authenticationRedirect) {
     return next(authenticationRedirect)
+  }
+
+  if (to.name === 'PomocArtykul') {
+    const helpAccess = resolveHelpArticleAccess({
+      topic: getHelpTopic(to.params.id),
+      context: authorizationStore.context
+    })
+    if (helpAccess === 'denied') return next('/pomoc')
   }
 
   // Zalogowany pracownik chce wejść na logowanie -> odsyłamy na stronę główną.

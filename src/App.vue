@@ -918,7 +918,7 @@
               {{ item.unit || '' }}
             </td>
             <td style="text-align:right; padding:10px 0; border-bottom:1px solid #e5e7eb;">
-              {{ Number(item.value || 0).toFixed(2) }}
+              {{ formatCartItemAmount(item.value) }}
             </td>
           </tr>
         </tbody>
@@ -933,7 +933,7 @@
           font-weight:700;
         "
       >
-        Suma: {{ Number(pdfPreviewOrder.total || 0).toFixed(2) }}
+        Suma: {{ formatCartAmount(pdfPreviewOrder.total) }}
       </div>
     </div>
   </div>
@@ -949,7 +949,6 @@
 
 
 <script>
-import ZamawiarkaPomocView from './views/ZamawiarkaPomocView.vue'
 import ZamawiarkaUstawieniaView from './views/ZamawiarkaUstawieniaView.vue'
 import NotificationCenter from './components/NotificationCenter.vue'
 import {
@@ -993,6 +992,18 @@ import {
 import { accessContextCanOpenRoute } from './utils/accessControl.js'
 import { clearPiniaBusinessSessionData } from './utils/businessSessionCleanup.js'
 import {
+  calculateCartTotals,
+  formatCartAmount,
+  formatCartItemAmount,
+  parseCartNetPrice,
+  parseCartVatRate
+} from './utils/cartTotals.js'
+import {
+  normalizeProductDisplayOrder,
+  parseProductDisplayOrder
+} from './utils/productDisplayOrder.js'
+import { resetProductFormModalRefs } from './utils/productFormModalState.js'
+import {
   createInactivityLockController,
   DEFAULT_INACTIVITY_LIMIT_MS
 } from './utils/inactivityLock.js'
@@ -1010,7 +1021,6 @@ import {
 export default {
   components: {
     NotificationCenter,
-    ZamawiarkaPomocView,
     ZamawiarkaUstawieniaView
   },
   setup() {
@@ -1651,7 +1661,8 @@ const subscribeCartItems = (uid) => {
     if (qty <= 0) return
 
     if (data.isCustom) {
-      const netPrice = Number(data.netPrice || 0)
+      const rawNetPrice = data.netPrice
+      const parsedNetPrice = parseCartNetPrice(rawNetPrice)
 
       nextCustomCartItems.push({
         id: docSnap.id,
@@ -1659,8 +1670,9 @@ const subscribeCartItems = (uid) => {
         unit: data.unit || '',
         supplier: data.supplier || '',
         qty,
-        netPrice,
-        value: netPrice * qty,
+        netPrice: rawNetPrice ?? null,
+        vat: data.vat ?? null,
+        value: parsedNetPrice === null ? null : parsedNetPrice * qty,
         categories: [],
         isCustom: true
       })
@@ -2958,6 +2970,7 @@ const showCartSupplierFilterOptions = ref(false)
 const showCartCategoryFilterOptions = ref(false)
 const tempSelectedCartCategories = ref([])
 const showCustomCartItemModal = ref(false)
+const showOmittedCartItems = ref(false)
 const cartBounce = ref(false)
 
 
@@ -2966,7 +2979,8 @@ const customCartItemForm = ref({
   unit: '',
   qty: '',
   supplier: '',
-  price: ''
+  price: '',
+  vat: ''
 })
 
 const customCartItems = ref([])
@@ -3148,7 +3162,8 @@ const openCustomCartItemModal = (item = null) => {
       unit: item.unit || '',
       supplier: item.supplier || '',
       qty: item.qty || '',
-      price: item.netPrice || ''
+      price: item.netPrice ?? '',
+      vat: item.vat ?? ''
     }
   } else {
     customCartItemForm.value = {
@@ -3157,7 +3172,8 @@ const openCustomCartItemModal = (item = null) => {
       unit: '',
       supplier: '',
       qty: '',
-      price: ''
+      price: '',
+      vat: ''
     }
   }
 
@@ -3172,7 +3188,8 @@ const closeCustomCartItemModal = () => {
     unit: '',
     qty: '',
     supplier: '',
-    price: ''
+    price: '',
+    vat: ''
   }
 }
 
@@ -3189,7 +3206,10 @@ const saveCustomCartItem = async () => {
   const unit = String(customCartItemForm.value.unit || '').trim()
   const supplier = String(customCartItemForm.value.supplier || '').trim()
   const qty = Number(customCartItemForm.value.qty)
-  const price = Number(customCartItemForm.value.price)
+  const rawPrice = String(customCartItemForm.value.price ?? '').trim()
+  const rawVat = String(customCartItemForm.value.vat ?? '').trim()
+  const price = rawPrice ? parseCartNetPrice(rawPrice) : null
+  const vatRate = rawVat ? parseCartVatRate(rawVat) : null
 
   if (!name) {
     await showAlert('Wpisz nazwę', 'Brak nazwy', '✏️')
@@ -3206,6 +3226,16 @@ const saveCustomCartItem = async () => {
     return
   }
 
+  if (rawPrice && price === null) {
+    await showAlert('Wpisz poprawną cenę netto', 'Błąd danych', '⚠️')
+    return
+  }
+
+  if (rawVat && vatRate === null) {
+    await showAlert('Wpisz poprawną stawkę VAT', 'Błąd danych', '⚠️')
+    return
+  }
+
   const customId = customCartItemForm.value.id || `custom-${Date.now()}`
 
   await setDoc(
@@ -3216,7 +3246,8 @@ const saveCustomCartItem = async () => {
       unit,
       supplier,
       qty,
-      netPrice: !isNaN(price) ? price : 0
+      netPrice: price,
+      vat: vatRate
     },
     { merge: true }
   )
@@ -4362,6 +4393,7 @@ if (!confirmed) return
     }
 
   const openTowarAdd = () => {
+  resetTowarFieldModals()
   towarFormSource.value = 'towary'
   towarFormMode.value = 'add'
   editedTowarId.value = null
@@ -4370,6 +4402,7 @@ if (!confirmed) return
 }
 
  const openTowarEdit = (item) => {
+  resetTowarFieldModals()
   towarFormMode.value = 'edit'
   editedTowarId.value = item.id
 
@@ -4422,14 +4455,14 @@ const handleTowarActiveChange = () => {
 const fieldFilledClass = (value) => {
   const isFilled = Array.isArray(value)
     ? value.length > 0
-    : String(value || '').trim() !== ''
+    : String(value ?? '').trim() !== ''
 
   return isFilled ? 'field-filled' : 'field-empty'
 }
 
 
 const normalizeNetPrice = (value) => {
-  const raw = String(value || '').trim()
+  const raw = String(value ?? '').trim()
 
   if (!raw) return ''
 
@@ -4443,7 +4476,7 @@ const normalizeNetPrice = (value) => {
 }
 
 const normalizeVat = (value) => {
-  const raw = String(value || '').trim()
+  const raw = String(value ?? '').trim()
 
   if (!raw) return ''
 
@@ -4486,6 +4519,7 @@ const handleTowarRowClick = async (item) => {
 
 
 const closeTowarForm = async () => {
+  resetTowarFieldModals()
   towaryView.value = 'list'
   towarFormMode.value = 'add'
   editedTowarId.value = null
@@ -4584,6 +4618,7 @@ const removeSelectedTowary = async () => {
     const tempOrderTimings = ref([])
 
     const openOrderTimingModal = () => {
+      resetTowarFieldModals()
       tempOrderTimings.value = Array.isArray(towarForm.value.orderTimings)
         ? [...towarForm.value.orderTimings]
         : []
@@ -4598,7 +4633,7 @@ const removeSelectedTowary = async () => {
 
     const confirmOrderTimingModal = () => {
       towarForm.value.orderTimings = [...tempOrderTimings.value]
-      showOrderTimingModal.value = false
+      closeOrderTimingModal()
     }
 
 
@@ -4609,6 +4644,7 @@ const removeSelectedTowary = async () => {
     const tempWhoOrders = ref([])
 
     const openWhoOrdersModal = () => {
+      resetTowarFieldModals()
       tempWhoOrders.value = Array.isArray(towarForm.value.whoOrders)
         ? [...towarForm.value.whoOrders]
         : []
@@ -4623,7 +4659,7 @@ const removeSelectedTowary = async () => {
 
     const confirmWhoOrdersModal = () => {
       towarForm.value.whoOrders = [...tempWhoOrders.value]
-      showWhoOrdersModal.value = false
+      closeWhoOrdersModal()
     }
 
         // =========================
@@ -4633,6 +4669,7 @@ const removeSelectedTowary = async () => {
     const tempCategories = ref([])
 
     const openCategoriesModal = () => {
+      resetTowarFieldModals()
       tempCategories.value = Array.isArray(towarForm.value.categories)
         ? [...towarForm.value.categories]
         : []
@@ -4647,7 +4684,7 @@ const removeSelectedTowary = async () => {
 
     const confirmCategoriesModal = () => {
       towarForm.value.categories = [...tempCategories.value]
-      showCategoriesModal.value = false
+      closeCategoriesModal()
     }
 
 
@@ -4666,6 +4703,8 @@ const removeSelectedTowary = async () => {
         await showAlert('Najpierw wybierz pozycję w polu „Kiedy zamówienie”', 'Brak wyboru', '⚠️')
         return
       }
+
+      resetTowarFieldModals()
 
       const currentValues =
         towarForm.value.maxQtyByOrderTiming &&
@@ -4693,8 +4732,21 @@ const removeSelectedTowary = async () => {
     ...tempMaxQtyByOrderTiming.value
   }
 
-  showMaxQtyModal.value = false
+  closeMaxQtyModal()
 }
+
+    const resetTowarFieldModals = () => {
+      resetProductFormModalRefs({
+        showOrderTimingModal,
+        tempOrderTimings,
+        showWhoOrdersModal,
+        tempWhoOrders,
+        showCategoriesModal,
+        tempCategories,
+        showMaxQtyModal,
+        tempMaxQtyByOrderTiming
+      })
+    }
 
 
       const getMaxQtySummary = () => {
@@ -4726,6 +4778,7 @@ const removeSelectedTowary = async () => {
 
   const netPriceNormalized = normalizeNetPrice(towarForm.value.netPrice)
   const vatNormalized = normalizeVat(towarForm.value.vat)
+  const displayOrderNormalized = normalizeProductDisplayOrder(towarForm.value.displayOrder)
 
   if (netPriceNormalized === null) {
     await showAlert('Cena netto musi być liczbą z maksymalnie 2 miejscami po przecinku', 'Błąd danych', '⚠️')
@@ -4734,6 +4787,11 @@ const removeSelectedTowary = async () => {
 
   if (vatNormalized === null) {
     await showAlert('Stawka VAT musi być liczbą całkowitą', 'Błąd danych', '⚠️')
+    return
+  }
+
+  if (displayOrderNormalized === null) {
+    await showAlert('Pozycja wyświetlania musi być liczbą', 'Błąd danych', '⚠️')
     return
   }
 
@@ -4760,7 +4818,7 @@ const removeSelectedTowary = async () => {
     categories: Array.isArray(towarForm.value.categories)
       ? [...towarForm.value.categories]
       : [],
-    displayOrder: String(towarForm.value.displayOrder ?? '').trim(),
+    displayOrder: displayOrderNormalized,
     maxQtyByOrderTiming:
       towarForm.value.maxQtyByOrderTiming &&
       typeof towarForm.value.maxQtyByOrderTiming === 'object'
@@ -4889,8 +4947,6 @@ const isTowarIncomplete = (item) => {
   const hasName = String(item.name || '').trim() !== ''
   const hasUnit = String(item.unit || '').trim() !== ''
   const hasSupplier = String(item.supplier || '').trim() !== ''
-  const hasNetPrice = String(item.netPrice || '').trim() !== ''
-  const hasVat = String(item.vat || '').trim() !== ''
   const hasWarehouse = String(item.warehouse || '').trim() !== ''
   const hasOrderTimings =
     Array.isArray(item.orderTimings) && item.orderTimings.length > 0
@@ -4909,8 +4965,6 @@ const isTowarIncomplete = (item) => {
     hasName &&
     hasUnit &&
     hasSupplier &&
-    hasNetPrice &&
-    hasVat &&
     hasWarehouse &&
     hasOrderTimings &&
     hasWhoOrders &&
@@ -4938,14 +4992,6 @@ const getTowarMissingFields = (item) => {
 
   if (String(item.supplier || '').trim() === '') {
     missingFields.push('Hurtownia')
-  }
-
-  if (String(item.netPrice || '').trim() === '') {
-    missingFields.push('Cena netto')
-  }
-
-  if (String(item.vat || '').trim() === '') {
-    missingFields.push('Stawka VAT')
   }
 
   if (String(item.warehouse || '').trim() === '') {
@@ -5093,11 +5139,11 @@ const warehouseMatch =
     .filter(item => Number(cart.value[item.id] || 0) > 0)
     .slice()
     .sort((a, b) => {
-      const aOrder = Number(a.displayOrder)
-      const bOrder = Number(b.displayOrder)
+      const aOrder = parseProductDisplayOrder(a.displayOrder)
+      const bOrder = parseProductDisplayOrder(b.displayOrder)
 
-      const aValid = !isNaN(aOrder) && aOrder > 0
-      const bValid = !isNaN(bOrder) && bOrder > 0
+      const aValid = aOrder !== null && aOrder > 0
+      const bValid = bOrder !== null && bOrder > 0
 
       if (aValid && bValid) return aOrder - bOrder
       if (aValid) return -1
@@ -5107,13 +5153,8 @@ const warehouseMatch =
     .map(item => {
       const qty = Number(cart.value[item.id] || 0)
 
-      const price = Number(
-        String(item.netPrice || '')
-          .replace(',', '.')
-          .trim()
-      )
-
-      const value = !isNaN(price) ? price * qty : 0
+      const price = parseCartNetPrice(item.netPrice)
+      const value = price === null ? null : price * qty
 
       return {
         ...item,
@@ -5131,11 +5172,10 @@ const warehouseMatch =
 // CART_TOTAL_FILTERED
 // suma koszyka zależna od aktualnego filtra
 // =========================
-const cartTotal = computed(() => {
-  return filteredCartItems.value.reduce((sum, item) => {
-    return sum + item.value
-  }, 0)
-})
+const cartTotals = computed(() => calculateCartTotals(filteredCartItems.value))
+const cartTotal = computed(() => cartTotals.value.netTotal)
+const cartGrossTotal = computed(() => cartTotals.value.grossTotal)
+const omittedCartItems = computed(() => cartTotals.value.omittedItems)
 
 
 
@@ -5211,11 +5251,11 @@ const filteredCartItems = computed(() => {
       return filteredZamowienieTowary.value
         .slice()
         .sort((a, b) => {
-          const aOrder = Number(a.displayOrder)
-const bOrder = Number(b.displayOrder)
+          const aOrder = parseProductDisplayOrder(a.displayOrder)
+          const bOrder = parseProductDisplayOrder(b.displayOrder)
 
-const aValid = !isNaN(aOrder) && aOrder > 0
-const bValid = !isNaN(bOrder) && bOrder > 0
+          const aValid = aOrder !== null && aOrder > 0
+          const bValid = bOrder !== null && bOrder > 0
 
           // oba mają poprawny displayOrder
           if (aValid && bValid) {
@@ -5303,23 +5343,24 @@ const saveCurrentOrderToRegister = async () => {
         ? supplierNames.join(', ')
         : 'Brak hurtowni'
 
-  const items = filteredCartItems.value.map(item => ({
-    id: item.id,
-    name: item.name || '',
-    qty: Number(item.qty || 0),
-    unit: item.unit || '',
-    supplier: item.supplier || '',
-    netPrice: Number(
-      String(item.netPrice || '')
-        .replace(',', '.')
-        .trim()
-    ) || 0,
-    value: Number(item.value || 0)
-  }))
+  const items = filteredCartItems.value.map(item => {
+    const netPrice = parseCartNetPrice(item.netPrice)
+    const vat = parseCartVatRate(item.vat)
+    const hasCompletePricing = netPrice !== null && vat !== null
 
-  const total = items.reduce((sum, item) => {
-    return sum + Number(item.value || 0)
-  }, 0)
+    return {
+      id: item.id,
+      name: item.name || '',
+      qty: Number(item.qty || 0),
+      unit: item.unit || '',
+      supplier: item.supplier || '',
+      netPrice,
+      vat,
+      value: hasCompletePricing ? Number(item.qty || 0) * netPrice : null
+    }
+  })
+
+  const total = calculateCartTotals(filteredCartItems.value).netTotal
 
   const orderRecord = {
     id: Date.now(),
@@ -5434,19 +5475,23 @@ const getOrderFileName = (order) => {
 const buildOrderPayload = () => {
   if (filteredCartItems.value.length === 0) return null
 
-  const items = filteredCartItems.value.map(item => ({
-    name: item.name || '',
-    qty: Number(item.qty || 0),
-    unit: item.unit || '',
-    price: Number(
-      String(item.netPrice || '')
-        .replace(',', '.')
-        .trim()
-    ) || 0,
-    value: Number(item.value || 0)
-  }))
+  const items = filteredCartItems.value.map(item => {
+    const price = parseCartNetPrice(item.netPrice)
+    const vat = parseCartVatRate(item.vat)
 
-  const total = items.reduce((sum, item) => sum + item.value, 0)
+    return {
+      name: item.name || '',
+      qty: Number(item.qty || 0),
+      unit: item.unit || '',
+      price,
+      vat,
+      value: price !== null && vat !== null
+        ? Number(item.qty || 0) * price
+        : null
+    }
+  })
+
+  const total = calculateCartTotals(filteredCartItems.value).netTotal
 
   const suppliers = [
     ...new Set(
@@ -6433,6 +6478,11 @@ const openZamawiarkaMenuFromHome = () => {
       qtyInput,
       cartItems,
       cartTotal,
+      cartGrossTotal,
+      omittedCartItems,
+      showOmittedCartItems,
+      formatCartAmount,
+      formatCartItemAmount,
       selectedCartSupplier,
       selectedCartCategories,
       tempSelectedCartSupplier,
