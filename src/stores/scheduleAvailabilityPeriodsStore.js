@@ -40,6 +40,9 @@ import {
   buildAvailabilityPeriodOpenedEvent,
   buildAvailabilityPeriodOpenedEventId
 } from '../utils/notificationRules.js'
+import {
+  sortAvailabilityPeriodsForList
+} from '../utils/scheduleAvailabilityPeriodOrder.js'
 
 export const AVAILABILITY_PERIOD_ERROR_CODES = Object.freeze({
   SCHEDULE_CONFLICT: 'availability-period/schedule-conflict',
@@ -390,16 +393,12 @@ export const useScheduleAvailabilityPeriodsStore = defineStore(
               }
               return
             }
-            periods.value = snapshot.docs
-              .map((document) => ({
+            periods.value = sortAvailabilityPeriodsForList(
+              snapshot.docs.map((document) => ({
                 id: document.id,
                 ...document.data()
               }))
-              .sort((periodA, periodB) => {
-                return (periodA.dateFrom || '').localeCompare(
-                  periodB.dateFrom || ''
-                )
-              })
+            )
 
             isLoading.value = false
 
@@ -513,11 +512,7 @@ export const useScheduleAvailabilityPeriodsStore = defineStore(
 
         periods.value.push(newPeriod)
 
-        periods.value.sort((periodA, periodB) => {
-          return (periodA.dateFrom || '').localeCompare(
-            periodB.dateFrom || ''
-          )
-        })
+        periods.value = sortAvailabilityPeriodsForList(periods.value)
 
         return newPeriod
       } catch (error) {
@@ -633,11 +628,7 @@ export const useScheduleAvailabilityPeriodsStore = defineStore(
           }
         }
 
-        periods.value.sort((periodA, periodB) => {
-          return (periodA.dateFrom || '').localeCompare(
-            periodB.dateFrom || ''
-          )
-        })
+        periods.value = sortAvailabilityPeriodsForList(periods.value)
       } catch (error) {
         console.error(
           'Błąd aktualizacji okresu dyspozycji:',

@@ -22,8 +22,8 @@ export const DEFAULT_GENERATOR_SETTINGS = Object.freeze({
   }
 })
 
-const normalizeMode = mode => (
-  GENERATOR_RULE_MODES.includes(mode) ? mode : 'suggestion'
+const normalizeMode = (mode, fallback = 'suggestion') => (
+  GENERATOR_RULE_MODES.includes(mode) ? mode : fallback
 )
 
 const normalizeInteger = (value, fallback, minimum, maximum) => {
@@ -52,7 +52,8 @@ export const normalizeGeneratorSettings = settings => {
     profileRules: Object.fromEntries(
       Object.keys(defaults).map(key => [key, {
         mode: normalizeMode(
-          getLegacyMode(source, key, defaults[key].mode)
+          getLegacyMode(source, key, defaults[key].mode),
+          defaults[key].mode
         )
       }])
     ),
@@ -71,3 +72,13 @@ export const normalizeGeneratorSettings = settings => {
     }
   }
 }
+
+export const buildGeneratorSettingsDocument = (
+  settings,
+  { updatedAt = null, updatedBy = null } = {}
+) => ({
+  ...normalizeGeneratorSettings(settings),
+  settingsVersion: 3,
+  updatedAt,
+  updatedBy
+})

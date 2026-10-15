@@ -10,12 +10,12 @@
       <div class="preview-bar-stats" aria-label="Liczniki propozycji">
         <div><b>{{ summary.vacancies }}</b><span>Wakaty</span></div>
         <div><b>{{ summary.assigned }}</b><span>Obsadzono</span></div>
-        <div><b>{{ summary.unfilled }}</b><span>Braki</span></div>
+        <div><b>{{ summary.unfilled }}</b><span>Nieobsadzone</span></div>
         <div><b>{{ summary.manual }}</b><span>Ręczne</span></div>
         <div><b>{{ summary.automatic }}</b><span>Automatyczne</span></div>
       </div>
       <nav class="preview-report-actions" aria-label="Raport propozycji">
-        <button type="button" @click="$emit('select', 'unfilled')">Braki</button>
+        <button type="button" @click="$emit('select', 'unfilled')">Nieobsadzone</button>
         <button type="button" @click="$emit('select', 'warnings')">
           Ostrzeżenia <span>({{ warningsLabel }})</span>
         </button>

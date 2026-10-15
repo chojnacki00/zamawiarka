@@ -23,6 +23,9 @@ const DEFAULT_MAX_NODES = 25000
 const DEFAULT_BEAM_WIDTH = 128
 const DEFAULT_NODES_PER_VACANCY = 64
 const MINIMUM_OPTIMIZATION_NODES = 1024
+const MINIMUM_LOCAL_OPTIMIZATION_EVALUATIONS = 512
+const LOCAL_OPTIMIZATION_EVALUATIONS_PER_ASSIGNMENT = 32
+const MAXIMUM_LOCAL_OPTIMIZATION_EVALUATIONS = 8192
 const PROFILE_BALANCE_RULES = new Set([
   'targetHours',
   'maximumDailyHours',
@@ -163,12 +166,17 @@ const getEmployeeCompetency = (employee, positionId) => Number(
   ))?.competencyStars || 0
 )
 
+const usesCompetencyPreference = input => (
+  input.generatorSettings.competenceStars.enabled === true
+)
+
 const getOpportunityCost = ({
   candidate,
   vacancy,
   remainingVacancies,
   initialEligibleByVacancy,
-  employeesById
+  employeesById,
+  preferCompetencies
 }) => {
   const employee = employeesById.get(candidate.employeeId)
   if (!employee) return 0
@@ -183,7 +191,8 @@ const getOpportunityCost = ({
     if (stars < 1) return sum
     const alternatives = (initialEligibleByVacancy.get(shiftKey(other)) || [])
       .filter(employeeId => employeeId !== candidate.employeeId).length
-    return sum + stars / Math.max(1, alternatives)
+    const qualificationWeight = preferCompetencies ? stars : 1
+    return sum + qualificationWeight / Math.max(1, alternatives)
   }, 0))
 }
 
@@ -318,8 +327,9 @@ const buildEmployeeSummaries = input => {
         targetHours: target?.applies
           ? { amount: Number(target.amount), unit: target.unit }
           : null,
-        targetMode: input.generatorSettings.profileRules
-          ?.targetHours?.mode || 'off',
+        targetMode: input.generatorSettings.useEmploymentProfiles === true
+          ? input.generatorSettings.profileRules?.targetHours?.mode || 'off'
+          : 'off',
         targetDeviationHours: target?.applies && targetPeriods.length > 0
           ? roundHours(targetPeriods.reduce(
               (sum, item) => sum + item.deviationHours,
@@ -334,7 +344,10 @@ const buildEmployeeSummaries = input => {
 }
 
 const getTargetDeviation = input => {
-  if (input.generatorSettings.profileRules?.targetHours?.mode === 'off') {
+  if (
+    input.generatorSettings.useEmploymentProfiles !== true ||
+    input.generatorSettings.profileRules?.targetHours?.mode === 'off'
+  ) {
     return 0
   }
   return roundHours(buildEmployeeSummaries(input).reduce(
@@ -384,12 +397,12 @@ const stateTieKey = state => [
 
 const compareStates = (first, second) => (
   second.filledCount - first.filledCount ||
-  first.reserveAssignments - second.reserveAssignments ||
   first.preferencePenalty - second.preferencePenalty ||
+  first.targetDeviation - second.targetDeviation ||
+  first.reserveAssignments - second.reserveAssignments ||
+  first.profilePenalty - second.profilePenalty ||
   first.scarcityPenalty - second.scarcityPenalty ||
   second.competencyTotal - first.competencyTotal ||
-  first.targetDeviation - second.targetDeviation ||
-  first.profilePenalty - second.profilePenalty ||
   first.workloadPenalty - second.workloadPenalty ||
   compareText(stateTieKey(first), stateTieKey(second))
 )
@@ -399,13 +412,13 @@ const compareStates = (first, second) => (
 // propozycji najpierw porównujemy ich faktyczny wynik.
 const compareCompletedStates = (first, second) => (
   second.filledCount - first.filledCount ||
-  first.reserveAssignments - second.reserveAssignments ||
   first.preferencePenalty - second.preferencePenalty ||
-  second.competencyTotal - first.competencyTotal ||
   first.targetDeviation - second.targetDeviation ||
+  first.reserveAssignments - second.reserveAssignments ||
   first.profilePenalty - second.profilePenalty ||
-  first.workloadPenalty - second.workloadPenalty ||
   first.scarcityPenalty - second.scarcityPenalty ||
+  second.competencyTotal - first.competencyTotal ||
+  first.workloadPenalty - second.workloadPenalty ||
   compareText(stateTieKey(first), stateTieKey(second))
 )
 
@@ -429,7 +442,9 @@ const makeUnfilled = ({ reference, evaluation, reasonCode }) => ({
 const getIncompleteTargetLimitations = input => input.employees.flatMap(
   employee => {
     const target = employee.effectiveEmploymentRules?.targetHours
-    if (!target?.applies || input.generatorSettings.profileRules
+    if (
+      input.generatorSettings.useEmploymentProfiles !== true ||
+      !target?.applies || input.generatorSettings.profileRules
       ?.targetHours?.mode === 'off') return []
     const boundaries = getTargetBoundaries(input, employee)
     if (boundaries.length > 0 && boundaries.some(item => (
@@ -497,6 +512,7 @@ const buildAssignedState = ({
   employeesById
 }) => {
   const warningMetrics = getWarningMetrics(candidate.warnings)
+  const preferCompetencies = usesCompetencyPreference(baseInput)
   const assignment = createAssignment({ candidate, reference })
   const assignments = [...state.assignments, assignment]
   const childInput = inputForState(baseInput, { ...state, assignments })
@@ -512,7 +528,7 @@ const buildAssignedState = ({
     assignments,
     filledCount: state.filledCount + 1,
     reserveAssignments: state.reserveAssignments + (
-      candidate.competencyStars === 1 ? 1 : 0
+      preferCompetencies && candidate.competencyStars === 1 ? 1 : 0
     ),
     preferencePenalty: state.preferencePenalty +
       warningMetrics.preferencePenalty,
@@ -522,9 +538,12 @@ const buildAssignedState = ({
       vacancy: reference,
       remainingVacancies,
       initialEligibleByVacancy,
-      employeesById
+      employeesById,
+      preferCompetencies
     }),
-    competencyTotal: state.competencyTotal + candidate.competencyStars,
+    competencyTotal: state.competencyTotal + (
+      preferCompetencies ? candidate.competencyStars : 0
+    ),
     targetDeviation: getTargetDeviation(childInput),
     workloadHours,
     workloadPenalty: roundHours(
@@ -605,6 +624,7 @@ const buildCompletedStateMetrics = ({
   unfilled,
   scarcityPenalty
 }) => {
+  const preferCompetencies = usesCompetencyPreference(baseInput)
   const warningMetrics = assignments.reduce((sum, assignment) => {
     const current = getWarningMetrics(assignment.warnings)
     return {
@@ -625,13 +645,15 @@ const buildCompletedStateMetrics = ({
     unfilled,
     filledCount: assignments.length,
     reserveAssignments: assignments.filter(item => (
-      item.competencyStars === 1
+      preferCompetencies && item.competencyStars === 1
     )).length,
     preferencePenalty: warningMetrics.preferencePenalty,
     profilePenalty: warningMetrics.profilePenalty,
     scarcityPenalty,
     competencyTotal: assignments.reduce(
-      (sum, item) => sum + Number(item.competencyStars || 0),
+      (sum, item) => sum + (
+        preferCompetencies ? Number(item.competencyStars || 0) : 0
+      ),
       0
     ),
     targetDeviation: getTargetDeviation(finalInput),
@@ -684,21 +706,86 @@ const evaluateRoleSwap = ({ baseInput, state, first, second }) => {
   })
 }
 
-const improveCompletedRoleSwaps = ({
-  baseInput,
-  initialState,
-  employeesById
-}) => {
-  if (initialState.unfilled.length === 0) {
-    return { state: initialState, improvements: 0 }
-  }
-  let state = initialState
-  let improvements = 0
-  let improved = true
+const evaluateReassignment = ({ baseInput, state, assignment, candidate }) => {
+  const otherAssignments = state.assignments.filter(item => (
+    shiftKey(item) !== shiftKey(assignment)
+  ))
+  const replacement = createAssignment({
+    candidate,
+    reference: assignment
+  })
+  return buildCompletedStateMetrics({
+    baseInput,
+    assignments: [...otherAssignments, replacement].sort(compareReferences),
+    unfilled: state.unfilled,
+    scarcityPenalty: state.scarcityPenalty
+  })
+}
 
-  while (improved) {
+const improveCompletedAssignments = ({ baseInput, initialState }) => {
+  let state = initialState
+  let assignmentImprovements = 0
+  let roleSwapImprovements = 0
+  let evaluations = 0
+  let limitReached = false
+  let improved = true
+  const evaluationLimit = Math.min(
+    MAXIMUM_LOCAL_OPTIMIZATION_EVALUATIONS,
+    Math.max(
+      MINIMUM_LOCAL_OPTIMIZATION_EVALUATIONS,
+      initialState.assignments.length *
+        LOCAL_OPTIMIZATION_EVALUATIONS_PER_ASSIGNMENT
+    )
+  )
+  const shouldBalanceTargets =
+    baseInput.generatorSettings.useEmploymentProfiles === true &&
+    baseInput.generatorSettings.profileRules?.targetHours?.mode !== 'off' &&
+    baseInput.employees.some(employee => (
+      employee.effectiveEmploymentRules?.targetHours?.applies === true
+    ))
+
+  optimizationLoop: while (improved) {
     improved = false
     const orderedAssignments = [...state.assignments].sort(compareReferences)
+
+    for (const assignment of shouldBalanceTargets ? orderedAssignments : []) {
+      const otherAssignments = state.assignments.filter(item => (
+        shiftKey(item) !== shiftKey(assignment)
+      ))
+      const evaluation = evaluateVacancyCandidatesFromNormalizedInput(
+        inputForState(baseInput, { assignments: otherAssignments }),
+        assignment
+      )
+      const candidates = evaluation.candidates
+        .filter(candidate => (
+          candidate.eligible && candidate.employeeId !== assignment.employeeId
+        ))
+        .sort((first, second) => compareText(
+          first.employeeId,
+          second.employeeId
+        ))
+
+      for (const candidate of candidates) {
+        if (evaluations >= evaluationLimit) {
+          limitReached = true
+          break optimizationLoop
+        }
+        evaluations += 1
+        const candidateState = evaluateReassignment({
+          baseInput,
+          state,
+          assignment,
+          candidate
+        })
+        if (compareCompletedStates(candidateState, state) < 0) {
+          state = candidateState
+          assignmentImprovements += 1
+          improved = true
+          continue optimizationLoop
+        }
+      }
+    }
+
     for (let firstIndex = 0; firstIndex < orderedAssignments.length; firstIndex += 1) {
       const first = orderedAssignments[firstIndex]
       for (
@@ -716,14 +803,11 @@ const improveCompletedRoleSwaps = ({
             getShiftInterval(second)
           )
         ) continue
-        const firstEmployee = employeesById.get(first.employeeId)
-        const secondEmployee = employeesById.get(second.employeeId)
-        const swappedCompetency =
-          getEmployeeCompetency(secondEmployee, first.positionId) +
-          getEmployeeCompetency(firstEmployee, second.positionId)
-        const currentCompetency = Number(first.competencyStars || 0) +
-          Number(second.competencyStars || 0)
-        if (swappedCompetency <= currentCompetency) continue
+        if (evaluations >= evaluationLimit) {
+          limitReached = true
+          break optimizationLoop
+        }
+        evaluations += 1
 
         const candidateState = evaluateRoleSwap({
           baseInput,
@@ -736,16 +820,22 @@ const improveCompletedRoleSwaps = ({
           compareCompletedStates(candidateState, state) < 0
         ) {
           state = candidateState
-          improvements += 1
+          roleSwapImprovements += 1
           improved = true
-          break
+          continue optimizationLoop
         }
       }
-      if (improved) break
     }
   }
 
-  return { state, improvements }
+  return {
+    state,
+    assignmentImprovements,
+    roleSwapImprovements,
+    evaluations,
+    evaluationLimit,
+    limitReached
+  }
 }
 
 export const generateScheduleProposal = rawInput => {
@@ -924,12 +1014,11 @@ export const generateScheduleProposal = rawInput => {
     }))
   }
   completeStates.sort(compareStates)
-  const roleSwapResult = improveCompletedRoleSwaps({
+  const localOptimization = improveCompletedAssignments({
     baseInput,
-    initialState: completeStates[0],
-    employeesById
+    initialState: completeStates[0]
   })
-  const best = roleSwapResult.state
+  const best = localOptimization.state
   const finalInput = inputForState(baseInput, best)
   const resolvedUnfilled = best.unfilled.map(item => {
     const evaluation = evaluateVacancyCandidatesFromNormalizedInput(
@@ -977,7 +1066,16 @@ export const generateScheduleProposal = rawInput => {
   diagnostics.suggestionPenalty = roundHours(
     best.preferencePenalty + best.profilePenalty
   )
-  diagnostics.localRoleSwapImprovements = roleSwapResult.improvements
+  diagnostics.localAssignmentImprovements =
+    localOptimization.assignmentImprovements
+  diagnostics.localRoleSwapImprovements =
+    localOptimization.roleSwapImprovements
+  diagnostics.localOptimizationEvaluations = localOptimization.evaluations
+  diagnostics.localOptimizationEvaluationLimit =
+    localOptimization.evaluationLimit
+  diagnostics.localOptimizationLimitReached = localOptimization.limitReached
+  diagnostics.optimizationLimitReached =
+    diagnostics.searchLimitReached || localOptimization.limitReached
   diagnostics.tieBreakTrace = [{
     filledVacancies: best.filledCount,
     reserveAssignments: best.reserveAssignments,
@@ -1003,7 +1101,7 @@ export const generateScheduleProposal = rawInput => {
     unfilled: clonePlain(resolvedUnfilled).sort(compareReferences),
     warnings: [
       ...clonePlain(contextWarnings),
-      ...(diagnostics.searchLimitReached ? [{
+      ...(diagnostics.optimizationLimitReached ? [{
         code: SOLVER_REASON_CODES.OPTIMIZATION_LIMIT_REACHED,
         rule: 'searchOptimization',
         mode: 'suggestion',

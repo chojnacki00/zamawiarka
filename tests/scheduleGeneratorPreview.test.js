@@ -24,7 +24,8 @@ import {
 } from '../src/utils/scheduleGeneratorWorkerRunner.js'
 import {
   ASSIGNMENT_SOURCES,
-  SHIFT_ORIGINS
+  SHIFT_ORIGINS,
+  getWorkingShiftCounters
 } from '../src/utils/scheduleAssignments.js'
 import { generateScheduleProposal } from '../src/domain/scheduleGenerator/index.js'
 
@@ -36,7 +37,7 @@ const previewTemplate = previewSource
   .split('<template>')[1]
   .split('</template>')[0]
 const previewSections = [
-  { id: 'unfilled', label: 'Braki' },
+  { id: 'unfilled', label: 'Nieobsadzone' },
   { id: 'warnings', label: 'Ostrzeżenia' },
   { id: 'employees', label: 'Godziny pracowników' }
 ]
@@ -439,6 +440,10 @@ test('podzielony wakat ma jeden status częściowy i nie podwaja liczników', ()
   assert.deepEqual(getScheduleDayVacancySummary({ workingShifts }), {
     unfilled: 1, partial: 1, warning: 0, filled: 0
   })
+  assert.equal(
+    getScheduleDayVacancySummary({ workingShifts }).unfilled,
+    getWorkingShiftCounters(workingShifts).unfilledCount
+  )
 })
 
 test('status całej obsadzonej zmiany uwzględnia ostrzeżenie dowolnej części', () => {
@@ -842,11 +847,11 @@ test('pasek podglądu renderuje nieklikalne liczniki i trzy właściwe akcje rap
 
   assert.match(html, /<div><b>44<\/b><span>Wakaty<\/span><\/div>/)
   assert.match(html, /<div><b>43<\/b><span>Obsadzono<\/span><\/div>/)
-  assert.match(html, /<div><b>1<\/b><span>Braki<\/span><\/div>/)
+  assert.match(html, /<div><b>1<\/b><span>Nieobsadzone<\/span><\/div>/)
   assert.match(html, /<div><b>0<\/b><span>Ręczne<\/span><\/div>/)
   assert.match(html, /<div><b>43<\/b><span>Automatyczne<\/span><\/div>/)
   assert.equal((html.match(/<button/g) || []).length, 3)
-  assert.match(html, /<button type="button">Braki<\/button>/)
+  assert.match(html, /<button type="button">Nieobsadzone<\/button>/)
   assert.match(html, /Ostrzeżenia <span>\(2 ostrzeżenia\)<\/span>/)
   assert.match(html, /<button type="button">Godziny pracowników<\/button>/)
   assert.doesNotMatch(html, /Limit wyszukiwania/)
@@ -973,7 +978,7 @@ test('edytor i podgląd używają jednego pełnozakresowego obszaru roboczego', 
   assert.match(view, /Wróć bez zmian/)
   assert.match(view, /previewScrollPosition/)
   assert.match(view, /generatorPreviewModel\.value\?\.workspaceDays \|\| days\.value/)
-  assert.match(preview, /Braki/)
+  assert.match(preview, /Nieobsadzone/)
   assert.match(preview, /Ostrzeżenia/)
   assert.match(preview, /Godziny pracowników/)
 

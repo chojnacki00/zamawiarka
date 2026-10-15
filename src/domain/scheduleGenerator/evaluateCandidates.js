@@ -115,6 +115,40 @@ const getConsecutiveWeekendCount = (workedDates, date, weekday) => {
   return count
 }
 
+const getTargetBoundary = ({ input, employee, date, unit }) => {
+  if (unit === 'week') {
+    const dateFrom = getIsoWeekKey(date)
+    return { dateFrom, dateTo: shiftDateKey(dateFrom, 6) }
+  }
+
+  if (unit === 'month') {
+    const [year, month] = String(date || '').split('-').map(Number)
+    if (!year || !month) return null
+    const nextMonth = month === 12
+      ? `${year + 1}-01-01`
+      : `${year}-${String(month + 1).padStart(2, '0')}-01`
+    return {
+      dateFrom: `${year}-${String(month).padStart(2, '0')}-01`,
+      dateTo: shiftDateKey(nextMonth, -1)
+    }
+  }
+
+  if (unit === 'settlementPeriod') {
+    const descriptor = input.settlementPeriods.find(item => (
+      item.employeeId === employee.id
+    ))
+    const period = descriptor?.periods?.find(item => (
+      date >= item.periodDateFrom && date <= item.periodDateTo
+    ))
+    return period ? {
+      dateFrom: period.periodDateFrom,
+      dateTo: period.periodDateTo
+    } : null
+  }
+
+  return null
+}
+
 const evaluateProfileRules = ({ input, employee, shift, existingShifts }) => {
   const rules = employee.effectiveEmploymentRules
   if (!input.generatorSettings.useEmploymentProfiles || !rules) return []
@@ -156,27 +190,39 @@ const evaluateProfileRules = ({ input, employee, shift, existingShifts }) => {
     })
   }
 
-  if (rules.targetHours?.applies && rules.targetHours.unit === 'week') {
+  if (rules.targetHours?.applies) {
     const tolerance = rules.targetTolerance?.applies
       ? Number(rules.targetTolerance.plusHours) || 0
       : 0
     const upperBound = roundHours(Number(rules.targetHours.amount) + tolerance)
-    if (weekHours > upperBound) {
-      const weekFrom = getIsoWeekKey(shift.date)
-      const weekTo = shiftDateKey(weekFrom, 6)
+    const targetBoundary = getTargetBoundary({
+      input,
+      employee,
+      date: shift.date,
+      unit: rules.targetHours.unit
+    })
+    const targetPeriodHours = targetBoundary
+      ? roundHours(existingShifts
+        .filter(item => (
+          item.date >= targetBoundary.dateFrom &&
+          item.date <= targetBoundary.dateTo
+        ))
+        .reduce((sum, item) => sum + getShiftHours(item), candidateHours))
+      : null
+    if (targetPeriodHours !== null && targetPeriodHours > upperBound) {
       const employeeName = employee.fullNameSnapshot || employee.id
       addProfileFinding({
         input,
         findings,
         rule: 'targetHours',
         code: REASON_CODES.TARGET_HOURS_UPPER_BOUND,
-        message: `${employeeName}: przekroczona górna granica celu tygodniowego w okresie ${formatDateKey(weekFrom)}–${formatDateKey(weekTo)}: ${weekHours} h zamiast ${upperBound} h.`,
+        message: `${employeeName}: przekroczona górna granica celu w okresie ${formatDateKey(targetBoundary.dateFrom)}–${formatDateKey(targetBoundary.dateTo)}: ${targetPeriodHours} h zamiast ${upperBound} h.`,
         details: {
           employeeId: employee.id,
           employeeName,
-          dateFrom: weekFrom,
-          dateTo: weekTo,
-          hours: weekHours,
+          dateFrom: targetBoundary.dateFrom,
+          dateTo: targetBoundary.dateTo,
+          hours: targetPeriodHours,
           limit: upperBound
         }
       })
@@ -322,18 +368,16 @@ const evaluateCandidate = ({ input, employee, shift }) => {
       message: 'Pracownik nie ma kompetencji na tym stanowisku.'
     })
   } else if (
-    input.generatorSettings.competenceStars.enabled &&
     competencyStars < input.generatorSettings.competenceStars
       .minimumAutomaticStars
   ) {
-    addWarning({
-      code: REASON_CODES.LOW_COMPETENCY_RESERVE,
+    addBlocking({
+      code: REASON_CODES.COMPETENCY_BELOW_AUTOMATIC_MINIMUM,
       rule: 'competencyStars',
-      message: `Kompetencja ${competencyStars}★ oznacza kandydata rezerwowego.`,
-      penalty: 20,
+      message: `Kompetencja ${competencyStars}★ jest niższa od minimum ${input.generatorSettings.competenceStars.minimumAutomaticStars}★ dla generatora.`,
       details: {
         stars: competencyStars,
-        preferredMinimum: input.generatorSettings.competenceStars
+        minimumAutomaticStars: input.generatorSettings.competenceStars
           .minimumAutomaticStars
       }
     })
@@ -417,7 +461,10 @@ const evaluateCandidate = ({ input, employee, shift }) => {
 }
 
 export const getGeneratorContinuityWarnings = input => {
-  if (input.history.isContinuous) return []
+  if (
+    input.history.isContinuous ||
+    input.generatorSettings.useEmploymentProfiles !== true
+  ) return []
   const sampleRules = input.employees
     .map(employee => employee.effectiveEmploymentRules)
     .filter(Boolean)

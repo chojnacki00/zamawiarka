@@ -144,6 +144,8 @@ export const buildScheduleGeneratorPreviewInput = ({
 const WARNING_LABELS = {
   [REASON_CODES.AVAILABILITY_PREFERRED_OFF]: 'Pracownik poprosił o wolne.',
   [REASON_CODES.LOW_COMPETENCY_RESERVE]: 'Wybrano pracownika rezerwowego z kompetencją 1★.',
+  [REASON_CODES.COMPETENCY_BELOW_AUTOMATIC_MINIMUM]:
+    'Kompetencja pracownika jest niższa od minimum dla generatora.',
   [REASON_CODES.HISTORY_CONTINUITY_MISSING]: 'Brak ciągłości danych historycznych.',
   [LIMITATION_CODES.TARGET_HOURS_DATA_INCOMPLETE]: 'Brakuje pełnych danych celu godzinowego.',
   [LIMITATION_CODES.SETTLEMENT_PERIOD_RANGE_BEFORE_START]: 'Grafik rozpoczyna się przed początkiem cyklu rozliczeniowego.',
@@ -284,6 +286,8 @@ export const getCandidateFailureMessage = failure => {
       return 'Przydział nie byłby możliwy, ponieważ pracownik jest nieaktywny.'
     case REASON_CODES.POSITION_COMPETENCY_MISSING:
       return 'Nie ma kompetencji na tym stanowisku.'
+    case REASON_CODES.COMPETENCY_BELOW_AUTOMATIC_MINIMUM:
+      return 'Kompetencja jest niższa od minimum dla generatora.'
     case REASON_CODES.AVAILABILITY_UNAVAILABLE:
       return 'Przydział byłby poza zadeklarowaną dyspozycyjnością.'
     case REASON_CODES.AVAILABILITY_OUTSIDE_HOURS:

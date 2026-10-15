@@ -1,6 +1,10 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { readFile } from 'node:fs/promises'
+import {
+  DEFAULT_GENERATOR_SETTINGS,
+  normalizeGeneratorSettings
+} from '../src/utils/scheduleGeneratorSettings.js'
 
 const readSource = path => readFile(
   new URL(path, import.meta.url),
@@ -39,4 +43,36 @@ test('ustawienia jednoznacznie dotyczą wyłącznie generatora automatycznego', 
     generatorRules,
     /Automatyczny generator całkowicie pomija tę zasadę\./
   )
+  assert.doesNotMatch(
+    generatorRules,
+    /v-if="settings\.competenceStars\.enabled" class="generator-stars-threshold"/
+  )
+  assert.match(
+    generatorRules,
+    /Minimum decyduje, kto może otrzymać automatyczny przydział/
+  )
+  assert.match(
+    generatorRules,
+    /nie preferuje większej liczby gwiazdek/
+  )
+})
+
+test('brakujące i nieprawidłowe tryby wracają do domyślnych wartości każdej reguły', () => {
+  const normalized = normalizeGeneratorSettings({
+    profileRules: {
+      maximumDailyHours: { mode: 'nieprawidłowy' },
+      targetHours: { mode: null },
+      breaks: { mode: 'off' }
+    }
+  })
+
+  assert.equal(
+    normalized.profileRules.maximumDailyHours.mode,
+    DEFAULT_GENERATOR_SETTINGS.profileRules.maximumDailyHours.mode
+  )
+  assert.equal(
+    normalized.profileRules.targetHours.mode,
+    DEFAULT_GENERATOR_SETTINGS.profileRules.targetHours.mode
+  )
+  assert.equal(normalized.profileRules.breaks.mode, 'off')
 })

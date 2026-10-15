@@ -22,9 +22,10 @@ W każdym rozdziale oznaczenia są jawne:
 - generator nie dzieli i nie skraca zmian;
 - pracownik może mieć kilka nienakładających się zmian jednego dnia, jeśli
   nie narusza innych ograniczeń;
-- brak stanowiska lub kompetencja `0` wyklucza kandydata;
-- kompetencje mają skalę `1–5`: `1` oznacza rezerwowego, `5` pełną
-  kompetencję;
+- brak stanowiska, kompetencja `0` albo kompetencja poniżej ustawionego
+  `minimumAutomaticStars` wyklucza kandydata z automatycznego przydziału;
+- kompetencje mają skalę `1–5`: przy minimum ustawionym na `1` ten poziom jest
+  dopuszczony jako rezerwowy, a `5` oznacza pełną kompetencję;
 - `preferred_off` jest silną preferencją wolnego, ale nie zakazem;
 - `unavailable` oraz `partial`, które nie obejmuje całej zmiany, wykluczają;
 - ocena dotyczy całego grafiku, a nie kolejnych stanowisk niezależnie;
@@ -296,6 +297,18 @@ rozstrzygnięte `effective` i `effectiveSource`.
 }
 ```
 
+`minimumAutomaticStars` jest niezależnym progiem automatycznego przydziału.
+Pracownik poniżej progu może nadal zostać przypisany ręcznie, ale generator nie
+wybierze go bez względu na wartość `enabled`. Pole `enabled` steruje wyłącznie
+preferowaniem większej liczby gwiazdek wśród pracowników spełniających próg.
+
+Ustawienia generatora, profile zatrudnienia, wymiar pracy, kompetencje,
+stanowiska i dyspozycje są kopiowane do kontekstu planowania podczas tworzenia
+grafiku. Generator istniejącego grafiku korzysta z tego zamrożonego kontekstu,
+a nie z później zmienionych ustawień. Aplikacja nie ma obecnie operacji
+odświeżenia kontekstu istniejącego grafiku. Aby zastosować nowe ustawienia,
+profil lub wymiar pracy, trzeba utworzyć nowy grafik.
+
 ## Obecna ocena ręczna i tabela zasad
 
 | Zasada | Obecne miejsce | Stan obecny / luka |
@@ -524,15 +537,37 @@ stanie.
 Porównanie stanów jest leksykograficzne:
 
 1. większa liczba obsadzonych wakatów;
-2. mniejsza liczba użytych pracowników rezerwowych z kompetencją `1★`;
-3. mniejsza kara za prośby o wolne i pozostałe preferencje;
-4. mniejsze wykorzystanie rzadkiej kompetencji w miejscu, w którym istnieją
-   bezpieczniejsze alternatywy;
-5. większa kompetencja na konkretnym stanowisku;
-6. mniejsze odchylenie od celu godzinowego, ale tylko przy kompletnych danych
+2. mniej przydziałów w dniach z aktywną prośbą o wolne;
+3. mniejsze odchylenie od celów godzinowych całej załogi, ale tylko przy
+   kompletnych danych
    obejmujących całą granicę celu;
-7. mniejsza kara za profilowe sugestie obciążenia i weekendów;
-8. stabilny klucz z daty, ID zmiany i ID pracownika.
+4. przy włączonym preferowaniu kompetencji: mniej dopuszczonych pracowników
+   rezerwowych `1★`;
+5. mniejsza kara za profilowe sugestie obciążenia i weekendów;
+6. mniejsze wykorzystanie rzadkich kwalifikacji w miejscu, w którym istnieją
+   bezpieczniejsze alternatywy;
+7. przy włączonym preferowaniu kompetencji: większa suma gwiazdek;
+8. neutralne rozłożenie obciążenia;
+9. stabilny klucz z daty, ID zmiany i ID pracownika.
+
+`preferred_off` jest stałą preferencją dyspozycyjności, a nie jedną z reguł
+profilu z trybem `hard`/`suggestion`/`off`. Generator może ją naruszyć dopiero,
+gdy wariant respektujący prośbę ma mniejszą obsadę. Sam niedobór względem celu
+godzinowego nie uzasadnia naruszenia prośby. `unavailable` i nieobejmujące
+całej zmiany `partial` pozostają warunkami wykluczającymi.
+
+Odchylenie celu jest sumą kwadratów względnych odchyleń wszystkich pracowników
+z aktywnym celem. Dzięki temu przy niedoborze godzin proporcjonalny podział jest
+lepszy niż pozostawienie jednej osoby z zerem, nawet jeśli zwykła suma
+brakujących godzin byłaby taka sama. Osoby bez aktywnego celu nie otrzymują
+sztucznego celu; po kryteriach aktywnych zasad korzystają z neutralnego
+rozkładu obciążenia.
+
+Po zbudowaniu propozycji solver wykonuje ograniczoną i deterministyczną korektę
+pojedynczych automatycznych przydziałów oraz zamian stanowisk. Korekta działa
+również przy pełnej obsadzie, nie zmienia przydziałów ręcznych i przyjmuje tylko
+warianty zachowujące twarde ograniczenia. Jej limit jest raportowany osobno w
+diagnostyce i nie stanowi deklaracji globalnego optimum.
 
 `engine.maxNodes` i `engine.beamWidth` pozwalają ograniczyć wyszukiwanie.
 Domyślne wartości to odpowiednio 25 000 rozwiniętych stanów i wiązka 128
@@ -557,6 +592,28 @@ celu, solver nie dopowiada brakujących godzin i zwraca ograniczenie
   ostrzeżeniem;
 - wynik istnieje wyłącznie w pamięci; zapis, kontrola rewizji, publikowanie i
   akceptacja propozycji nie należą do tego etapu.
+
+Wyłączenie profili zatrudnienia w ustawieniach generatora wyłącza wszystkie
+profilowe odrzucenia, kary, ostrzeżenia ciągłości, ocenę celów i końcowe
+równoważenie według celów. Nie wyłącza podstawowych warunków: aktywności
+pracownika, posiadania stanowiska, minimum kompetencji, dyspozycyjności,
+nakładania zmian ani ochrony ręcznych przydziałów.
+
+Tryb `off` konkretnej reguły usuwa jej wpływ na dopuszczalność, ocenę i
+ostrzeżenia. Tryb `suggestion` nie odrzuca kandydata, ale zapisuje ostrzeżenie i
+karę uwzględnianą po obsadzie, prośbach o wolne i celu godzinowym. Tryb `hard`
+odrzuca automatyczny przydział również podczas końcowych przeniesień i zamian.
+Twarda górna granica celu działa dla tygodnia, miesiąca i okresu
+rozliczeniowego. Reguła przerw jest wyjątkiem: model zmiany nie zawiera danych o
+rozmieszczeniu przerw, więc generator zgłasza jawne ograniczenie
+`BREAK_PLACEMENT_NOT_AVAILABLE` zamiast udawać jej egzekwowanie.
+
+`individualScheduleSettings` jest kopiowane do snapshotu pracownika, ale nie ma
+obecnie zdefiniowanego kontraktu ani wpływu na generator. Nie należy traktować
+tego pola jako działającego indywidualnego nadpisania bez osobnej decyzji
+produktowej. W obecnym interfejsie nie ma formularza ani nazwanych opcji, które
+zapisywałyby `employee.scheduleSettings`; pole jest jedynie zgodnościowo
+kopiowane, jeżeli wystąpi w dokumencie pracownika.
 
 Silnik nie zwraca Firestore Timestamp ani instrukcji publikacji. Adapter
 zapisu powinien przed zastosowaniem sprawdzić `sourceWorkingRevision`, aby

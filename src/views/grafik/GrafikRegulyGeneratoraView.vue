@@ -103,13 +103,14 @@
           </div>
         </section>
 
-        <section class="generator-stars-card" :class="{ disabled: !settings.competenceStars.enabled }">
+        <section class="generator-stars-card">
           <div class="generator-stars-heading">
             <div>
               <h2>Siła kompetencji — gwiazdki</h2>
               <p>
-                Gwiazdki określają, jak chętnie generator powinien wybierać
-                pracownika na dane stanowisko.
+                Minimum decyduje, kto może otrzymać automatyczny przydział.
+                Preferowanie gwiazdek wybiera mocniejsze kompetencje dopiero
+                po uwzględnieniu celów godzinowych.
               </p>
             </div>
             <button
@@ -121,7 +122,7 @@
             </button>
           </div>
 
-          <div v-if="settings.competenceStars.enabled" class="generator-stars-threshold">
+          <div class="generator-stars-threshold">
             <div>
               <strong>Minimum dla generatora</strong>
               <span>Pracownicy poniżej progu pozostają dostępni tylko ręcznie.</span>
@@ -238,7 +239,7 @@ const rules = [
 
 const starsExplanation = computed(() => {
   if (!settings.competenceStars.enabled) {
-    return 'Generator traktuje pracowników mających od 1★ do 5★ jednakowo.'
+    return `Generator nie preferuje większej liczby gwiazdek. Do automatycznego przydziału dopuszcza pracowników od ${settings.competenceStars.minimumAutomaticStars}★.`
   }
 
   const threshold = settings.competenceStars.minimumAutomaticStars
@@ -247,7 +248,7 @@ const starsExplanation = computed(() => {
   }
 
   const manualRange = threshold === 2 ? '1★' : `1–${threshold - 1}★`
-  return `${manualRange}: tylko wybór ręczny managera. ${threshold}–5★: kandydaci generatora; więcej gwiazdek oznacza wyższy priorytet.`
+  return `${manualRange}: tylko wybór ręczny managera. ${threshold}–5★: kandydaci generatora; przy porównywalnej realizacji celów więcej gwiazdek oznacza wyższy priorytet.`
 })
 
 const getSettingsSignature = value => JSON.stringify(value)

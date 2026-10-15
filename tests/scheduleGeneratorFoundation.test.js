@@ -84,7 +84,7 @@ test('odrzuca pracownika bez kompetencji na stanowisku', () => {
   )))
 })
 
-test('1 gwiazdka oznacza rezerwowego, a 5 gwiazdek pełną kompetencję', () => {
+test('minimum dla generatora blokuje niższą kompetencję niezależnie od preferowania gwiazdek', () => {
   const input = createGeneratorInputFixture({
     employees: [
       createGeneratorEmployeeFixture({
@@ -103,19 +103,46 @@ test('1 gwiazdka oznacza rezerwowego, a 5 gwiazdek pełną kompetencję', () => 
       })
     ]
   })
-  const result = evaluateVacancyCandidates(input, {
-    date: '2026-09-07',
-    shiftId: 'shift-1'
-  })
-  const reserve = result.candidates.find(item => item.employeeId === 'reserve')
-  const expert = result.candidates.find(item => item.employeeId === 'expert')
+  for (const enabled of [true, false]) {
+    const variant = structuredClone(input)
+    variant.generatorSettings.competenceStars = {
+      enabled,
+      minimumAutomaticStars: 2
+    }
+    const result = evaluateVacancyCandidates(variant, {
+      date: '2026-09-07',
+      shiftId: 'shift-1'
+    })
+    const reserve = result.candidates.find(item => item.employeeId === 'reserve')
+    const expert = result.candidates.find(item => item.employeeId === 'expert')
 
-  assert.equal(reserve.eligible, true)
-  assert.equal(reserve.status, CANDIDATE_STATUSES.ELIGIBLE_WITH_WARNINGS)
-  assert.ok(reserve.warnings.some(reason => (
-    reason.code === REASON_CODES.LOW_COMPETENCY_RESERVE
-  )))
-  assert.equal(expert.status, CANDIDATE_STATUSES.ELIGIBLE)
+    assert.equal(reserve.eligible, false)
+    assert.equal(reserve.status, CANDIDATE_STATUSES.INELIGIBLE)
+    assert.ok(reserve.reasons.some(reason => (
+      reason.code === REASON_CODES.COMPETENCY_BELOW_AUTOMATIC_MINIMUM
+    )))
+    assert.equal(expert.status, CANDIDATE_STATUSES.ELIGIBLE)
+  }
+})
+
+test('kompetencja 1 gwiazdka pozostaje dostępna po ustawieniu minimum 1', () => {
+  const input = createGeneratorInputFixture({
+    employees: [createGeneratorEmployeeFixture({
+      positionAssignments: [{
+        positionId: 'position-1',
+        competencyStars: 1
+      }]
+    })]
+  })
+
+  for (const enabled of [true, false]) {
+    const variant = structuredClone(input)
+    variant.generatorSettings.competenceStars = {
+      enabled,
+      minimumAutomaticStars: 1
+    }
+    assert.equal(candidateFor(variant).status, CANDIDATE_STATUSES.ELIGIBLE)
+  }
 })
 
 test('nie mogę pracować wyklucza kandydata', () => {

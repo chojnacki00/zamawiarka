@@ -202,7 +202,7 @@ test('tematy są automatycznie odkrywane, a Pomoc znajduje się tylko w menu gł
   const routerSource = await readFile(resolve('src/router.js'), 'utf8')
   const topics = createHelpCatalog(modules)
 
-  assert.equal(topics.length, 8)
+  assert.equal(topics.length, 9)
   assert.match(catalogSource, /import\.meta\.glob\('\.\/topics\/\*\.md'/u)
   assert.match(homeSource, /navigateWithEffect\('\/pomoc'\)/u)
   assert.doesNotMatch(zamawiarkaSource, /ZamawiarkaPomocView|nowyWidok.*pomoc/u)
@@ -210,7 +210,7 @@ test('tematy są automatycznie odkrywane, a Pomoc znajduje się tylko w menu gł
   assert.match(routerSource, /to\.name === 'PomocArtykul'/u)
 })
 
-test('pomoc łączy eksport PDF i opisuje przygotowanie do utworzenia grafiku', async () => {
+test('pomoc opisuje tworzenie, uzupełnianie i publikowanie grafiku zgodnie z interfejsem', async () => {
   const topicsDirectory = resolve('src/help/topics')
   const files = (await readdir(topicsDirectory)).filter(file => file.endsWith('.md'))
   const modules = Object.fromEntries(await Promise.all(files.map(async file => [
@@ -220,6 +220,9 @@ test('pomoc łączy eksport PDF i opisuje przygotowanie do utworzenia grafiku', 
   const topics = createHelpCatalog(modules)
   const pdfTopic = topics.find(topic => topic.id === 'eksport-grafiku-pdf')
   const creationTopic = topics.find(topic => topic.id === 'tworzenie-grafiku')
+  const fillingTopic = topics.find(
+    topic => topic.id === 'uzupelnianie-i-publikowanie-grafiku'
+  )
 
   assert.equal(pdfTopic?.title, 'Zapisywanie i drukowanie grafiku PDF')
   assert.deepEqual(pdfTopic?.access, ['can_manage_schedule'])
@@ -237,8 +240,33 @@ test('pomoc łączy eksport PDF i opisuje przygotowanie do utworzenia grafiku', 
   assert.deepEqual(creationTopic?.access, ['can_manage_schedule'])
   assert.match(creationTopic?.body || '', /\*\*Grafik → Grafiki\*\*/u)
   assert.match(creationTopic?.body || '', /\*\*Wstrzymaj\*\*/u)
-  assert.match(creationTopic?.body || '', /jednym lub kilkoma okresami dyspozycji/u)
+  assert.match(creationTopic?.body || '', /termin przyjmowania dyspozycji upłynie/u)
+  assert.match(
+    creationTopic?.body || '',
+    /jednym lub kilkoma przygotowanymi okresami dyspozycji/u
+  )
   assert.match(creationTopic?.body || '', /ilu pracowników, na jakich stanowiskach i w jakich godzinach/u)
+  assert.match(creationTopic?.body || '', /\*\*Przygotuj dane generatora\*\*/u)
+  assert.match(creationTopic?.body || '', /\*\*Utwórz grafik\*\*/u)
+  assert.match(
+    creationTopic?.body || '',
+    /\/pomoc\/uzupelnianie-i-publikowanie-grafiku/u
+  )
+
+  assert.equal(fillingTopic?.title, 'Uzupełnianie i publikowanie grafiku')
+  assert.deepEqual(fillingTopic?.access, ['can_manage_schedule'])
+  assert.match(fillingTopic?.body || '', /ocenę kompetencji od 1 do 5 gwiazdek/u)
+  assert.match(fillingTopic?.body || '', /zielony oznacza „Mogę”/u)
+  assert.match(fillingTopic?.body || '', /podzielić na 2, 3 lub 4 części/u)
+  assert.match(fillingTopic?.body || '', /Wcześniejsze przypisania automatyczne zostaną przeliczone/u)
+  assert.match(fillingTopic?.body || '', /\*\*Zastosuj propozycję\*\*/u)
+  assert.match(fillingTopic?.body || '', /\*\*Publikacja do\*\*/u)
+  assert.match(fillingTopic?.body || '', /\*\*Rozszerz publikację\*\*/u)
+  assert.match(fillingTopic?.body || '', /\/pomoc\/eksport-grafiku-pdf/u)
+  assert.equal(
+    searchHelpTopics(topics, 'podziel zmianę')[0]?.topic.id,
+    'uzupelnianie-i-publikowanie-grafiku'
+  )
 })
 
 test('temat ustawień Zamawiarki opisuje słowniki i wymaga zarządzania towarami', async () => {

@@ -5,6 +5,7 @@ import { db } from '../firebase.js'
 import { useAuthorizationStore } from './authorizationStore.js'
 import { isRestaurantContextCurrent } from '../utils/restaurantDataContext.js'
 import {
+  buildGeneratorSettingsDocument,
   DEFAULT_GENERATOR_SETTINGS,
   normalizeGeneratorSettings
 } from '../utils/scheduleGeneratorSettings.js'
@@ -97,14 +98,18 @@ export const useScheduleGeneratorSettingsStore = defineStore('scheduleGeneratorS
         const auth = getAuth()
         const normalizedSettings = normalizeGeneratorSettings(nextSettings)
 
+        const settingsDocument = buildGeneratorSettingsDocument(
+          nextSettings,
+          {
+            updatedAt: serverTimestamp(),
+            updatedBy: authorizationStore.employeeId ||
+              auth.currentUser?.uid || null
+          }
+        )
+
         await setDoc(
           doc(db, 'users', restaurantId, 'grafik_ustawienia', 'generator'),
-          {
-            ...normalizedSettings,
-            settingsVersion: 3,
-            updatedAt: serverTimestamp(),
-            updatedBy: authorizationStore.employeeId || auth.currentUser?.uid || null
-          }
+          settingsDocument
         )
 
         if (!isRestaurantContextCurrent(

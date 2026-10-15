@@ -95,7 +95,7 @@ const props = defineProps({
 defineEmits(['close', 'select'])
 
 const sections = [
-  { id: 'unfilled', label: 'Braki' },
+  { id: 'unfilled', label: 'Nieobsadzone' },
   { id: 'warnings', label: 'Ostrzeżenia' },
   { id: 'employees', label: 'Godziny pracowników' }
 ]
