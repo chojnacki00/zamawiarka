@@ -26,7 +26,8 @@ import {
   isPeriodEffectivelyOpen
 } from '../utils/scheduleCreationValidation.js'
 import {
-  applyAvailabilityPeriodDeletion
+  applyAvailabilityPeriodDeletion,
+  buildAvailabilityEntryCleanup
 } from '../utils/scheduleAvailability.js'
 import {
   INITIAL_PERIOD_REVISION,
@@ -43,10 +44,14 @@ import {
 import {
   sortAvailabilityPeriodsForList
 } from '../utils/scheduleAvailabilityPeriodOrder.js'
+import {
+  evaluatePeriodOpeningCoverageShortages
+} from '../utils/scheduleAvailabilityCoverage.js'
 
 export const AVAILABILITY_PERIOD_ERROR_CODES = Object.freeze({
   SCHEDULE_CONFLICT: 'availability-period/schedule-conflict',
-  PERIOD_CONFLICT: 'availability-period/period-conflict'
+  PERIOD_CONFLICT: 'availability-period/period-conflict',
+  COVERAGE_WARNING: 'availability-period/coverage-warning'
 })
 
 export const useScheduleAvailabilityPeriodsStore = defineStore(
@@ -1035,8 +1040,7 @@ export const useScheduleAvailabilityPeriodsStore = defineStore(
       dateFrom,
       dateTo,
       clearEmployeeEntries = false,
-      clearManagerEntries = false,
-      clearDemandModels = false
+      clearManagerEntries = false
     }) => {
       useAuthorizationStore().requirePermission('can_manage_schedule')
       const restaurantId = await getRestaurantId()
@@ -1055,8 +1059,7 @@ export const useScheduleAvailabilityPeriodsStore = defineStore(
 
       if (
         !clearEmployeeEntries &&
-        !clearManagerEntries &&
-        !clearDemandModels
+        !clearManagerEntries
       ) {
         throw new Error(
           'Zaznacz przynajmniej jeden rodzaj danych do usunięcia.'
@@ -1115,17 +1118,9 @@ export const useScheduleAvailabilityPeriodsStore = defineStore(
           )
         }
 
-        const [
-          availabilityEntriesSnapshot,
-          availabilityDaysSnapshot
-        ] = await Promise.all([
-          clearEmployeeEntries || clearManagerEntries
-            ? getRangeSnapshot('grafik_dyspozycyjnosc')
-            : Promise.resolve(null),
-          clearDemandModels
-            ? getRangeSnapshot('dyspozycje_dni')
-            : Promise.resolve(null)
-        ])
+        const availabilityEntriesSnapshot = await getRangeSnapshot(
+          'grafik_dyspozycyjnosc'
+        )
 
         const operations = []
         const changedAvailabilityDates = new Set()
@@ -1135,70 +1130,20 @@ export const useScheduleAvailabilityPeriodsStore = defineStore(
           availabilityEntriesSnapshot.docs.forEach(
             documentSnapshot => {
               const data = documentSnapshot.data()
-              const employeeEntry = data.employeeEntry || null
-              const managerEntry = data.managerEntry || null
+              const cleanupOperation = buildAvailabilityEntryCleanup({
+                entry: data,
+                clearEmployeeEntries,
+                clearManagerEntries,
+                deletedField: deleteField(),
+                updatedAt: serverTimestamp()
+              })
 
-              if (
-                clearEmployeeEntries &&
-                clearManagerEntries
-              ) {
-                operations.push({
-                  type: 'delete',
-                  ref: documentSnapshot.ref
-                })
-              } else if (clearEmployeeEntries) {
-                if (!employeeEntry) {
-                  return
-                }
+              if (!cleanupOperation) return
 
-                if (!managerEntry) {
-                  operations.push({
-                    type: 'delete',
-                    ref: documentSnapshot.ref
-                  })
-                } else {
-                  operations.push({
-                    type: 'update',
-                    ref: documentSnapshot.ref,
-                    data: {
-                      periodId: managerEntry.periodId || null,
-                      type: managerEntry.type,
-                      timeFrom: managerEntry.timeFrom ?? null,
-                      timeTo: managerEntry.timeTo ?? null,
-                      note: managerEntry.note || '',
-                      effectiveSource: 'manager',
-                      employeeEntry: deleteField(),
-                      updatedAt: serverTimestamp()
-                    }
-                  })
-                }
-              } else if (clearManagerEntries) {
-                if (!managerEntry) {
-                  return
-                }
-
-                if (!employeeEntry) {
-                  operations.push({
-                    type: 'delete',
-                    ref: documentSnapshot.ref
-                  })
-                } else {
-                  operations.push({
-                    type: 'update',
-                    ref: documentSnapshot.ref,
-                    data: {
-                      periodId: employeeEntry.periodId || null,
-                      type: employeeEntry.type,
-                      timeFrom: employeeEntry.timeFrom ?? null,
-                      timeTo: employeeEntry.timeTo ?? null,
-                      note: employeeEntry.note || '',
-                      effectiveSource: 'employee',
-                      managerEntry: deleteField(),
-                      updatedAt: serverTimestamp()
-                    }
-                  })
-                }
-              }
+              operations.push({
+                ...cleanupOperation,
+                ref: documentSnapshot.ref
+              })
 
               changedEntriesCount += 1
 
@@ -1228,43 +1173,10 @@ export const useScheduleAvailabilityPeriodsStore = defineStore(
           })
         })
 
-        let clearedModelsCount = 0
-
-        if (availabilityDaysSnapshot) {
-          availabilityDaysSnapshot.docs.forEach(
-            documentSnapshot => {
-              const data = documentSnapshot.data()
-
-              if (!data.demandModelId) {
-                return
-              }
-
-              operations.push({
-                type: 'update',
-                ref: documentSnapshot.ref,
-                data: {
-                  demandModelId: null,
-                  demandModelNameSnapshot: deleteField(),
-                  demandModelVersionSnapshot: deleteField(),
-                  demandModelSnapshotSchemaVersion: deleteField(),
-                  demandModelSnapshot: deleteField(),
-                  periodId: null,
-                  periodRevision: deleteField(),
-                  sourcePeriodId: null,
-                  updatedAt: serverTimestamp()
-                }
-              })
-
-              clearedModelsCount += 1
-            }
-          )
-        }
-
         await commitCleanupOperations(operations)
 
         return {
-          entriesCount: changedEntriesCount,
-          modelsCount: clearedModelsCount
+          entriesCount: changedEntriesCount
         }
       } catch (error) {
         console.error(
@@ -1283,7 +1195,8 @@ export const useScheduleAvailabilityPeriodsStore = defineStore(
 
     const openPeriod = async (
       periodId,
-      editorData
+      editorData,
+      { confirmCoverageShortage = false } = {}
     ) => {
       useAuthorizationStore().requirePermission('can_manage_schedule')
       const restaurantId = await getRestaurantId()
@@ -1375,7 +1288,12 @@ export const useScheduleAvailabilityPeriodsStore = defineStore(
           periodId
         )
 
-        const [demandModelSnapshot, positionsSnapshot] = await Promise.all([
+        const [
+          demandModelSnapshot,
+          positionsSnapshot,
+          employeesSnapshot,
+          availabilitySnapshot
+        ] = await Promise.all([
           getDoc(doc(
             db,
             'users',
@@ -1383,7 +1301,18 @@ export const useScheduleAvailabilityPeriodsStore = defineStore(
             'scheduleDemandModels',
             period.demandModelId
           )),
-          getDocs(collection(db, 'users', restaurantId, 'positions'))
+          getDocs(collection(db, 'users', restaurantId, 'positions')),
+          getDocs(collection(db, 'users', restaurantId, 'employees')),
+          getDocs(query(
+            collection(
+              db,
+              'users',
+              restaurantId,
+              'grafik_dyspozycyjnosc'
+            ),
+            where('date', '>=', period.dateFrom),
+            where('date', '<=', period.dateTo)
+          ))
         ])
 
         if (!demandModelSnapshot.exists()) {
@@ -1405,6 +1334,30 @@ export const useScheduleAvailabilityPeriodsStore = defineStore(
           })),
           periodRevision
         })
+
+        const coverageShortages = evaluatePeriodOpeningCoverageShortages({
+          period,
+          openedDaySnapshots,
+          employees: employeesSnapshot.docs.map(snapshot => ({
+            id: snapshot.id,
+            ...snapshot.data()
+          })),
+          availabilityEntries: availabilitySnapshot.docs.map(
+            snapshot => ({
+              id: snapshot.id,
+              ...snapshot.data()
+            })
+          )
+        })
+
+        if (coverageShortages.length && !confirmCoverageShortage) {
+          const error = new Error(
+            'Zapisane dyspozycje nie zapewniają pełnej obsady dla wybranego modelu.'
+          )
+          error.code = AVAILABILITY_PERIOD_ERROR_CODES.COVERAGE_WARNING
+          error.shortages = coverageShortages
+          throw error
+        }
 
         const batch = writeBatch(db)
         const notificationOpenSequence = 1

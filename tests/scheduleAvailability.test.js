@@ -2,7 +2,9 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import {
   applyAvailabilityPeriodDeletion,
+  buildAvailabilityEntryCleanup,
   buildAvailabilityPeriodDeletePlan,
+  buildEmployeeAvailabilityWrite,
   buildManagerAvailabilityWrite,
   canEditAvailabilityDate,
   findAvailabilityPeriodForDate,
@@ -68,6 +70,98 @@ test('wpis managera korzysta z tego samego ID i zachowuje wpis pracownika', () =
   assert.equal(write.data.managerEntry.timeFrom, '10:00')
   assert.equal(write.data.managerEntry.timeTo, '16:00')
   assert.strictEqual(write.data.employeeEntry, employeeEntry)
+})
+
+test('wpis pracownika zachowuje nadrzędną dyspozycję managera', () => {
+  const managerEntry = {
+    periodId: 'old-period',
+    type: 'unavailable',
+    enteredByName: 'Manager'
+  }
+  const write = buildEmployeeAvailabilityWrite({
+    employeeId: 'employee-1',
+    dateKey: '2027-01-15',
+    periodId: 'new-period',
+    type: 'full',
+    editorName: 'Pracownik',
+    enteredAt: 'timestamp-testowy',
+    managerEntry
+  })
+
+  assert.equal(write.action, 'set')
+  assert.equal(write.data.effectiveSource, 'manager')
+  assert.equal(write.data.type, 'unavailable')
+  assert.equal(write.data.employeeEntry.type, 'full')
+  assert.equal(write.data.employeeEntry.periodId, 'new-period')
+  assert.strictEqual(write.data.managerEntry, managerEntry)
+})
+
+test('pełna dyspozycja bez notatki usuwa własny zapis pracownika', () => {
+  const write = buildEmployeeAvailabilityWrite({
+    employeeId: 'employee-1',
+    dateKey: '2027-01-15',
+    periodId: 'new-period',
+    type: 'full',
+    editorName: 'Pracownik',
+    enteredAt: 'timestamp-testowy'
+  })
+
+  assert.deepEqual(write, {
+    documentId: 'employee-1_2027-01-15',
+    action: 'delete',
+    data: null
+  })
+})
+
+test('czyszczenie jednej warstwy przywraca drugą jako obowiązującą', () => {
+  const deletedField = Symbol('deleted-field')
+  const employeeEntry = {
+    periodId: 'period-employee',
+    type: 'partial',
+    timeFrom: '10:00',
+    timeTo: '18:00',
+    note: 'wpis pracownika'
+  }
+  const managerEntry = {
+    periodId: 'period-manager',
+    type: 'unavailable',
+    note: 'poprawka managera'
+  }
+  const entry = { employeeEntry, managerEntry }
+
+  const withoutEmployee = buildAvailabilityEntryCleanup({
+    entry,
+    clearEmployeeEntries: true,
+    deletedField,
+    updatedAt: 'timestamp-testowy'
+  })
+  assert.equal(withoutEmployee.type, 'update')
+  assert.equal(withoutEmployee.data.effectiveSource, 'manager')
+  assert.equal(withoutEmployee.data.type, 'unavailable')
+  assert.strictEqual(withoutEmployee.data.employeeEntry, deletedField)
+
+  const withoutManager = buildAvailabilityEntryCleanup({
+    entry,
+    clearManagerEntries: true,
+    deletedField,
+    updatedAt: 'timestamp-testowy'
+  })
+  assert.equal(withoutManager.type, 'update')
+  assert.equal(withoutManager.data.effectiveSource, 'employee')
+  assert.equal(withoutManager.data.type, 'partial')
+  assert.equal(withoutManager.data.timeFrom, '10:00')
+  assert.strictEqual(withoutManager.data.managerEntry, deletedField)
+})
+
+test('czyszczenie obu warstw usuwa dokument dyspozycji', () => {
+  assert.deepEqual(buildAvailabilityEntryCleanup({
+    entry: {
+      employeeEntry: { type: 'full' },
+      managerEntry: { type: 'unavailable' }
+    },
+    clearEmployeeEntries: true,
+    clearManagerEntries: true
+  }), { type: 'delete' })
 })
 
 test('usunięcie pustego okresu usuwa wyłącznie okres', () => {

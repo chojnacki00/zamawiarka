@@ -75,6 +75,132 @@ export const buildManagerAvailabilityWrite = ({
   return { documentId, data }
 }
 
+export const buildEmployeeAvailabilityWrite = ({
+  employeeId,
+  dateKey,
+  periodId = null,
+  type,
+  timeFrom = null,
+  timeTo = null,
+  note = '',
+  editorName = '',
+  enteredAt,
+  managerEntry = null
+}) => {
+  const documentId = getAvailabilityDocumentId(employeeId, dateKey)
+
+  if (!documentId || !hasValue(type)) {
+    return null
+  }
+
+  const employeeEntry = {
+    periodId: periodId || null,
+    type,
+    timeFrom: type === 'partial' ? timeFrom : null,
+    timeTo: type === 'partial' ? timeTo : null,
+    note: String(note || '').trim(),
+    enteredById: employeeId,
+    enteredByName: editorName,
+    enteredAt
+  }
+
+  if (managerEntry) {
+    return {
+      documentId,
+      action: 'set',
+      data: {
+        employeeId,
+        date: dateKey,
+        periodId: periodId || null,
+        type: managerEntry.type,
+        timeFrom: managerEntry.timeFrom ?? null,
+        timeTo: managerEntry.timeTo ?? null,
+        note: managerEntry.note || '',
+        effectiveSource: 'manager',
+        employeeEntry,
+        managerEntry,
+        updatedAt: enteredAt
+      }
+    }
+  }
+
+  if (employeeEntry.type === 'full' && !employeeEntry.note) {
+    return { documentId, action: 'delete', data: null }
+  }
+
+  return {
+    documentId,
+    action: 'set',
+    data: {
+      employeeId,
+      date: dateKey,
+      periodId: periodId || null,
+      type: employeeEntry.type,
+      timeFrom: employeeEntry.timeFrom,
+      timeTo: employeeEntry.timeTo,
+      note: employeeEntry.note,
+      effectiveSource: 'employee',
+      employeeEntry,
+      updatedAt: enteredAt
+    }
+  }
+}
+
+export const buildAvailabilityEntryCleanup = ({
+  entry,
+  clearEmployeeEntries = false,
+  clearManagerEntries = false,
+  deletedField,
+  updatedAt
+}) => {
+  if (!entry || (!clearEmployeeEntries && !clearManagerEntries)) {
+    return null
+  }
+
+  const employeeEntry = entry.employeeEntry || null
+  const managerEntry = entry.managerEntry || null
+
+  if (clearEmployeeEntries && clearManagerEntries) {
+    return { type: 'delete' }
+  }
+
+  if (clearEmployeeEntries) {
+    if (!employeeEntry) return null
+    if (!managerEntry) return { type: 'delete' }
+
+    return {
+      type: 'update',
+      data: {
+        periodId: managerEntry.periodId || null,
+        type: managerEntry.type,
+        timeFrom: managerEntry.timeFrom ?? null,
+        timeTo: managerEntry.timeTo ?? null,
+        note: managerEntry.note || '',
+        effectiveSource: 'manager',
+        employeeEntry: deletedField,
+        updatedAt
+      }
+    }
+  }
+
+  if (!managerEntry) return null
+  if (!employeeEntry) return { type: 'delete' }
+
+  return {
+    type: 'update',
+    data: {
+      periodId: employeeEntry.periodId || null,
+      type: employeeEntry.type,
+      timeFrom: employeeEntry.timeFrom ?? null,
+      timeTo: employeeEntry.timeTo ?? null,
+      note: employeeEntry.note || '',
+      effectiveSource: 'employee',
+      managerEntry: deletedField,
+      updatedAt
+    }
+  }
+}
+
 export const isDateInAvailabilityPeriod = (
   period,
   dateKey

@@ -2086,9 +2086,34 @@ test('manager grafiku może odczytać dyspozycję wybranego pracownika', async (
     where('date', '==', dateKey)
   )))
   assert.equal(selectedAvailability.size, 1)
+
+  await assertSucceeds(setDoc(doc(
+    db,
+    `users/restaurant-a/grafik_dyspozycyjnosc/employee-2_2026-09-06`
+  ), {
+    employeeId: 'employee-2',
+    date: '2026-09-06',
+    periodId: null,
+    type: 'unavailable',
+    timeFrom: null,
+    timeTo: null,
+    note: '',
+    effectiveSource: 'manager',
+    managerEntry: {
+      periodId: null,
+      type: 'unavailable',
+      timeFrom: null,
+      timeTo: null,
+      note: '',
+      enteredById: 'employee-1',
+      enteredByName: 'Manager',
+      enteredAt: now()
+    },
+    updatedAt: now()
+  }))
 })
 
-test('pracownik zapisuje własną dyspozycję atomowo tylko w otwartym dniu', async () => {
+test('pracownik nie omija backendu bezpośrednim zapisem własnej dyspozycji', async () => {
   const dateKey = '2026-09-20'
   const availabilityId = `employee-1_${dateKey}`
   await seedEmployeeAccess({
@@ -2122,7 +2147,7 @@ test('pracownik zapisuje własną dyspozycję atomowo tylko w otwartym dniu', as
   )
   const writtenAt = now()
 
-  await assertSucceeds(runTransaction(db, async transaction => {
+  await assertFails(runTransaction(db, async transaction => {
     const versionSnapshot = await transaction.get(versionRef)
     transaction.set(availabilityRef, {
       employeeId: 'employee-1',
@@ -2152,9 +2177,146 @@ test('pracownik zapisuje własną dyspozycję atomowo tylko w otwartym dniu', as
     })
   }))
 
-  const saved = await assertSucceeds(getDoc(availabilityRef))
-  assert.equal(saved.data().note, 'Wizyta')
-  assert.equal((await getDoc(versionRef)).data().version, 3)
+  await testEnv.withSecurityRulesDisabled(async adminContext => {
+    const saved = await getDoc(doc(
+      adminContext.firestore(),
+      `users/restaurant-a/grafik_dyspozycyjnosc/${availabilityId}`
+    ))
+    assert.equal(saved.exists(), false)
+  })
+  assert.equal((await getDoc(versionRef)).data().version, 2)
+})
+
+test('reguły kierują ograniczenie i poprawę dyspozycji pracownika przez backend', async () => {
+  const dateKey = '2027-01-04'
+  await seedEmployeeAccess({
+    uid: 'employee-a-auth',
+    employeeId: 'employee-a',
+    profileId: 'profile-a',
+    permissions: { can_view_schedule: true }
+  })
+  await seedEmployeeAccess({
+    uid: 'employee-b-auth',
+    employeeId: 'employee-b',
+    profileId: 'profile-b',
+    permissions: { can_view_schedule: true }
+  })
+  await seed([
+    [`users/restaurant-a/dyspozycje_dni/${dateKey}`, {
+      date: dateKey,
+      availabilityStatus: 'open',
+      availabilityClosesAt: future(),
+      availabilityDisabled: false,
+      sourcePeriodId: 'period-new',
+      demandModelId: 'model-three'
+    }],
+    [`users/restaurant-a/grafik_dyspozycyjnosc_wersje/${dateKey}`, {
+      date: dateKey,
+      version: 1,
+      updatedAt: now()
+    }],
+    [`users/restaurant-a/grafik_dyspozycyjnosc/employee-a_${dateKey}`, {
+      employeeId: 'employee-a',
+      date: dateKey,
+      periodId: 'period-old',
+      type: 'unavailable',
+      timeFrom: null,
+      timeTo: null,
+      note: '',
+      effectiveSource: 'employee',
+      employeeEntry: {
+        periodId: 'period-old',
+        type: 'unavailable',
+        timeFrom: null,
+        timeTo: null,
+        note: '',
+        enteredById: 'employee-a',
+        enteredByName: 'Pracownik A',
+        enteredAt: now()
+      },
+      updatedAt: now()
+    }]
+  ])
+
+  const employeeBDb = context({
+    uid: 'employee-b-auth',
+    email: 'employee-b@example.com'
+  }).firestore()
+  const versionBRef = doc(
+    employeeBDb,
+    `users/restaurant-a/grafik_dyspozycyjnosc_wersje/${dateKey}`
+  )
+  const employeeBRef = doc(
+    employeeBDb,
+    `users/restaurant-a/grafik_dyspozycyjnosc/employee-b_${dateKey}`
+  )
+  const writtenAt = now()
+
+  await assertFails(runTransaction(employeeBDb, async transaction => {
+    const versionSnapshot = await transaction.get(versionBRef)
+    transaction.set(employeeBRef, {
+      employeeId: 'employee-b',
+      date: dateKey,
+      periodId: 'period-new',
+      type: 'unavailable',
+      timeFrom: null,
+      timeTo: null,
+      note: '',
+      effectiveSource: 'employee',
+      employeeEntry: {
+        periodId: 'period-new',
+        type: 'unavailable',
+        timeFrom: null,
+        timeTo: null,
+        note: '',
+        enteredById: 'employee-b',
+        enteredByName: 'Pracownik B',
+        enteredAt: writtenAt
+      },
+      updatedAt: writtenAt
+    })
+    transaction.set(versionBRef, {
+      date: dateKey,
+      version: versionSnapshot.data().version + 1,
+      updatedAt: writtenAt
+    })
+  }))
+
+  const employeeADb = context({
+    uid: 'employee-a-auth',
+    email: 'employee-a@example.com'
+  }).firestore()
+  const versionARef = doc(
+    employeeADb,
+    `users/restaurant-a/grafik_dyspozycyjnosc_wersje/${dateKey}`
+  )
+  const employeeARef = doc(
+    employeeADb,
+    `users/restaurant-a/grafik_dyspozycyjnosc/employee-a_${dateKey}`
+  )
+
+  await assertFails(runTransaction(employeeADb, async transaction => {
+    const versionSnapshot = await transaction.get(versionARef)
+    transaction.delete(employeeARef)
+    transaction.set(versionARef, {
+      date: dateKey,
+      version: versionSnapshot.data().version + 1,
+      updatedAt: now()
+    })
+  }))
+
+  await testEnv.withSecurityRulesDisabled(async adminContext => {
+    assert.equal((await getDoc(doc(
+      adminContext.firestore(),
+      `users/restaurant-a/grafik_dyspozycyjnosc/employee-b_${dateKey}`
+    ))).exists(), false)
+  })
+  await testEnv.withSecurityRulesDisabled(async adminContext => {
+    assert.equal((await getDoc(doc(
+      adminContext.firestore(),
+      `users/restaurant-a/grafik_dyspozycyjnosc/employee-a_${dateKey}`
+    ))).data().type, 'unavailable')
+  })
 })
 
 test('pracownik czyta własną historię, ale nie cudze dyspozycje ani dane managerskie', async () => {

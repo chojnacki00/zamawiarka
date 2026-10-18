@@ -19,6 +19,12 @@ Przed utworzeniem grafiku:
 - zakończ zbieranie dyspozycji dla całego zakresu przyciskiem **Wstrzymaj** albo poczekaj, aż zapisany termin przyjmowania dyspozycji upłynie;
 - sprawdź, czy wybrane daty nie należą już do innego grafiku.
 
+Przy otwieraniu okresu aplikacja sprawdza zapisane wcześniej dyspozycje z
+wybranym modelem. Jeśli nie można zapewnić pełnej obsady, zobaczysz daty,
+stanowiska, godziny i liczbę nieobsadzonych miejsc. Możesz wrócić albo
+świadomie otworzyć okres mimo ostrzeżenia. Zapisane dyspozycje nie są przy
+tym zmieniane.
+
 Daty zajęte przez inny nieusunięty grafik są niedostępne niezależnie od tego, czy ten grafik jest roboczy, częściowo opublikowany czy opublikowany.
 
 Przycisk **Sprawdź zakres** wskaże nieprawidłowe daty, brak okresu dyspozycji, okres, który nie został jeszcze otwarty lub nadal przyjmuje dyspozycje, brak albo niespójność zapisanych danych modelu oraz daty należące już do innego grafiku.

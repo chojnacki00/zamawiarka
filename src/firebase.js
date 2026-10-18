@@ -14,6 +14,10 @@ import {
   persistentLocalCache,
   persistentMultipleTabManager
 } from "firebase/firestore";
+import {
+  connectFunctionsEmulator,
+  getFunctions
+} from "firebase/functions";
 import emulatorConfig from '../firebase-emulators.json' with { type: 'json' };
 import { resolveFirebaseRuntimeConfig } from './utils/firebaseRuntimeConfig.js';
 
@@ -55,6 +59,7 @@ if (useFirebaseTestProject) {
 // Initialize Firebase
 const app = initializeApp(firebaseConfig);
 const auth = getAuth(app);
+const functions = getFunctions(app, 'europe-west1');
 
 if (useFirebaseEmulators) {
   connectAuthEmulator(
@@ -85,12 +90,18 @@ if (useFirebaseEmulators) {
     emulatorConfig.host,
     emulatorConfig.firestorePort
   );
+  connectFunctionsEmulator(
+    functions,
+    emulatorConfig.host,
+    emulatorConfig.functionsPort
+  );
 }
 
 export {
   auth,
   authPersistenceReady,
   db,
+  functions,
   useFirebaseEmulators,
   useFirebaseTestProject
 };

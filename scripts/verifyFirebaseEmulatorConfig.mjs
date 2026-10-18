@@ -24,6 +24,11 @@ assert.equal(
   firebaseConfig.emulators.firestore.port,
   centralConfig.firestorePort
 )
+assert.equal(firebaseConfig.emulators.functions.host, centralConfig.host)
+assert.equal(
+  firebaseConfig.emulators.functions.port,
+  centralConfig.functionsPort
+)
 assert.equal(firebaseConfig.emulators.ui.host, centralConfig.host)
 assert.equal(firebaseConfig.emulators.ui.port, centralConfig.uiPort)
 

@@ -1365,39 +1365,10 @@ service cloud.firestore {
           restaurantId,
           resource.data.employeeId
         );
-        allow create: if (
-          hasActiveMembership(restaurantId) &&
-          ownAvailabilityPayloadIsValid(
-            restaurantId,
-            availabilityId,
-            request.resource.data
-          )
-        ) || canManageSchedule(restaurantId);
-        allow update: if (
-          hasActiveMembership(restaurantId) &&
-          resource.data.employeeId == memberDocument(restaurantId).data.employeeId &&
-          request.resource.data.employeeId == resource.data.employeeId &&
-          (
-            ownAvailabilityPayloadIsValid(
-              restaurantId,
-              availabilityId,
-              request.resource.data
-            ) ||
-            ownAvailabilityManagerEntryIsPreserved(
-              restaurantId,
-              availabilityId,
-              request.resource.data,
-              resource.data
-            )
-          )
-        ) || canManageSchedule(restaurantId);
-        allow delete: if (
-          hasActiveMembership(restaurantId) &&
-          resource.data.employeeId == memberDocument(restaurantId).data.employeeId &&
-          availabilityId == resource.data.employeeId + '_' + resource.data.date &&
-          !resource.data.keys().hasAny(['managerEntry']) &&
-          availabilityDayIsOpen(restaurantId, resource.data.date)
-        ) || canManageSchedule(restaurantId) ||
+        // Zapisy pracownika wykonuje zaufana funkcja backendowa. Klient nie
+        // może ominąć kontroli obsady bezpośrednim zapisem do Firestore.
+        allow create, update: if canManageSchedule(restaurantId);
+        allow delete: if canManageSchedule(restaurantId) ||
           canRemoveDeletedEmployeeAvailability(
             restaurantId,
             resource.data.employeeId
@@ -1406,13 +1377,7 @@ service cloud.firestore {
 
       match /grafik_dyspozycyjnosc_wersje/{dateKey} {
         allow read: if hasActiveMembership(restaurantId);
-        allow create: if (
-          (
-            hasActiveMembership(restaurantId) &&
-            availabilityDayIsOpen(restaurantId, dateKey)
-          ) ||
-          canManageSchedule(restaurantId)
-        ) &&
+        allow create: if canManageSchedule(restaurantId) &&
           request.resource.data.keys().hasOnly([
             'date',
             'version',
@@ -1421,13 +1386,7 @@ service cloud.firestore {
           request.resource.data.date == dateKey &&
           request.resource.data.version == 1 &&
           request.resource.data.updatedAt is timestamp;
-        allow update: if (
-          (
-            hasActiveMembership(restaurantId) &&
-            availabilityDayIsOpen(restaurantId, dateKey)
-          ) ||
-          canManageSchedule(restaurantId)
-        ) &&
+        allow update: if canManageSchedule(restaurantId) &&
           request.resource.data.keys().hasOnly([
             'date',
             'version',

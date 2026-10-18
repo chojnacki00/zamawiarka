@@ -723,6 +723,66 @@
       </div>
     </div>
 
+    <div
+      v-if="periodCoverageWarningModal.visible"
+      class="app-dialog-overlay"
+      @click.self="closePeriodCoverageWarning"
+    >
+      <div class="app-dialog-card availability-coverage-warning-dialog">
+        <div class="app-dialog-icon" aria-hidden="true">
+          ⚠️
+        </div>
+
+        <div class="app-dialog-title">
+          Nieobsadzone po otwarciu okresu
+        </div>
+
+        <div class="app-dialog-message">
+          <p>
+            Przy wybranym modelu i zapisanych dyspozycjach nie można
+            zapewnić pełnej obsady.
+          </p>
+
+          <ul class="availability-coverage-warning-list">
+            <li
+              v-for="shortage in periodCoverageWarningModal.shortages"
+              :key="`${shortage.date}-${shortage.positionId}-${shortage.from}-${shortage.to}`"
+            >
+              <strong>{{ formatDate(shortage.date) }}</strong>
+              — {{ shortage.positionName }},
+              {{ shortage.from }}–{{ shortage.to }}.
+              Nieobsadzone: {{ shortage.missingCount }}.
+            </li>
+          </ul>
+
+          <p>
+            Możesz wrócić i zmienić model albo otworzyć okres mimo tego
+            ostrzeżenia. Zapisane dyspozycje nie zostaną zmienione.
+          </p>
+        </div>
+
+        <div class="app-dialog-actions">
+          <button
+            class="app-dialog-button app-dialog-cancel"
+            type="button"
+            :disabled="periodsStore.isSaving"
+            @click="closePeriodCoverageWarning"
+          >
+            Wróć
+          </button>
+
+          <button
+            class="app-dialog-button app-dialog-ok"
+            type="button"
+            :disabled="periodsStore.isSaving"
+            @click="confirmOpenPeriodWithShortage"
+          >
+            {{ periodsStore.isSaving ? 'Otwieranie...' : 'Otwórz mimo nieobsadzonych' }}
+          </button>
+        </div>
+      </div>
+    </div>
+
 
     <div
       v-if="showDeleteModal"
@@ -935,6 +995,11 @@ const periodDeletionSubmitting = ref(false)
 const scheduleConflictModal = ref({
   visible: false,
   conflicts: []
+})
+
+const periodCoverageWarningModal = ref({
+  visible: false,
+  shortages: []
 })
 
 const showDatePickerModal = ref(false)
@@ -1204,7 +1269,30 @@ const closeScheduleConflictModal = () => {
   }
 }
 
+const closePeriodCoverageWarning = () => {
+  if (periodsStore.isSaving) return
+
+  periodCoverageWarningModal.value = {
+    visible: false,
+    shortages: []
+  }
+}
+
 const handlePeriodOpenError = error => {
+  if (
+    error?.code ===
+    AVAILABILITY_PERIOD_ERROR_CODES.COVERAGE_WARNING
+  ) {
+    periodCoverageWarningModal.value = {
+      visible: true,
+      shortages: Array.isArray(error.shortages)
+        ? error.shortages
+        : []
+    }
+
+    return true
+  }
+
   if (
     error?.code !==
     AVAILABILITY_PERIOD_ERROR_CODES.SCHEDULE_CONFLICT
@@ -1701,7 +1789,9 @@ const confirmBlockedDates = async () => {
 
 
 
-const openCurrentPeriod = async () => {
+const openCurrentPeriod = async (
+  confirmCoverageShortage = false
+) => {
   if (
     !editingPeriodId.value ||
     periodsStore.isSaving
@@ -1786,9 +1876,14 @@ const openCurrentPeriod = async () => {
 
     await periodsStore.openPeriod(
       periodId,
-      currentEditor.value
+      currentEditor.value,
+      {
+        confirmCoverageShortage:
+          confirmCoverageShortage === true
+      }
     )
 
+    closePeriodCoverageWarning()
     closeCreateModal()
   } catch (error) {
     if (handlePeriodOpenError(error)) {
@@ -1799,6 +1894,10 @@ const openCurrentPeriod = async () => {
       error?.message ||
       'Nie udało się otworzyć dyspozycji.'
   }
+}
+
+const confirmOpenPeriodWithShortage = async () => {
+  await openCurrentPeriod(true)
 }
 
 
@@ -2124,5 +2223,24 @@ const reopenCurrentPeriod = async () => {
   background: transparent;
   font: inherit;
   font-weight: 700;
+}
+
+.availability-coverage-warning-dialog {
+  max-height: min(86dvh, 680px);
+}
+
+.availability-coverage-warning-list {
+  max-height: min(34dvh, 250px);
+  margin: 12px 0;
+  padding: 10px 10px 10px 30px;
+  overflow-y: auto;
+  border: 1px solid #fecaca;
+  border-radius: 12px;
+  background: #fff7f7;
+  text-align: left;
+}
+
+.availability-coverage-warning-list li + li {
+  margin-top: 8px;
 }
 </style>

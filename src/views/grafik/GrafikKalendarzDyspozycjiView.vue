@@ -1438,6 +1438,13 @@ import {
   shouldIgnoreScheduleListenerCallback,
   shouldIgnoreScheduleListenerError
 } from '../../utils/scheduleAvailabilityAccess.js'
+import {
+  buildManagerCoverageWarningMessage,
+  evaluateAvailabilityDayCoverage
+} from '../../utils/scheduleAvailabilityCoverage.js'
+import {
+  saveEmployeeAvailability
+} from '../../services/employeeAvailability.js'
 
 const router = useRouter()
 const route = useRoute()
@@ -2011,60 +2018,6 @@ const closeManagerCoverageWarning = () => {
   }
 }
 
-const buildManagerCoverageWarningMessage = (
-  currentCoverage,
-  proposedCoverage,
-  dateKey = ''
-) => {
-  const datePrefix = dateKey
-    ? `Dzień ${formatCompactDateKey(dateKey)}: `
-    : ''
-
-  if (proposedCoverage.status === 'shortage') {
-    const shortageCount =
-      proposedCoverage.shortageCount || 0
-
-    const shortageLabel = shortageCount === 1
-      ? '1 wakat pozostanie nieobsadzony'
-      : (
-          shortageCount % 10 >= 2 &&
-          shortageCount % 10 <= 4 &&
-          (
-            shortageCount % 100 < 12 ||
-            shortageCount % 100 > 14
-          )
-        )
-        ? `${shortageCount} wakaty pozostaną nieobsadzone`
-        : `${shortageCount} wakatów pozostanie nieobsadzonych`
-
-    const affectedPositions =
-      proposedCoverage.affectedPositionNames || []
-
-    const positionsMessage = affectedPositions.length > 0
-      ? ` Problem dotyczy stanowisk: ${affectedPositions.join(', ')}.`
-      : ''
-
-    const warningBeginning =
-      currentCoverage.status === 'shortage'
-        ? 'po zapisaniu dzień nadal będzie miał problem z obsadą. '
-        : 'ta zmiana spowoduje problem z obsadą. '
-
-    return (
-      `${datePrefix}${warningBeginning}` +
-      `${shortageLabel}.${positionsMessage}`
-    )
-  }
-
-  if (proposedCoverage.status === 'preferred') {
-    return (
-      `${datePrefix}po tej zmianie pełna obsada będzie możliwa ` +
-      'tylko z wykorzystaniem pracownika mającego prośbę o wolne.'
-    )
-  }
-
-  return ''
-}
-
 const getManagerCoverageWarning = (
   employee,
   dateKey
@@ -2495,7 +2448,7 @@ const getEmployeeViewManagerCoverageWarning = async (
       buildManagerCoverageWarningMessage(
         currentCoverage,
         proposedCoverage,
-        dateKey
+        formatCompactDateKey(dateKey)
       )
 
     if (warningMessage) {
@@ -3269,7 +3222,44 @@ watch(
   { immediate: true }
 )
 
-const saveAvailability = async (retryCount = 0) => {
+const getEmployeeAvailabilitySaveErrorMessage = error => {
+  const backendCode = error?.details?.code
+  const dates = Array.isArray(error?.details?.dates)
+    ? error.details.dates
+        .filter(dateKey => typeof dateKey === 'string')
+        .map(formatCompactDateKey)
+    : []
+
+  if (backendCode === 'availability-coverage-would-worsen') {
+    const datesMessage = dates.length > 0
+      ? ` Problematyczne daty: ${dates.join(', ')}.`
+      : ''
+
+    return (
+      'Nie możesz zapisać tej dyspozycji, ponieważ pogorszyłaby ' +
+      `możliwość zapewnienia obsady.${datesMessage} Skontaktuj się z managerem.`
+    )
+  }
+
+  if (backendCode === 'availability-day-not-editable') {
+    return 'Co najmniej jeden wybrany dzień nie jest już otwarty do wprowadzania dyspozycji.'
+  }
+
+  if (error?.code === 'functions/permission-denied') {
+    return 'Ta sesja lub urządzenie nie ma już dostępu do zapisu dyspozycji.'
+  }
+
+  if (
+    error?.code === 'functions/unavailable' ||
+    error?.code === 'functions/deadline-exceeded'
+  ) {
+    return 'Nie udało się połączyć z bezpiecznym zapisem dyspozycji. Spróbuj ponownie.'
+  }
+
+  return 'Nie udało się bezpiecznie zapisać dyspozycji. Spróbuj ponownie.'
+}
+
+const saveAvailability = async () => {
   if (isSavingAvailability.value) return
 
   if (isManagerEditingEmployee.value) {
@@ -3325,134 +3315,34 @@ const saveAvailability = async (retryCount = 0) => {
     return
   }
 
-  const employee =
-    selectedAvailabilityEmployee.value ||
-    employeeAuthStore.currentEmployee
-
-  const employeeName =
-    `${employee?.imie || ''} ${employee?.nazwisko || ''}`.trim() ||
-    'Pracownik'
-
   isSavingAvailability.value = true
 
   try {
-    const expectedVersions =
-      await fetchAvailabilityDayVersions(
-        restaurantId,
-        selectedDates
-      )
-
-    const mutations = []
     const managerEditorNames = new Set()
 
     selectedDates.forEach(dateKey => {
-      const availabilityPeriod =
-        getEditablePeriodForDateKey(dateKey)
-
       const currentAvailability =
         availabilityRecords.value[dateKey] || null
 
       const existingManagerEntry =
         currentAvailability?.managerEntry || null
 
-      const employeeEntry = {
-        periodId: availabilityPeriod?.id || null,
-
-        type: selectedAvailabilityType.value,
-
-        timeFrom:
-          selectedAvailabilityType.value === 'partial'
-            ? availabilityTimeFrom.value
-            : null,
-
-        timeTo:
-          selectedAvailabilityType.value === 'partial'
-            ? availabilityTimeTo.value
-            : null,
-
-        note: availabilityNote.value.trim(),
-
-        enteredById: employeeId,
-        enteredByName: employeeName,
-        enteredAt: serverTimestamp()
+      if (existingManagerEntry?.enteredByName) {
+        managerEditorNames.add(
+          existingManagerEntry.enteredByName
+        )
       }
-
-      const availabilityRef = doc(
-        db,
-        'users',
-        restaurantId,
-        'grafik_dyspozycyjnosc',
-      getAvailabilityDocumentId(employeeId, dateKey)
-      )
-
-      if (existingManagerEntry) {
-       if (existingManagerEntry.enteredByName) {
-          managerEditorNames.add(
-            existingManagerEntry.enteredByName
-          )
-        }
-        mutations.push({
-          type: 'set',
-          ref: availabilityRef,
-          data: {
-            employeeId,
-            date: dateKey,
-            periodId: availabilityPeriod?.id || null,
-
-            type: existingManagerEntry.type,
-            timeFrom: existingManagerEntry.timeFrom ?? null,
-            timeTo: existingManagerEntry.timeTo ?? null,
-            note: existingManagerEntry.note || '',
-
-            effectiveSource: 'manager',
-
-            employeeEntry,
-            managerEntry: existingManagerEntry,
-
-            updatedAt: serverTimestamp()
-          }
-        })
-
-        return
-      }
-
-      if (
-        employeeEntry.type === 'full' &&
-        !employeeEntry.note
-      ) {
-        mutations.push({
-          type: 'delete',
-          ref: availabilityRef
-        })
-        return
-      }
-
-      mutations.push({
-        type: 'set',
-        ref: availabilityRef,
-        data: {
-          employeeId,
-          date: dateKey,
-          periodId: availabilityPeriod?.id || null,
-
-          type: employeeEntry.type,
-          timeFrom: employeeEntry.timeFrom,
-          timeTo: employeeEntry.timeTo,
-          note: employeeEntry.note,
-
-          effectiveSource: 'employee',
-          employeeEntry,
-
-          updatedAt: serverTimestamp()
-        }
-      })
     })
 
-    await commitAvailabilityMutations({
+    await saveEmployeeAvailability({
       restaurantId,
-      dateKeys: selectedDates,
-      expectedVersions,
-      mutations
+      entries: selectedDates.map(dateKey => ({
+        date: dateKey,
+        type: selectedAvailabilityType.value,
+        timeFrom: availabilityTimeFrom.value,
+        timeTo: availabilityTimeTo.value,
+        note: availabilityNote.value.trim()
+      }))
     })
 
     await loadAvailability()
@@ -3497,27 +3387,16 @@ const saveAvailability = async (retryCount = 0) => {
       )
     }
   } catch (error) {
-    if (
-      isAvailabilityDayConflict(error) &&
-      retryCount < 1
-    ) {
-      isSavingAvailability.value = false
-
-      await loadAvailability()
-      await saveAvailability(retryCount + 1)
-      return
-    }
-
     console.error(
-      'Błąd zapisu dyspozycyjności:',
-      error
+      'Błąd bezpiecznego zapisu dyspozycyjności:',
+      String(error?.code || 'unknown')
     )
 
     showSaveResultModal(
       'error',
-      isAvailabilityDayConflict(error)
-        ? 'Dane jednego z dni zmieniły się ponownie. Spróbuj zapisać jeszcze raz.'
-        : 'Nie udało się zapisać dyspozycyjności'
+      getEmployeeAvailabilitySaveErrorMessage(error),
+      6000,
+      true
     )
   } finally {
     isSavingAvailability.value = false
@@ -4291,551 +4170,24 @@ const positionFilterOptions = computed(() => [
 ])
 
 
-const demandDayKeys = [
-  'sunday',
-  'monday',
-  'tuesday',
-  'wednesday',
-  'thursday',
-  'friday',
-  'saturday'
-]
-
-const getDemandDayKey = (dateKey) => {
-  if (!dateKey) {
-    return null
-  }
-
-  const [year, month, day] = dateKey
-    .split('-')
-    .map(Number)
-
-  const date = new Date(year, month - 1, day)
-
-  return demandDayKeys[date.getDay()] || null
-}
-
-const getTimeMinutes = (timeValue) => {
-  if (!timeValue) {
-    return null
-  }
-
-  const [hours, minutes] = timeValue
-    .split(':')
-    .map(Number)
-
-  if (
-    !Number.isInteger(hours) ||
-    !Number.isInteger(minutes)
-  ) {
-    return null
-  }
-
-  return hours * 60 + minutes
-}
-
-const getTimeRange = (timeFrom, timeTo) => {
-  const start = getTimeMinutes(timeFrom)
-  let end = getTimeMinutes(timeTo)
-
-  if (start === null || end === null || start === end) {
-    return null
-  }
-
-  if (end < start) {
-    end += 24 * 60
-  }
-
-  return { start, end }
-}
-
-const doesAvailabilityCoverDemand = (
-  availability,
-  demandFrom,
-  demandTo
-) => {
-  const availabilityType = availability?.type || 'full'
-
-  if (availabilityType === 'unavailable') {
-    return false
-  }
-
-  if (
-    availabilityType === 'full' ||
-    availabilityType === 'preferred_off'
-  ) {
-    return true
-  }
-
-  if (availabilityType !== 'partial') {
-    return true
-  }
-
-  const demandRange = getTimeRange(
-    demandFrom,
-    demandTo
-  )
-
-  const availabilityRange = getTimeRange(
-    availability.timeFrom,
-    availability.timeTo
-  )
-
-  if (!demandRange || !availabilityRange) {
-    return false
-  }
-
-  return (
-    availabilityRange.start <= demandRange.start &&
-    availabilityRange.end >= demandRange.end
-  )
-}
-
-const getRequiredPeople = (vacancy) => {
-  const requiredPeople = Math.trunc(
-    Number(vacancy?.requiredPeople)
-  )
-
-  return Number.isFinite(requiredPeople) &&
-    requiredPeople >= 1
-    ? requiredPeople
-    : 1
-}
-
 const evaluateDayCoverage = (
   dateKey,
   availabilityByEmployee = teamAvailabilityRecords.value
 ) => {
-
-  if (!dateKey) {
-    return {
-      periodName: '',
-      modelName: '',
-      message: 'Wybierz dzień w kalendarzu.',
-      shortageCount: 0,
-      groups: []
-    }
-  }
-
   const period = getPeriodForDateKey(dateKey)
-
-  if (!period) {
-    return {
-      periodName: '',
-      modelName: '',
-      message:
-        'Ten dzień nie ma przypisanego okresu i modelu zapotrzebowania.',
-      shortageCount: 0,
-      groups: []
-    }
-  }
-
-  if (isDateBlockedInPeriod(period, dateKey)) {
-    return {
-      periodName: period.name || 'Okres bez nazwy',
-      modelName: '',
-      message:
-        'Ten dzień został wyłączony z okresu dyspozycji.',
-      status: 'empty',
-      matchedCount: 0,
-      hardMatchedCount: 0,
-      shortageCount: 0,
-      preferredOffUsedCount: 0,
-      affectedPositionNames: [],
-      groups: []
-    }
-  }
-
-  if (!period.demandModelId) {
-    return {
-      periodName: period.name || 'Okres bez nazwy',
-      modelName: '',
-      message:
-        'Do tego okresu nie przypisano modelu zapotrzebowania.',
-      shortageCount: 0,
-      groups: []
-    }
-  }
-
-  const demandModel = period.demandModelSnapshot ||
+  const demandModel = period?.demandModelSnapshot ||
     demandModelsStore.models.find(
-      model => model.id === period.demandModelId
+      model => model.id === period?.demandModelId
     )
 
-  if (!demandModel) {
-    return {
-      periodName: period.name || 'Okres bez nazwy',
-      modelName: '',
-      message:
-        'Nie znaleziono modelu przypisanego do tego okresu.',
-      shortageCount: 0,
-      groups: []
-    }
-  }
-
-  const dayKey = getDemandDayKey(dateKey)
-  const vacancies = Array.isArray(
-    demandModel.days?.[dayKey]
-  )
-    ? demandModel.days[dayKey]
-    : []
-
-  const slots = []
-
-  vacancies.forEach((vacancy, vacancyIndex) => {
-    if (
-      !vacancy?.positionId ||
-      !vacancy?.from ||
-      !vacancy?.to ||
-      vacancy.from === vacancy.to
-    ) {
-      return
-    }
-
-    const requiredPeople = getRequiredPeople(vacancy)
-    const demandRange = getTimeRange(
-      vacancy.from,
-      vacancy.to
-    )
-
-    for (
-      let slotIndex = 0;
-      slotIndex < requiredPeople;
-      slotIndex += 1
-    ) {
-      slots.push({
-        id:
-          `${vacancy.id || `vacancy-${vacancyIndex}`}` +
-          `-slot-${slotIndex + 1}`,
-        positionId: vacancy.positionId,
-        positionName: getSchedulePositionName(
-          vacancy.positionId
-        ),
-        from: vacancy.from,
-        to: vacancy.to,
-        duration:
-          demandRange
-            ? demandRange.end - demandRange.start
-            : 0
-      })
-    }
+  return evaluateAvailabilityDayCoverage({
+    dateKey,
+    period,
+    demandModel,
+    employees: activeEmployees.value,
+    availabilityByEmployee,
+    getPositionName: getSchedulePositionName
   })
-
-  const getEmployeeCompetencyCount = (employee) => {
-    return (employee.positionAssignments || [])
-      .filter(assignment => Number(assignment.competencyStars) >= 1)
-      .length
-  }
-
-  slots.forEach(slot => {
-    const candidates = activeEmployees.value
-      .filter(
-        employee => {
-          const competency = getCompetencyStars(employee, slot.positionId)
-
-          if (!Number.isFinite(competency) || competency < 1) {
-            return false
-          }
-
-          const availability =
-            availabilityByEmployee[employee.id] || null
-
-          return doesAvailabilityCoverDemand(
-            availability,
-            slot.from,
-            slot.to
-          )
-        }
-      )
-      .map(employee => {
-        const availability =
-          availabilityByEmployee[employee.id] || null
-
-        return {
-          employeeId: employee.id,
-          isPreferredOff:
-            availability?.type === 'preferred_off',
-          competencyCount:
-            getEmployeeCompetencyCount(employee),
-          sortName:
-            `${employee.nazwisko || ''} ` +
-            `${employee.imie || ''}`
-        }
-      }
-      )
-      .sort((candidateA, candidateB) => {
-        if (
-          candidateA.isPreferredOff !==
-          candidateB.isPreferredOff
-        ) {
-          return candidateA.isPreferredOff ? 1 : -1
-        }
-
-        if (
-          candidateA.competencyCount !==
-          candidateB.competencyCount
-        ) {
-          return (
-            candidateA.competencyCount -
-            candidateB.competencyCount
-          )
-        }
-
-        return candidateA.sortName.localeCompare(
-          candidateB.sortName,
-          'pl'
-        )
-      })
-
-    slot.candidates = candidates
-    slot.candidateIds = candidates.map(
-      candidate => candidate.employeeId
-    )
-    slot.hardCandidateIds = candidates
-      .filter(candidate => !candidate.isPreferredOff)
-      .map(candidate => candidate.employeeId)
-  })
-
-  const orderedSlots = [...slots].sort(
-    (slotA, slotB) => {
-      if (
-        slotA.hardCandidateIds.length !==
-        slotB.hardCandidateIds.length
-      ) {
-        return (
-          slotA.hardCandidateIds.length -
-          slotB.hardCandidateIds.length
-        )
-      }
-
-      if (
-        slotA.candidateIds.length !==
-        slotB.candidateIds.length
-      ) {
-        return (
-          slotA.candidateIds.length -
-          slotB.candidateIds.length
-        )
-      }
-
-      if (slotA.duration !== slotB.duration) {
-        return slotB.duration - slotA.duration
-      }
-
-      if (slotA.from !== slotB.from) {
-        return slotA.from.localeCompare(slotB.from)
-      }
-
-      return slotA.positionName.localeCompare(
-        slotB.positionName,
-        'pl'
-      )
-    }
-  )
-
-  const slotById = new Map(
-    slots.map(slot => [slot.id, slot])
-  )
-
-  const employeeToSlot = new Map()
-
-  const tryAssignSlot = (
-    slotId,
-    allowPreferredOff,
-    visitedEmployeeIds
-  ) => {
-    const slot = slotById.get(slotId)
-
-    if (!slot) {
-      return false
-    }
-
-    const candidateIds = allowPreferredOff
-      ? slot.candidateIds
-      : slot.hardCandidateIds
-
-    for (const employeeId of candidateIds) {
-      if (visitedEmployeeIds.has(employeeId)) {
-        continue
-      }
-
-      visitedEmployeeIds.add(employeeId)
-
-      const previousSlotId =
-        employeeToSlot.get(employeeId)
-
-      if (
-        !previousSlotId ||
-        tryAssignSlot(
-          previousSlotId,
-          allowPreferredOff,
-          visitedEmployeeIds
-        )
-      ) {
-        employeeToSlot.set(employeeId, slotId)
-        return true
-      }
-    }
-
-    return false
-  }
-
-  orderedSlots.forEach(slot => {
-    tryAssignSlot(slot.id, false, new Set())
-  })
-
-  const hardAssignedSlotCount = new Set(
-    employeeToSlot.values()
-  ).size
-
-  let assignedSlotIds = new Set(
-    employeeToSlot.values()
-  )
-
-  orderedSlots.forEach(slot => {
-    if (assignedSlotIds.has(slot.id)) {
-      return
-    }
-
-    tryAssignSlot(slot.id, true, new Set())
-
-    assignedSlotIds = new Set(
-      employeeToSlot.values()
-    )
-  })
-
-  const slotToEmployee = new Map()
-
-  employeeToSlot.forEach((slotId, employeeId) => {
-    slotToEmployee.set(slotId, employeeId)
-  })
-
-  slots.forEach(slot => {
-    slot.assignedEmployeeId =
-      slotToEmployee.get(slot.id) || null
-  })
-
-  const groupsMap = new Map()
-
-  slots.forEach(slot => {
-    if (!groupsMap.has(slot.positionId)) {
-      groupsMap.set(slot.positionId, {
-        positionId: slot.positionId,
-        positionName: slot.positionName,
-        slots: []
-      })
-    }
-
-    groupsMap.get(slot.positionId).slots.push(slot)
-  })
-
-  const groups = [...groupsMap.values()]
-    .map(group => ({
-      ...group,
-      slots: group.slots.sort((slotA, slotB) => {
-        if (slotA.from !== slotB.from) {
-          return slotA.from.localeCompare(slotB.from)
-        }
-
-        if (slotA.to !== slotB.to) {
-          return slotA.to.localeCompare(slotB.to)
-        }
-
-        return slotA.id.localeCompare(slotB.id)
-      })
-    }))
-    .sort((groupA, groupB) => {
-      return groupA.positionName.localeCompare(
-        groupB.positionName,
-        'pl'
-      )
-    })
-
-  const shortageCount = slots.filter(
-    slot => !slot.assignedEmployeeId
-  ).length
-
-  const matchedCount =
-    employeeToSlot.size
-
-  const preferredOffUsedCount =
-    [...employeeToSlot.keys()].filter(employeeId => {
-      return (
-        availabilityByEmployee[employeeId]?.type ===
-        'preferred_off'
-      )
-    }).length
-
-  const affectedSlotIds = new Set(
-    slots
-      .filter(slot => !slot.assignedEmployeeId)
-      .map(slot => slot.id)
-  )
-
-  const visitedEmployeeIds = new Set()
-  const pendingSlotIds = [...affectedSlotIds]
-
-  while (pendingSlotIds.length > 0) {
-    const currentSlotId = pendingSlotIds.shift()
-    const currentSlot = slotById.get(currentSlotId)
-
-    if (!currentSlot) {
-      continue
-    }
-
-    currentSlot.candidateIds.forEach(employeeId => {
-      if (visitedEmployeeIds.has(employeeId)) {
-        return
-      }
-
-      visitedEmployeeIds.add(employeeId)
-
-      const assignedSlotId =
-        employeeToSlot.get(employeeId)
-
-      if (
-        assignedSlotId &&
-        !affectedSlotIds.has(assignedSlotId)
-      ) {
-        affectedSlotIds.add(assignedSlotId)
-        pendingSlotIds.push(assignedSlotId)
-      }
-    })
-  }
-
-  const affectedPositionNames = [
-    ...new Set(
-      [...affectedSlotIds]
-        .map(slotId => slotById.get(slotId)?.positionName)
-        .filter(Boolean)
-    )
-  ].sort((nameA, nameB) =>
-    nameA.localeCompare(nameB, 'pl')
-  )
-
-  const status = slots.length === 0
-    ? 'empty'
-    : shortageCount > 0
-      ? 'shortage'
-      : preferredOffUsedCount > 0
-        ? 'preferred'
-        : 'complete'
-
-  return {
-    periodName: period.name || 'Okres bez nazwy',
-    modelName: demandModel.name || 'Model bez nazwy',
-    message:
-      slots.length === 0
-        ? 'Model nie przewiduje zapotrzebowania na ten dzień.'
-        : '',
-    status,
-    matchedCount,
-    hardMatchedCount: hardAssignedSlotCount,
-    shortageCount,
-    preferredOffUsedCount,
-    affectedPositionNames,
-    groups
-  }
 }
 
 const selectedDayDemandControl = computed(() => {

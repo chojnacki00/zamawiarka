@@ -37,6 +37,11 @@ import {
   updateDoc,
   where
 } from 'firebase/firestore'
+import {
+  connectFunctionsEmulator,
+  getFunctions,
+  httpsCallable
+} from 'firebase/functions'
 import emulatorConfig from '../firebase-emulators.json' with { type: 'json' }
 import { completeLegacyOwnerBootstrap } from '../src/services/legacyOwnerBootstrap.js'
 import {
@@ -86,8 +91,22 @@ const createEmulatedClient = () => {
     emulatorConfig.host,
     emulatorConfig.firestorePort
   )
+  const functions = getFunctions(app, 'europe-west1')
+  connectFunctionsEmulator(
+    functions,
+    emulatorConfig.host,
+    emulatorConfig.functionsPort
+  )
   apps.push(app)
-  return { app, auth, db }
+  return {
+    app,
+    auth,
+    db,
+    saveEmployeeAvailability: httpsCallable(
+      functions,
+      'saveEmployeeAvailability'
+    )
+  }
 }
 
 const clearAuthEmulator = async () => {
@@ -163,7 +182,8 @@ const createVerifiedClient = async ({
   email,
   password = 'Testowe-haslo-123'
 }) => {
-  const { auth, db } = createEmulatedClient()
+  const client = createEmulatedClient()
+  const { auth, db } = client
   const credential = await createUserWithEmailAndPassword(
     auth,
     email,
@@ -174,7 +194,7 @@ const createVerifiedClient = async ({
   await credential.user.reload()
   await credential.user.getIdToken(true)
   assert.equal(credential.user.emailVerified, true)
-  return { auth, db, user: credential.user, password }
+  return { ...client, user: credential.user, password }
 }
 
 before(async () => {
@@ -613,19 +633,49 @@ test('rzeczywiste konto pracownika zapisuje własną dyspozycję i reaguje na zm
     [`users/${restaurantId}/scheduleDemandModels/model-1`, {
       name: 'Model managera'
     }],
+    [`users/${restaurantId}/grafik_okresy_dyspozycji/period-open`, {
+      id: 'period-open',
+      name: 'Otwarty okres',
+      status: 'open',
+      dateFrom: openDate,
+      dateTo: openDate,
+      blockedDates: [],
+      demandModelId: 'model-1'
+    }],
+    [`users/${restaurantId}/grafik_okresy_dyspozycji/period-closed`, {
+      id: 'period-closed',
+      name: 'Zamknięty okres',
+      status: 'closed',
+      dateFrom: closedDate,
+      dateTo: closedDate,
+      blockedDates: [],
+      demandModelId: 'model-1'
+    }],
     [`users/${restaurantId}/dyspozycje_dni/${openDate}`, {
       date: openDate,
       availabilityStatus: 'open',
       availabilityClosesAt: Timestamp.fromMillis(Date.now() + 3600000),
       availabilityDisabled: false,
-      sourcePeriodId: 'period-open'
+      sourcePeriodId: 'period-open',
+      demandModelId: 'model-1',
+      demandModelSnapshot: {
+        id: 'model-1',
+        name: 'Model managera',
+        days: { sunday: [] }
+      }
     }],
     [`users/${restaurantId}/dyspozycje_dni/${closedDate}`, {
       date: closedDate,
       availabilityStatus: 'closed',
       availabilityClosesAt: Timestamp.fromMillis(Date.now() + 3600000),
       availabilityDisabled: false,
-      sourcePeriodId: 'period-closed'
+      sourcePeriodId: 'period-closed',
+      demandModelId: 'model-1',
+      demandModelSnapshot: {
+        id: 'model-1',
+        name: 'Model managera',
+        days: { monday: [] }
+      }
     }],
     [`users/${restaurantId}/grafik_dyspozycyjnosc/${otherEmployeeId}_${openDate}`, {
       employeeId: otherEmployeeId,
@@ -721,55 +771,32 @@ test('rzeczywiste konto pracownika zapisuje własną dyspozycję i reaguje na zm
       employee.db,
       `users/${restaurantId}/grafik_dyspozycyjnosc/${employeeId}_${openDate}`
     )
-    const writtenAt = Timestamp.now()
-    await setDoc(openAvailabilityRef, {
-      employeeId,
-      date: openDate,
-      periodId: 'period-open',
-      type: 'preferred_off',
-      timeFrom: null,
-      timeTo: null,
-      note: 'Prośba',
-      effectiveSource: 'employee',
-      employeeEntry: {
-        periodId: 'period-open',
+    await employee.saveEmployeeAvailability({
+      restaurantId,
+      entries: [{
+        date: openDate,
         type: 'preferred_off',
         timeFrom: null,
         timeTo: null,
-        note: 'Prośba',
-        enteredById: employeeId,
-        enteredByName: 'Julia Testowa',
-        enteredAt: writtenAt
-      },
-      updatedAt: writtenAt
+        note: 'Prośba'
+      }]
     })
     assert.equal((await getDoc(openAvailabilityRef)).data().note, 'Prośba')
     assert.equal((await getDocs(ownQuery)).size, 2)
 
-    await assert.rejects(setDoc(doc(
-      employee.db,
-      `users/${restaurantId}/grafik_dyspozycyjnosc/${employeeId}_${closedDate}`
-    ), {
-      employeeId,
-      date: closedDate,
-      periodId: 'period-closed',
-      type: 'unavailable',
-      timeFrom: null,
-      timeTo: null,
-      note: '',
-      effectiveSource: 'employee',
-      employeeEntry: {
-        periodId: 'period-closed',
-        type: 'unavailable',
-        timeFrom: null,
-        timeTo: null,
-        note: '',
-        enteredById: employeeId,
-        enteredByName: 'Julia Testowa',
-        enteredAt: writtenAt
-      },
-      updatedAt: writtenAt
-    }), error => String(error?.code || '').includes('permission-denied'))
+    await assert.rejects(
+      employee.saveEmployeeAvailability({
+        restaurantId,
+        entries: [{
+          date: closedDate,
+          type: 'unavailable',
+          timeFrom: null,
+          timeTo: null,
+          note: ''
+        }]
+      }),
+      error => String(error?.code || '').includes('failed-precondition')
+    )
 
     const granted = waitForPermission(true)
     await updateDoc(doc(

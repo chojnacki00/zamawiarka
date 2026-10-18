@@ -142,7 +142,7 @@ test('model używany przez okres ma blokujący modal i odnośnik do okresów', a
   assert.match(source, /getPeriodStatusLabel/)
 })
 
-test('samodzielna funkcja czyszczenia pozostaje dostępna', async () => {
+test('samodzielne czyszczenie usuwa tylko wpisy dyspozycji', async () => {
   const storeSource = await readSource(
     'src/stores/scheduleAvailabilityPeriodsStore.js'
   )
@@ -150,6 +150,24 @@ test('samodzielna funkcja czyszczenia pozostaje dostępna', async () => {
     'src/views/grafik/GrafikDyspozycyjnoscView.vue'
   )
 
+  const cleanupSource = storeSource.slice(
+    storeSource.indexOf('const clearAvailabilityDataRange ='),
+    storeSource.indexOf('const openPeriod =')
+  )
+  const deletePeriodSource = storeSource.slice(
+    storeSource.indexOf('const deletePeriod ='),
+    storeSource.indexOf('const clearAvailabilityDataRange =')
+  )
+
   assert.match(storeSource, /clearAvailabilityDataRange/)
-  assert.match(viewSource, /Wyczyść dane dyspozycji/)
+  assert.match(viewSource, /Wyczyść dyspozycje/)
+  assert.match(viewSource, /Wpisy pracowników/)
+  assert.match(viewSource, /Wpisy i poprawki managera/)
+  assert.doesNotMatch(viewSource, /Modele przypisane do dni/)
+  assert.doesNotMatch(cleanupSource, /dyspozycje_dni/)
+  assert.doesNotMatch(cleanupSource, /clearDemandModels/)
+  assert.doesNotMatch(cleanupSource, /demandModelSnapshot/)
+  assert.match(deletePeriodSource, /dyspozycje_dni/)
+  assert.match(deletePeriodSource, /preview\.daySnapshots/)
+  assert.match(deletePeriodSource, /removeEmployeeEntries = true/)
 })

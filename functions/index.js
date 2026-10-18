@@ -8,7 +8,11 @@ const {
   onDocumentDeleted,
   onDocumentUpdated
 } = require('firebase-functions/v2/firestore')
+const { HttpsError, onCall } = require('firebase-functions/v2/https')
 const webpush = require('web-push')
+const {
+  createEmployeeAvailabilityHandler
+} = require('./employeeAvailability.js')
 const {
   NOTIFICATION_TYPES,
   buildNotificationContent,
@@ -46,6 +50,27 @@ const CLEANUP_RUNTIME_OPTIONS = Object.freeze({
   timeoutSeconds: 60,
   retry: false
 })
+const AVAILABILITY_RUNTIME_OPTIONS = Object.freeze({
+  region: REGION,
+  minInstances: 0,
+  maxInstances: 2,
+  concurrency: 4,
+  memory: '256MiB',
+  timeoutSeconds: 30
+})
+const scheduleAvailabilityDomainPromise = import(
+  './scheduleAvailabilityDomain.mjs'
+)
+
+exports.saveEmployeeAvailability = onCall(
+  AVAILABILITY_RUNTIME_OPTIONS,
+  createEmployeeAvailabilityHandler({
+    db: getFirestore(),
+    FieldValue,
+    HttpsError,
+    domainPromise: scheduleAvailabilityDomainPromise
+  })
+)
 
 const listScheduleEmployeeIds = async (db, restaurantId, scheduleId) => {
   const snapshot = await db

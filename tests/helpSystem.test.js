@@ -202,7 +202,7 @@ test('tematy są automatycznie odkrywane, a Pomoc znajduje się tylko w menu gł
   const routerSource = await readFile(resolve('src/router.js'), 'utf8')
   const topics = createHelpCatalog(modules)
 
-  assert.equal(topics.length, 9)
+  assert.equal(topics.length, 10)
   assert.match(catalogSource, /import\.meta\.glob\('\.\/topics\/\*\.md'/u)
   assert.match(homeSource, /navigateWithEffect\('\/pomoc'\)/u)
   assert.doesNotMatch(zamawiarkaSource, /ZamawiarkaPomocView|nowyWidok.*pomoc/u)
@@ -222,6 +222,9 @@ test('pomoc opisuje tworzenie, uzupełnianie i publikowanie grafiku zgodnie z in
   const creationTopic = topics.find(topic => topic.id === 'tworzenie-grafiku')
   const fillingTopic = topics.find(
     topic => topic.id === 'uzupelnianie-i-publikowanie-grafiku'
+  )
+  const availabilityTopic = topics.find(
+    topic => topic.id === 'wprowadzanie-dyspozycji'
   )
 
   assert.equal(pdfTopic?.title, 'Zapisywanie i drukowanie grafiku PDF')
@@ -248,6 +251,10 @@ test('pomoc opisuje tworzenie, uzupełnianie i publikowanie grafiku zgodnie z in
   assert.match(creationTopic?.body || '', /ilu pracowników, na jakich stanowiskach i w jakich godzinach/u)
   assert.match(creationTopic?.body || '', /\*\*Przygotuj dane generatora\*\*/u)
   assert.match(creationTopic?.body || '', /\*\*Utwórz grafik\*\*/u)
+  assert.match(creationTopic?.body || '', /nieobsadzonych/ui)
+  assert.equal(availabilityTopic?.title, 'Wprowadzanie dyspozycji')
+  assert.deepEqual(availabilityTopic?.access, ['can_view_schedule'])
+  assert.match(availabilityTopic?.body || '', /Skontaktuj się z managerem|kontakt z managerem/ui)
   assert.match(
     creationTopic?.body || '',
     /\/pomoc\/uzupelnianie-i-publikowanie-grafiku/u

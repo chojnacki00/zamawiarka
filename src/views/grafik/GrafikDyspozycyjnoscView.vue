@@ -67,7 +67,7 @@
         >
           <div class="app-list-row-main">
             <div class="app-list-row-title">
-              Wyczyść dane dyspozycji
+              Wyczyść dyspozycje
             </div>
 
             <div class="app-list-row-subtitle">
@@ -93,11 +93,12 @@
         </div>
 
         <div class="app-dialog-title">
-          Wyczyść dane dyspozycji
+          Wyczyść dyspozycje
         </div>
 
         <div class="app-dialog-message">
-          Wybierz zakres dat i dane, które chcesz usunąć.
+          Usuń dyspozycje z wybranego zakresu dat, także wpisy managera
+          poza okresami oraz dyspozycje pozostawione po usunięciu okresu.
         </div>
 
         <div class="availability-cleanup-date-grid">
@@ -162,7 +163,7 @@
             >
 
             <span>
-              <strong>Dyspozycje pracowników</strong>
+              <strong>Wpisy pracowników</strong>
               <small>Wersje zapisane samodzielnie przez pracowników</small>
             </span>
           </label>
@@ -175,21 +176,8 @@
             >
 
             <span>
-              <strong>Zmiany managera</strong>
+              <strong>Wpisy i poprawki managera</strong>
               <small>Wersje nadrzędne zapisane w God Mode</small>
-            </span>
-          </label>
-
-          <label class="availability-cleanup-option">
-            <input
-              v-model="cleanupOptions.demandModels"
-              type="checkbox"
-              :disabled="periodsStore.isSaving"
-            >
-
-            <span>
-              <strong>Modele przypisane do dni</strong>
-              <small>Nie usuwa szablonów modeli zapotrzebowania</small>
             </span>
           </label>
         </div>
@@ -435,8 +423,7 @@ const cleanupResult = ref(null)
 
 const cleanupOptions = ref({
   employeeEntries: false,
-  managerEntries: false,
-  demandModels: false
+  managerEntries: false
 })
 
 const datePickerTarget = ref(null)
@@ -475,8 +462,7 @@ const allCleanupOptionsSelected = computed({
   set: selected => {
     cleanupOptions.value = {
       employeeEntries: selected,
-      managerEntries: selected,
-      demandModels: selected
+      managerEntries: selected
     }
   }
 })
@@ -485,15 +471,11 @@ const selectedCleanupOptionLabels = computed(() => {
   const labels = []
 
   if (cleanupOptions.value.employeeEntries) {
-    labels.push('dyspozycje pracowników')
+    labels.push('wpisy pracowników')
   }
 
   if (cleanupOptions.value.managerEntries) {
-    labels.push('zmiany managera')
-  }
-
-  if (cleanupOptions.value.demandModels) {
-    labels.push('modele przypisane do dni')
+    labels.push('wpisy i poprawki managera')
   }
 
   return labels
@@ -525,12 +507,6 @@ const cleanupResultMessage = computed(() => {
   ) {
     lines.push(
       `Zmienione dyspozycje: ${cleanupResult.value.entriesCount}`
-    )
-  }
-
-  if (cleanupOptions.value.demandModels) {
-    lines.push(
-      `Usunięte przypisania modeli: ${cleanupResult.value.modelsCount}`
     )
   }
 
@@ -621,8 +597,7 @@ const openCleanupModal = () => {
   cleanupDateTo.value = getLastDayOfMonthKey(firstDay)
   cleanupOptions.value = {
     employeeEntries: false,
-    managerEntries: false,
-    demandModels: false
+    managerEntries: false
   }
   cleanupError.value = ''
   cleanupResult.value = null
@@ -683,9 +658,7 @@ const confirmCleanup = async () => {
         clearEmployeeEntries:
           cleanupOptions.value.employeeEntries,
         clearManagerEntries:
-          cleanupOptions.value.managerEntries,
-        clearDemandModels:
-          cleanupOptions.value.demandModels
+          cleanupOptions.value.managerEntries
       })
 
     showCleanupConfirmationModal.value = false

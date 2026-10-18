@@ -3,5 +3,6 @@
   "host": "127.0.0.1",
   "authPort": 9099,
   "firestorePort": 8080,
+  "functionsPort": 5001,
   "uiPort": 4000
 }
