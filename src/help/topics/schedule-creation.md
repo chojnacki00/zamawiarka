@@ -13,17 +13,13 @@ Widok **Grafik → Grafiki** zawiera grafiki robocze i opublikowane. Tutaj rozpo
 
 Cały zakres grafiku musi być objęty jednym lub kilkoma przygotowanymi okresami dyspozycji. Podczas pierwszego otwarcia okresu aplikacja przypisuje poszczególnym dniom zapisane modele zapotrzebowania. Model określa, ilu pracowników, na jakich stanowiskach i w jakich godzinach potrzeba danego dnia.
 
+Tworzenie, otwieranie i wstrzymywanie okresu opisuje artykuł [„Okresy dyspozycji”](/pomoc/okresy-dyspozycji).
+
 Przed utworzeniem grafiku:
 
 - upewnij się, że każdy dzień ma przypisany model zapotrzebowania;
 - zakończ zbieranie dyspozycji dla całego zakresu przyciskiem **Wstrzymaj** albo poczekaj, aż zapisany termin przyjmowania dyspozycji upłynie;
 - sprawdź, czy wybrane daty nie należą już do innego grafiku.
-
-Przy otwieraniu okresu aplikacja sprawdza zapisane wcześniej dyspozycje z
-wybranym modelem. Jeśli nie można zapewnić pełnej obsady, zobaczysz daty,
-stanowiska, godziny i liczbę nieobsadzonych miejsc. Możesz wrócić albo
-świadomie otworzyć okres mimo ostrzeżenia. Zapisane dyspozycje nie są przy
-tym zmieniane.
 
 Daty zajęte przez inny nieusunięty grafik są niedostępne niezależnie od tego, czy ten grafik jest roboczy, częściowo opublikowany czy opublikowany.
 

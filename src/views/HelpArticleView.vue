@@ -1,5 +1,5 @@
 <template>
-  <div class="help-article-page">
+  <div ref="articleScrollContainer" class="help-article-page">
     <header class="help-article-topbar">
       <button
         class="help-article-back"
@@ -27,7 +27,7 @@
 </template>
 
 <script setup>
-import { computed, onMounted, watch } from 'vue'
+import { computed, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import HelpMarkdown from '../components/help/HelpMarkdown.vue'
 import { getHelpTopic } from '../help/helpCatalog.js'
@@ -37,6 +37,7 @@ import { canAccessHelpTopic } from '../utils/helpSystem.js'
 const route = useRoute()
 const router = useRouter()
 const authorizationStore = useAuthorizationStore()
+const articleScrollContainer = ref(null)
 const topic = computed(() => getHelpTopic(route.params.id))
 const query = computed(() => String(route.query.q || ''))
 const hasAccess = computed(() => canAccessHelpTopic(
@@ -56,21 +57,28 @@ watch(hasAccess, allowed => {
 })
 
 onMounted(() => {
-  window.scrollTo({ top: 0, left: 0, behavior: 'auto' })
+  if (articleScrollContainer.value) {
+    articleScrollContainer.value.scrollTop = 0
+  }
   if (topic.value && !hasAccess.value) router.replace({ name: 'Pomoc' })
 })
 </script>
 
 <style scoped>
 .help-article-page {
-  min-height: 100dvh;
+  height: calc(100dvh - 40px);
+  min-height: 0;
+  overflow-y: auto;
+  overflow-x: hidden;
+  overscroll-behavior-y: contain;
+  -webkit-overflow-scrolling: touch;
   color: #0f172a;
   background: #f4f7fb;
 }
 
 .help-article-topbar {
   position: sticky;
-  z-index: 10;
+  z-index: 20;
   top: 0;
   display: grid;
   min-width: 0;
@@ -79,8 +87,7 @@ onMounted(() => {
   gap: 10px;
   padding: max(8px, env(safe-area-inset-top)) 12px 8px;
   border-bottom: 1px solid #e2e8f0;
-  background: rgba(255, 255, 255, 0.96);
-  backdrop-filter: blur(14px);
+  background: #ffffff;
 }
 
 .help-article-topbar > div {

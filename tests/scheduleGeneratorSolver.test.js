@@ -1061,42 +1061,68 @@ test('twardy cel obejmuje miesiąc i okres rozliczeniowy, a nie tylko tydzień',
   }
 })
 
-test('reguła przerw zgłasza brak możliwości oceny i nie udaje twardej walidacji', () => {
-  const input = solverInput({
-    employees: [employee('worker', [positionAssignment('cook', 5)], {
-      employmentProfileId: 'break-profile',
-      effectiveEmploymentRules: {
-        ...rulesForModeAudit(),
-        breaks: [{
-          id: 'break-1',
-          applies: true,
-          afterHours: 6,
-          minutes: 15,
-          includedInWorkTime: true
-        }]
+test('przerwy są informacyjne niezależnie od starych danych i trybu reguły', () => {
+  const variants = [
+    {
+      mode: 'hard',
+      breaks: [{
+        id: 'legacy-unpaid-break',
+        applies: true,
+        afterHours: 4,
+        minutes: 60,
+        includedInWorkTime: false
+      }]
+    },
+    {
+      mode: 'suggestion',
+      breaks: [{
+        id: 'paid-break',
+        applies: true,
+        afterHours: 6,
+        minutes: 15,
+        includedInWorkTime: true
+      }]
+    },
+    { mode: 'off', breaks: [] }
+  ]
+  const results = variants.map(({ mode, breaks }) => generateScheduleProposal(
+    solverInput({
+      employees: [employee('worker', [positionAssignment('cook', 5)], {
+        employmentProfileId: 'break-profile',
+        effectiveEmploymentRules: {
+          ...rulesForModeAudit(),
+          breaks
+        }
+      })],
+      generatorSettings: {
+        ...createGeneratorInputFixture().generatorSettings,
+        profileRules: {
+          ...allProfileRules('off'),
+          breaks: { mode }
+        }
       }
-    })],
-    generatorSettings: {
-      ...createGeneratorInputFixture().generatorSettings,
-      profileRules: {
-        ...allProfileRules('off'),
-        breaks: { mode: 'hard' }
-      }
-    }
+    })
+  ))
+  const comparableResult = result => ({
+    status: result.status,
+    assignments: result.assignments,
+    unfilled: result.unfilled,
+    warnings: result.warnings,
+    limitations: result.limitations,
+    employeeSummaries: result.employeeSummaries,
+    tieBreakTrace: result.diagnostics.tieBreakTrace
   })
 
-  const result = generateScheduleProposal(input)
-  assert.equal(result.assignments.length, 1)
-  assert.ok(result.limitations.some(item => (
-    item.code === LIMITATION_CODES.BREAK_PLACEMENT_NOT_AVAILABLE
-  )))
-
-  const offInput = structuredClone(input)
-  offInput.generatorSettings.profileRules.breaks.mode = 'off'
-  const off = generateScheduleProposal(offInput)
-  assert.equal(off.limitations.some(item => (
-    item.code === LIMITATION_CODES.BREAK_PLACEMENT_NOT_AVAILABLE
-  )), false)
+  assert.equal(results[0].assignments.length, 1)
+  assert.equal(results[0].employeeSummaries[0].assignedHours, 8)
+  assert.deepEqual(comparableResult(results[0]), comparableResult(results[1]))
+  assert.deepEqual(comparableResult(results[0]), comparableResult(results[2]))
+  results.forEach(result => {
+    assert.equal(result.warnings.some(item => item.rule === 'breaks'), false)
+    assert.equal(result.limitations.some(item => (
+      item.code === LIMITATION_CODES.BREAK_PLACEMENT_NOT_AVAILABLE
+    )), false)
+  })
 })
 
 test('twardy odpoczynek tygodniowy pozostaje nieprzekraczalny', () => {
@@ -1676,10 +1702,15 @@ test('zanonimizowany przypadek lutowy nie pozostawia pracownika z celem bez godz
 
     assert.equal(result.status, 'complete')
     assert.equal(result.assignments.length, 28)
-    assert.equal(Object.values(hours).reduce((sum, value) => sum + value, 0), 336)
-    assert.ok(Object.values(hours).every(value => value > 0))
+    assert.deepEqual(hours, {
+      'worker-a': 96,
+      'worker-b': 96,
+      'worker-c': 144
+    })
     assert.ok(hours['worker-b'] >= hours['worker-a'])
     assert.equal(result.unfilled.length, 0)
+    assert.equal(result.diagnostics.searchLimitReached, true)
+    assert.equal(result.diagnostics.localOptimizationLimitReached, false)
   }
 })
 

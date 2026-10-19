@@ -84,14 +84,13 @@ export const createDefaultEmploymentProfile = () => ({
     id: createId('break'),
     applies: true,
     afterHours: 6,
-    minutes: 15,
-    includedInWorkTime: true
+    minutes: 15
   }]
 })
 
 const legacyRuleApplies = rule => rule?.mode ? rule.mode !== 'off' : true
 
-const normalizeProfile = profile => {
+export const normalizeEmploymentProfile = profile => {
   const source = profile || {}
   const legacyRules = source.rules || {}
   const sourceBreaks = Array.isArray(source.breaks) ? source.breaks : []
@@ -168,9 +167,9 @@ const normalizeProfile = profile => {
       applies: normalizeApplies(item?.applies, item?.mode ? item.mode !== 'off' : true),
       afterHours: normalizeNumber(item?.afterHours, 6, 0, 24),
       minutes: normalizeNumber(item?.minutes, 15, 0, 180, true),
-      includedInWorkTime: typeof item?.includedInWorkTime === 'boolean'
-        ? item.includedInWorkTime
-        : true
+      ...(typeof item?.includedInWorkTime === 'boolean'
+        ? { includedInWorkTime: item.includedInWorkTime }
+        : {})
     }))
   }
 }
@@ -334,7 +333,7 @@ export const useScheduleEmploymentProfilesStore = defineStore('scheduleEmploymen
             }
             employmentProfilesListenerSlot.markSnapshotDelivered(listener)
             store.profiles = snapshot.docs
-              .map(profileSnapshot => normalizeProfile({
+              .map(profileSnapshot => normalizeEmploymentProfile({
                 id: profileSnapshot.id,
                 ...profileSnapshot.data()
               }))
@@ -372,7 +371,7 @@ export const useScheduleEmploymentProfilesStore = defineStore('scheduleEmploymen
 
     async saveProfile(profile) {
       if (this.isSaving) return null
-      const normalizedProfile = normalizeProfile(profile)
+      const normalizedProfile = normalizeEmploymentProfile(profile)
       if (!normalizedProfile.name) throw new Error('Wpisz nazwę profilu zatrudnienia.')
       validateProfileConsistency(normalizedProfile)
       requireEmploymentProfileAccess()
@@ -410,7 +409,7 @@ export const useScheduleEmploymentProfilesStore = defineStore('scheduleEmploymen
         const savedSnapshot = await getDoc(profileRef)
         if (!savedSnapshot.exists()) throw new Error('Nie udało się potwierdzić zapisu profilu.')
 
-        const localProfile = cloneProfile(normalizeProfile({
+        const localProfile = cloneProfile(normalizeEmploymentProfile({
           id: profileRef.id,
           ...savedSnapshot.data()
         }))

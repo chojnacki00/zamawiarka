@@ -367,8 +367,10 @@
 
         <section v-if="openSections.breaks" class="employment-form-section parameters">
           <p class="employment-breaks-copy">
-            Przerwy nie wpływają jeszcze na generator. Dane są przygotowane
-            również dla przyszłego rejestratora czasu pracy.
+            Przerwy są informacją organizacyjną. Ustal je zgodnie z obowiązującymi
+            przepisami i zasadami zatrudnienia. Nie wpływają na układanie grafiku
+            ani zliczanie godzin i nie powodują ostrzeżeń przy automatycznym lub
+            ręcznym przypisywaniu zmian.
           </p>
 
           <article
@@ -407,11 +409,6 @@
                   </div>
                 </label>
               </div>
-
-              <label class="employment-checkbox-row">
-                <input v-model="breakRule.includedInWorkTime" type="checkbox">
-                <span>Przerwa wliczana do czasu pracy</span>
-              </label>
             </template>
           </article>
 
@@ -1099,8 +1096,7 @@ const addBreak = () => {
     id: createBreakId(),
     applies: true,
     afterHours: 9,
-    minutes: 15,
-    includedInWorkTime: true
+    minutes: 15
   })
 }
 
@@ -1661,16 +1657,6 @@ onMounted(async () => {
 .employment-breaks-copy { margin: 0 0 2px; color: #64748b; font-size: 11px; line-height: 1.45; }
 .employment-break-actions { display: flex; gap: 5px; }
 .employment-break-actions button.delete { border-color: #fecaca; background: #fff1f2; color: #be123c; }
-.employment-checkbox-row {
-  margin-top: 11px;
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  color: #334155;
-  font-size: 12px;
-  font-weight: 750;
-}
-.employment-checkbox-row input { width: 18px; height: 18px; accent-color: #7c3aed; }
 .employment-add-break {
   min-height: 42px;
   border: 1px dashed #a78bfa;

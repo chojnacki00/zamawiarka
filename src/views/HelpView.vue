@@ -1,5 +1,5 @@
 <template>
-  <div class="help-page">
+  <div ref="helpScrollContainer" class="help-page">
     <header class="help-topbar">
       <button
         class="help-back"
@@ -109,6 +109,7 @@ const router = useRouter()
 const authorizationStore = useAuthorizationStore()
 const rememberedState = readHelpListState()
 const query = ref(String(route.query.q || rememberedState.query || ''))
+const helpScrollContainer = ref(null)
 
 const allowedTopics = computed(() => filterHelpTopics(
   helpTopics,
@@ -130,7 +131,10 @@ const clearQuery = () => {
 }
 
 const openTopic = topicId => {
-  rememberHelpListState({ query: query.value, scrollY: window.scrollY })
+  rememberHelpListState({
+    query: query.value,
+    scrollY: helpScrollContainer.value?.scrollTop || 0
+  })
   router.push({
     name: 'PomocArtykul',
     params: { id: topicId },
@@ -142,20 +146,27 @@ onMounted(async () => {
   const scrollY = consumeHelpScrollPosition()
   if (scrollY === null) return
   await nextTick()
-  window.scrollTo({ top: scrollY, left: 0, behavior: 'auto' })
+  if (helpScrollContainer.value) {
+    helpScrollContainer.value.scrollTop = scrollY
+  }
 })
 </script>
 
 <style scoped>
 .help-page {
-  min-height: 100dvh;
+  height: calc(100dvh - 40px);
+  min-height: 0;
+  overflow-y: auto;
+  overflow-x: hidden;
+  overscroll-behavior-y: contain;
+  -webkit-overflow-scrolling: touch;
   color: #0f172a;
   background: #f4f7fb;
 }
 
 .help-topbar {
   position: sticky;
-  z-index: 10;
+  z-index: 20;
   top: 0;
   display: grid;
   min-height: 64px;
@@ -163,8 +174,7 @@ onMounted(async () => {
   align-items: center;
   padding: max(8px, env(safe-area-inset-top)) 12px 8px;
   border-bottom: 1px solid #e2e8f0;
-  background: rgba(255, 255, 255, 0.96);
-  backdrop-filter: blur(14px);
+  background: #ffffff;
 }
 
 .help-topbar h1 {

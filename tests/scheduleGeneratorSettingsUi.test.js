@@ -55,6 +55,8 @@ test('ustawienia jednoznacznie dotyczą wyłącznie generatora automatycznego', 
     generatorRules,
     /nie preferuje większej liczby gwiazdek/
   )
+  assert.doesNotMatch(generatorRules, /key: 'breaks'/)
+  assert.doesNotMatch(generatorRules, /Przerwy w trakcie pracy/)
 })
 
 test('brakujące i nieprawidłowe tryby wracają do domyślnych wartości każdej reguły', () => {
@@ -62,7 +64,7 @@ test('brakujące i nieprawidłowe tryby wracają do domyślnych wartości każde
     profileRules: {
       maximumDailyHours: { mode: 'nieprawidłowy' },
       targetHours: { mode: null },
-      breaks: { mode: 'off' }
+      breaks: { mode: 'hard' }
     }
   })
 
@@ -74,5 +76,5 @@ test('brakujące i nieprawidłowe tryby wracają do domyślnych wartości każde
     normalized.profileRules.targetHours.mode,
     DEFAULT_GENERATOR_SETTINGS.profileRules.targetHours.mode
   )
-  assert.equal(normalized.profileRules.breaks.mode, 'off')
+  assert.equal(normalized.profileRules.breaks.mode, 'hard')
 })

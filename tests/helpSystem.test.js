@@ -202,7 +202,7 @@ test('tematy są automatycznie odkrywane, a Pomoc znajduje się tylko w menu gł
   const routerSource = await readFile(resolve('src/router.js'), 'utf8')
   const topics = createHelpCatalog(modules)
 
-  assert.equal(topics.length, 10)
+  assert.equal(topics.length, 14)
   assert.match(catalogSource, /import\.meta\.glob\('\.\/topics\/\*\.md'/u)
   assert.match(homeSource, /navigateWithEffect\('\/pomoc'\)/u)
   assert.doesNotMatch(zamawiarkaSource, /ZamawiarkaPomocView|nowyWidok.*pomoc/u)
@@ -225,6 +225,18 @@ test('pomoc opisuje tworzenie, uzupełnianie i publikowanie grafiku zgodnie z in
   )
   const availabilityTopic = topics.find(
     topic => topic.id === 'wprowadzanie-dyspozycji'
+  )
+  const availabilityPeriodsTopic = topics.find(
+    topic => topic.id === 'okresy-dyspozycji'
+  )
+  const demandModelsTopic = topics.find(
+    topic => topic.id === 'modele-zapotrzebowania'
+  )
+  const generatorSettingsTopic = topics.find(
+    topic => topic.id === 'ustawienia-generatora'
+  )
+  const employmentProfilesTopic = topics.find(
+    topic => topic.id === 'profile-zatrudnienia'
   )
 
   assert.equal(pdfTopic?.title, 'Zapisywanie i drukowanie grafiku PDF')
@@ -251,10 +263,184 @@ test('pomoc opisuje tworzenie, uzupełnianie i publikowanie grafiku zgodnie z in
   assert.match(creationTopic?.body || '', /ilu pracowników, na jakich stanowiskach i w jakich godzinach/u)
   assert.match(creationTopic?.body || '', /\*\*Przygotuj dane generatora\*\*/u)
   assert.match(creationTopic?.body || '', /\*\*Utwórz grafik\*\*/u)
-  assert.match(creationTopic?.body || '', /nieobsadzonych/ui)
+  assert.match(
+    creationTopic?.body || '',
+    /\/pomoc\/okresy-dyspozycji/u
+  )
   assert.equal(availabilityTopic?.title, 'Wprowadzanie dyspozycji')
   assert.deepEqual(availabilityTopic?.access, ['can_view_schedule'])
   assert.match(availabilityTopic?.body || '', /Skontaktuj się z managerem|kontakt z managerem/ui)
+  assert.equal(availabilityPeriodsTopic?.title, 'Okresy dyspozycji')
+  assert.deepEqual(
+    availabilityPeriodsTopic?.access,
+    ['can_manage_schedule']
+  )
+  assert.match(
+    availabilityPeriodsTopic?.body || '',
+    /\*\*Grafik → Dyspozycje → Okresy dyspozycji\*\*/u
+  )
+  assert.match(
+    availabilityPeriodsTopic?.body || '',
+    /\*\*Otwórz dyspozycje\*\*/u
+  )
+  assert.match(availabilityPeriodsTopic?.body || '', /\*\*Wstrzymaj\*\*/u)
+  assert.match(
+    availabilityPeriodsTopic?.body || '',
+    /\*\*Otwórz mimo nieobsadzonych\*\*/u
+  )
+  assert.match(
+    availabilityPeriodsTopic?.body || '',
+    /Szablon modelu zapotrzebowania pozostaje/u
+  )
+  assert.match(
+    availabilityPeriodsTopic?.body || '',
+    /Nie usuwa przypisanego\s+zapotrzebowania/u
+  )
+  assert.match(
+    availabilityPeriodsTopic?.body || '',
+    /\/pomoc\/wprowadzanie-dyspozycji/u
+  )
+  assert.doesNotMatch(
+    availabilityPeriodsTopic?.body || '',
+    /snapshot|backend|dokument|warstwa/ui
+  )
+  assert.equal(demandModelsTopic?.title, 'Modele zapotrzebowania')
+  assert.deepEqual(demandModelsTopic?.access, ['can_manage_schedule'])
+  assert.match(
+    demandModelsTopic?.body || '',
+    /\*\*Grafik → Modele zapotrzebowania\*\*/u
+  )
+  assert.match(demandModelsTopic?.body || '', /\*\*Utwórz pusty szablon\*\*/u)
+  assert.match(demandModelsTopic?.body || '', /\*\*Powiel istniejący szablon\*\*/u)
+  assert.match(demandModelsTopic?.body || '', /\*\*\+ Dodaj stanowisko\*\*/u)
+  assert.match(demandModelsTopic?.body || '', /\*\*Liczbę osób\*\*/u)
+  assert.match(
+    demandModelsTopic?.body || '',
+    /Dotychczasowe ustawienia wybranych dni zostaną wtedy zastąpione/u
+  )
+  assert.match(
+    demandModelsTopic?.body || '',
+    /nie zmienia zapotrzebowania w okresach, które zostały już\s+otwarte, ani w istniejących grafikach/u
+  )
+  assert.match(
+    demandModelsTopic?.body || '',
+    /Modelu używanego przez okres dyspozycji nie można usunąć/u
+  )
+  assert.match(
+    demandModelsTopic?.body || '',
+    /\/pomoc\/okresy-dyspozycji/u
+  )
+  assert.doesNotMatch(
+    demandModelsTopic?.body || '',
+    /snapshot|backend|dokument|kolekcja|warstwa/ui
+  )
+  assert.equal(generatorSettingsTopic?.title, 'Ustawienia generatora')
+  assert.deepEqual(generatorSettingsTopic?.access, ['can_manage_schedule'])
+  assert.match(
+    generatorSettingsTopic?.body || '',
+    /\*\*Grafik → Ustawienia → Reguły generatora automatycznego\*\*/u
+  )
+  assert.match(generatorSettingsTopic?.body || '', /\*\*Twarda zasada\*\*/u)
+  assert.match(generatorSettingsTopic?.body || '', /\*\*Sugestia\*\*/u)
+  assert.match(generatorSettingsTopic?.body || '', /\*\*Wyłączona\*\*/u)
+  assert.match(
+    generatorSettingsTopic?.body || '',
+    /\*\*Uwzględniaj profile zatrudnienia\*\*/u
+  )
+  assert.match(generatorSettingsTopic?.body || '', /\*\*Uwzględniaj\*\*/u)
+  assert.match(generatorSettingsTopic?.body || '', /\*\*Ignoruj\*\*/u)
+  assert.match(generatorSettingsTopic?.body || '', /\*\*Minimum dla generatora\*\*/u)
+  assert.match(
+    generatorSettingsTopic?.body || '',
+    /poniżej minimum nie otrzyma automatycznego przydziału[\s\S]*\*\*Ignoruj\*\*/u
+  )
+  assert.match(
+    generatorSettingsTopic?.body || '',
+    /Samo uzupełnienie celu\s+godzinowego nie jest wystarczającym powodem/u
+  )
+  assert.match(
+    generatorSettingsTopic?.body || '',
+    /nie gwarantuje najlepszego możliwego\s+układu/u
+  )
+  assert.match(
+    generatorSettingsTopic?.body || '',
+    /\/pomoc\/profile-zatrudnienia/u
+  )
+  assert.match(
+    generatorSettingsTopic?.body || '',
+    /\/pomoc\/uzupelnianie-i-publikowanie-grafiku/u
+  )
+  assert.doesNotMatch(
+    generatorSettingsTopic?.body || '',
+    /snapshot|backend|dokument|kolekcja|warstwa/ui
+  )
+  assert.doesNotMatch(
+    generatorSettingsTopic?.body || '',
+    /przerw.*generator|generator.*przerw/ui
+  )
+
+  assert.equal(employmentProfilesTopic?.title, 'Profile zatrudnienia')
+  assert.deepEqual(
+    employmentProfilesTopic?.access,
+    ['can_manage_employees', 'can_manage_schedule']
+  )
+  assert.match(
+    employmentProfilesTopic?.body || '',
+    /\*\*Ustawienia → Profile zatrudnienia\*\*/u
+  )
+  assert.match(employmentProfilesTopic?.body || '', /\*\*Docelowa liczba godzin\*\*/u)
+  assert.match(employmentProfilesTopic?.body || '', /\*\*Okres rozliczeniowy\*\*/u)
+  assert.match(
+    employmentProfilesTopic?.body || '',
+    /Jeden tydzień jest liczony\s+od poniedziałku do niedzieli/u
+  )
+  assert.match(
+    employmentProfilesTopic?.body || '',
+    /jeden miesiąc obejmuje miesiąc kalendarzowy/u
+  )
+  assert.match(employmentProfilesTopic?.body || '', /\*\*Dopuszczalne odchylenie od celu\*\*/u)
+  assert.match(employmentProfilesTopic?.body || '', /\*\*Maksymalna liczba godzin dziennie\*\*/u)
+  assert.match(employmentProfilesTopic?.body || '', /\*\*Maksymalna liczba godzin tygodniowo\*\*/u)
+  assert.match(employmentProfilesTopic?.body || '', /\*\*Przerwa między zmianami\*\*/u)
+  assert.match(employmentProfilesTopic?.body || '', /\*\*Odpoczynek tygodniowy\*\*/u)
+  assert.match(employmentProfilesTopic?.body || '', /\*\*Dni pracy z rzędu\*\*/u)
+  assert.match(employmentProfilesTopic?.body || '', /\*\*Rotacja sobót i niedziel\*\*/u)
+  assert.match(
+    employmentProfilesTopic?.body || '',
+    /przedział prawidłowej realizacji celu/u
+  )
+  assert.match(
+    employmentProfilesTopic?.body || '',
+    /łącznie z granicami, jest dla generatora równie dobrym spełnieniem celu/u
+  )
+  assert.doesNotMatch(
+    employmentProfilesTopic?.body || '',
+    /Dolna wartość jest\s+zapisywana, ale obecnie nie zmienia propozycji generatora/u
+  )
+  assert.match(
+    employmentProfilesTopic?.body || '',
+    /Przerwy są informacją organizacyjną/u
+  )
+  assert.match(
+    employmentProfilesTopic?.body || '',
+    /Nie wpływają na układanie grafiku, zliczanie\s+godzin ani ostrzeżenia/u
+  )
+  assert.doesNotMatch(
+    employmentProfilesTopic?.body || '',
+    /wliczana do czasu pracy|przyszłego rejestratora/ui
+  )
+  assert.match(
+    employmentProfilesTopic?.body || '',
+    /przelicza tylko:[\s\S]*docelową liczbę godzin[\s\S]*dopuszczalnego odchylenia[\s\S]*maksimum godzin tygodniowo/u
+  )
+  assert.match(
+    employmentProfilesTopic?.body || '',
+    /\/pomoc\/ustawienia-generatora/u
+  )
+  assert.doesNotMatch(
+    employmentProfilesTopic?.body || '',
+    /snapshot|backend|dokument|kolekcja|warstwa/ui
+  )
   assert.match(
     creationTopic?.body || '',
     /\/pomoc\/uzupelnianie-i-publikowanie-grafiku/u
@@ -398,5 +584,21 @@ test('artykuł zachowuje zapytanie i wraca do wyników zamiast menu głównego',
   assert.match(articleSource, /highlight-query="query"/u)
   assert.match(articleSource, /watch\(hasAccess/u)
   assert.match(listSource, /consumeHelpScrollPosition/u)
-  assert.match(listSource, /window\.scrollTo/u)
+  assert.match(listSource, /helpScrollContainer\.value\?\.scrollTop/u)
+  assert.match(listSource, /helpScrollContainer\.value\.scrollTop = scrollY/u)
+})
+
+test('topbary pomocy pozostają nad lokalnie przewijaną treścią', async () => {
+  const articleSource = await readFile(resolve('src/views/HelpArticleView.vue'), 'utf8')
+  const listSource = await readFile(resolve('src/views/HelpView.vue'), 'utf8')
+
+  for (const source of [listSource, articleSource]) {
+    assert.match(source, /height:\s*calc\(100dvh - 40px\)/u)
+    assert.match(source, /overflow-y:\s*auto/u)
+    assert.match(source, /position:\s*sticky/u)
+    assert.match(source, /top:\s*0/u)
+    assert.match(source, /z-index:\s*20/u)
+    assert.match(source, /background:\s*#ffffff/u)
+    assert.match(source, /env\(safe-area-inset-top\)/u)
+  }
 })

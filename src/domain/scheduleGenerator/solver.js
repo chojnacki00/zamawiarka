@@ -18,6 +18,7 @@ import {
 } from './evaluateCandidates.js'
 import { normalizeScheduleGeneratorInput } from './normalizeInput.js'
 import { getShiftInterval, intervalsOverlap, shiftDateKey } from './time.js'
+import { evaluateTargetHours } from './targetHours.js'
 
 const DEFAULT_MAX_NODES = 25000
 const DEFAULT_BEAM_WIDTH = 128
@@ -33,8 +34,7 @@ const PROFILE_BALANCE_RULES = new Set([
   'minimumRest',
   'minimumWeeklyRest',
   'maximumConsecutiveDays',
-  'weekendRotation',
-  'breaks'
+  'weekendRotation'
 ])
 
 const clonePlain = value => {
@@ -148,6 +148,7 @@ const inputForState = (baseInput, state) => ({
 
 const getWarningMetrics = warnings => (warnings || []).reduce(
   (result, warning) => {
+    if (warning.rule === 'breaks') return result
     if (warning.code === REASON_CODES.LOW_COMPETENCY_RESERVE) return result
     const penalty = Number(warning.penalty || 1)
     if (PROFILE_BALANCE_RULES.has(warning.rule)) {
@@ -280,6 +281,11 @@ const buildEmployeeSummaries = input => {
         item.employeeId === employee.id
       ))
       const target = employee.effectiveEmploymentRules?.targetHours
+      const targetDefinition = evaluateTargetHours({
+        assignedHours: 0,
+        targetHours: target?.amount,
+        targetTolerance: employee.effectiveEmploymentRules?.targetTolerance
+      })
       const targetBoundaries = getTargetBoundaries(input, employee)
       const completeTargetBoundaries = targetBoundaries.filter(item => (
         isBoundaryCovered(input, item.dateFrom, item.dateTo)
@@ -290,12 +296,22 @@ const buildEmployeeSummaries = input => {
             item.date >= boundary.dateFrom && item.date <= boundary.dateTo
           ))
           .reduce((sum, item) => sum + getShiftHours(item), 0))
-        const targetHours = Number(target?.amount) || 0
+        const targetAssessment = evaluateTargetHours({
+          assignedHours,
+          targetHours: target?.amount,
+          targetTolerance: employee.effectiveEmploymentRules?.targetTolerance
+        })
         return {
           ...boundary,
           assignedHours,
-          targetHours,
-          deviationHours: roundHours(Math.abs(targetHours - assignedHours))
+          targetHours: targetAssessment?.targetHours ?? null,
+          targetLowerBound: targetAssessment?.lowerBound ?? null,
+          targetUpperBound: targetAssessment?.upperBound ?? null,
+          deviationHours: targetAssessment
+            ? roundHours(targetAssessment.deviationHours)
+            : null,
+          relativeSquaredDeviation:
+            targetAssessment?.relativeSquaredDeviation ?? 0
         }
       })
       const settlement = input.settlementPeriods.find(item => (
@@ -324,15 +340,16 @@ const buildEmployeeSummaries = input => {
           (sum, item) => sum + getShiftHours(item),
           0
         )),
-        targetHours: target?.applies
-          ? { amount: Number(target.amount), unit: target.unit }
+        targetHours: target?.applies && targetDefinition
+          ? { amount: targetDefinition.targetHours, unit: target.unit }
           : null,
         targetMode: input.generatorSettings.useEmploymentProfiles === true
           ? input.generatorSettings.profileRules?.targetHours?.mode || 'off'
           : 'off',
-        targetDeviationHours: target?.applies && targetPeriods.length > 0
+        targetDeviationHours: target?.applies && targetDefinition &&
+          targetPeriods.length > 0
           ? roundHours(targetPeriods.reduce(
-              (sum, item) => sum + item.deviationHours,
+              (sum, item) => sum + Number(item.deviationHours || 0),
               0
             ))
           : null,
@@ -350,18 +367,15 @@ const getTargetDeviation = input => {
   ) {
     return 0
   }
-  return roundHours(buildEmployeeSummaries(input).reduce(
+  return buildEmployeeSummaries(input).reduce(
     (sum, employee) => sum + employee.targetPeriods.reduce(
-      (periodSum, period) => {
-        const target = Number(period.targetHours)
-        if (!(target > 0)) return periodSum
-        const relativeDeviation = period.deviationHours / target
-        return periodSum + relativeDeviation * relativeDeviation
-      },
+      (periodSum, period) => periodSum + Number(
+        period.relativeSquaredDeviation || 0
+      ),
       0
     ),
     0
-  ))
+  )
 }
 
 const getInitialWorkload = input => {

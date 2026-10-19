@@ -229,7 +229,10 @@ profilu ma `effectiveEmploymentRules: null`.
     maxConsecutiveSaturdays,
     maxConsecutiveSundays
   },
-  breaks: [{ id, applies, afterHours, minutes, includedInWorkTime }]
+  breaks: [{
+    id, applies, afterHours, minutes,
+    includedInWorkTime // opcjonalne pole zgodnościowe, bez wpływu na obliczenia
+  }]
 }
 ```
 
@@ -287,8 +290,7 @@ rozstrzygnięte `effective` i `effectiveSource`.
     minimumRest: { mode },
     minimumWeeklyRest: { mode },
     maximumConsecutiveDays: { mode },
-    weekendRotation: { mode },
-    breaks: { mode }
+    weekendRotation: { mode }
   },
   competenceStars: {
     enabled,
@@ -296,6 +298,10 @@ rozstrzygnięte `effective` i `effectiveSource`.
   }
 }
 ```
+
+Zapis ustawień może zgodnościowo zawierać `profileRules.breaks.mode`. Pole jest
+tolerowane przy odczycie i zachowywane, ale nie wpływa na generator ani
+ostrzeżenia.
 
 `minimumAutomaticStars` jest niezależnym progiem automatycznego przydziału.
 Pracownik poniżej progu może nadal zostać przypisany ręcznie, ale generator nie
@@ -326,7 +332,7 @@ profil lub wymiar pracy, trzeba utworzyć nowy grafik.
 | Minimalny odpoczynek | brak wykonawczej walidacji | Dane istnieją w profilu i snapshotcie, ale reguła nie jest liczona. |
 | Minimalny odpoczynek tygodniowy | brak wykonawczej walidacji | Dane istnieją, brak algorytmu. |
 | Rotacja weekendów | brak wykonawczej walidacji | Dane istnieją, brak algorytmu i historii. |
-| Przerwy | brak wykonawczej walidacji | Dane istnieją. Generator nie dzieli zmian, więc trzeba ustalić, czy jest to tylko adnotacja/koszt czasu, czy ograniczenie obsady. |
+| Przerwy | informacja organizacyjna | Dane są zachowywane w profilu i kontekście planowania, ale nie wpływają na przydziały, godziny ani ostrzeżenia. |
 | `hard`/`suggestion`/`off` | `scheduleGeneratorSettingsStore.js` | Tryby są zapisane i zamrożone, lecz obecna ręczna ocena ich nie interpretuje. |
 | God Mode | `scheduleAssignments.js`, `GrafikRoboczyView.vue` | Dotyczy tylko ręcznej decyzji i zapisuje `godModeAccepted`; generator nie może omijać reguł `hard`. |
 
@@ -557,11 +563,17 @@ godzinowego nie uzasadnia naruszenia prośby. `unavailable` i nieobejmujące
 całej zmiany `partial` pozostają warunkami wykluczającymi.
 
 Odchylenie celu jest sumą kwadratów względnych odchyleń wszystkich pracowników
-z aktywnym celem. Dzięki temu przy niedoborze godzin proporcjonalny podział jest
-lepszy niż pozostawienie jednej osoby z zerem, nawet jeśli zwykła suma
-brakujących godzin byłaby taka sama. Osoby bez aktywnego celu nie otrzymują
-sztucznego celu; po kryteriach aktywnych zasad korzystają z neutralnego
-rozkładu obciążenia.
+z aktywnym celem. Dopuszczalny przedział jest domknięty i wynosi od
+`max(0, cel - minusHours)` do `cel + plusHours`. Każdy wynik wewnątrz tego
+przedziału ma odchylenie `0`; dokładna wartość celu nie jest w nim dodatkowo
+preferowana. Poza przedziałem odchylenie jest liczone od jego najbliższej
+granicy i dzielone przez cel przed podniesieniem do kwadratu. Dzięki temu przy
+niedoborze godzin proporcjonalny podział jest lepszy niż pozostawienie jednej
+osoby z zerem, nawet jeśli zwykła suma brakujących godzin byłaby taka sama.
+Osoby bez aktywnego celu nie otrzymują sztucznego celu; po kryteriach aktywnych
+zasad korzystają z neutralnego rozkładu obciążenia. Jawny cel `0` nie bierze
+udziału we względnym równoważeniu, aby uniknąć dzielenia przez zero, ale jego
+górna granica nadal podlega trybowi reguły.
 
 Po zbudowaniu propozycji solver wykonuje ograniczoną i deterministyczną korektę
 pojedynczych automatycznych przydziałów oraz zamian stanowisk. Korekta działa
@@ -585,8 +597,8 @@ celu, solver nie dopowiada brakujących godzin i zwraca ograniczenie
 - beam search jest algorytmem ograniczonym, więc po osiągnięciu limitu nie
   deklaruje matematycznego optimum;
 - solver nie optymalizuje kosztów finansowych;
-- nie rozmieszcza przerw wewnątrz zmiany i zwraca istniejące ograniczenie,
-  gdy taka reguła wymaga danych, których zmiana nie zawiera;
+- przerwy w trakcie pracy są informacją organizacyjną i nie wpływają na
+  obliczenia;
 - jakość kryteriów zależnych od historii jest ograniczona do historii
   przekazanej w wejściu; brak ciągłości pozostaje jednym zbiorczym
   ostrzeżeniem;
@@ -603,10 +615,11 @@ Tryb `off` konkretnej reguły usuwa jej wpływ na dopuszczalność, ocenę i
 ostrzeżenia. Tryb `suggestion` nie odrzuca kandydata, ale zapisuje ostrzeżenie i
 karę uwzględnianą po obsadzie, prośbach o wolne i celu godzinowym. Tryb `hard`
 odrzuca automatyczny przydział również podczas końcowych przeniesień i zamian.
-Twarda górna granica celu działa dla tygodnia, miesiąca i okresu
-rozliczeniowego. Reguła przerw jest wyjątkiem: model zmiany nie zawiera danych o
-rozmieszczeniu przerw, więc generator zgłasza jawne ograniczenie
-`BREAK_PLACEMENT_NOT_AVAILABLE` zamiast udawać jej egzekwowanie.
+Twarda górna granica celu `cel + plusHours` działa dla tygodnia, miesiąca i
+okresu rozliczeniowego. Dolna granica nie jest twardym minimum i nie powoduje
+tworzenia dodatkowych zmian. Informacje o przerwach w trakcie pracy nie są
+regułą generatora. Starsze wartości `includedInWorkTime` i trybu przerw są
+zachowywane zgodnościowo, ale nie zmieniają godzin, oceny ani ostrzeżeń.
 
 `individualScheduleSettings` jest kopiowane do snapshotu pracownika, ale nie ma
 obecnie zdefiniowanego kontraktu ani wpływu na generator. Nie należy traktować
@@ -665,10 +678,7 @@ zwykłych zmianach.
    wejście nie zawiera godzin z całego okresu.
 4. **Wagi sugestii.** `preferred_off`, cel godzin, minimum tygodniowego
    odpoczynku i weekendy potrzebują porównywalnych kar.
-5. **Przerwy.** Ponieważ generator nie dzieli zmian, trzeba ustalić, czy
-   reguła przerw wpływa na dopuszczalność zmiany, liczbę płatnych godzin czy
-   pozostaje tylko informacją.
-6. **Niedobór danych historycznych.** Trzeba zdecydować, czy brak ciągłości
+5. **Niedobór danych historycznych.** Trzeba zdecydować, czy brak ciągłości
    blokuje generator, czy pozwala uruchomić go z jawnym ostrzeżeniem i
    ograniczoną oceną.
 

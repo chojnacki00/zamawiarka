@@ -229,11 +229,6 @@ const rules = [
     key: 'weekendRotation',
     title: 'Rotacja sobót i niedziel',
     description: 'Soboty i niedziele są sprawdzane osobno według wartości zapisanych w profilu.'
-  },
-  {
-    key: 'breaks',
-    title: 'Przerwy w trakcie pracy',
-    description: 'Reguła przygotowana również dla przyszłego rejestratora czasu pracy.'
   }
 ]
 

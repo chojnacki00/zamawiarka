@@ -71,3 +71,15 @@ test('formularz czyści początek po zmianie jednostki albo długości', async (
     /updateSettlementPeriodConfiguration\([\s\S]*?\{ unit \}/
   )
 })
+
+test('formularz przedstawia przerwy wyłącznie jako informację organizacyjną', async () => {
+  const source = await readView()
+
+  assert.match(source, /Przerwy są informacją organizacyjną/)
+  assert.match(source, /Nie wpływają na układanie grafiku/)
+  assert.match(source, /ani zliczanie godzin/)
+  assert.match(source, /ręcznym przypisywaniu zmian/)
+  assert.doesNotMatch(source, /Przerwa wliczana do czasu pracy/)
+  assert.doesNotMatch(source, /v-model="breakRule\.includedInWorkTime"/)
+  assert.doesNotMatch(source, /przyszłego rejestratora czasu pracy/)
+})

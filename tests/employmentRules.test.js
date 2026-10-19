@@ -3,6 +3,7 @@ import test from 'node:test'
 import { createPinia, setActivePinia } from 'pinia'
 import {
   createDefaultEmploymentProfile,
+  normalizeEmploymentProfile,
   useScheduleEmploymentProfilesStore
 } from '../src/stores/scheduleEmploymentProfilesStore.js'
 import {
@@ -125,6 +126,51 @@ test('store odrzuca niespójny profil przed zapisem do Firebase', async () => {
     error => error.message ===
       'Maksymalna liczba godzin tygodniowo nie może być mniejsza niż górna granica celu: 50 h (cel 40 h + odchylenie 10 h).'
   )
+})
+
+test('normalizacja profilu zachowuje stare pole przerwy, ale nie dodaje go do nowych danych', () => {
+  const legacy = normalizeEmploymentProfile(createProfile({
+    breaks: [{
+      id: 'legacy-break',
+      applies: true,
+      afterHours: 6,
+      minutes: 30,
+      includedInWorkTime: false
+    }]
+  }))
+  const current = normalizeEmploymentProfile(createProfile({
+    breaks: [{
+      id: 'current-break',
+      applies: true,
+      afterHours: 6,
+      minutes: 30
+    }]
+  }))
+
+  assert.equal(legacy.breaks[0].includedInWorkTime, false)
+  assert.equal(
+    Object.hasOwn(current.breaks[0], 'includedInWorkTime'),
+    false
+  )
+})
+
+test('przerwy nie zmieniają ostrzeżeń ręcznego przypisania', () => {
+  const withoutBreaks = getWeekWarnings({
+    profile: createProfile({ breaks: [] })
+  })
+  const withLegacyUnpaidBreak = getWeekWarnings({
+    profile: createProfile({
+      breaks: [{
+        id: 'legacy-break',
+        applies: true,
+        afterHours: 1,
+        minutes: 120,
+        includedInWorkTime: false
+      }]
+    })
+  })
+
+  assert.deepEqual(withLegacyUnpaidBreak, withoutBreaks)
 })
 
 test('pozwala na maksimum równe lub większe od górnej granicy celu', () => {

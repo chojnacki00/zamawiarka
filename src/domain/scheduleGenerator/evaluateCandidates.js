@@ -23,6 +23,7 @@ import {
   intervalsOverlap,
   shiftDateKey
 } from './time.js'
+import { evaluateTargetHours } from './targetHours.js'
 
 const makeReason = ({
   code,
@@ -191,10 +192,6 @@ const evaluateProfileRules = ({ input, employee, shift, existingShifts }) => {
   }
 
   if (rules.targetHours?.applies) {
-    const tolerance = rules.targetTolerance?.applies
-      ? Number(rules.targetTolerance.plusHours) || 0
-      : 0
-    const upperBound = roundHours(Number(rules.targetHours.amount) + tolerance)
     const targetBoundary = getTargetBoundary({
       input,
       employee,
@@ -209,7 +206,20 @@ const evaluateProfileRules = ({ input, employee, shift, existingShifts }) => {
         ))
         .reduce((sum, item) => sum + getShiftHours(item), candidateHours))
       : null
-    if (targetPeriodHours !== null && targetPeriodHours > upperBound) {
+    const targetAssessment = targetPeriodHours === null
+      ? null
+      : evaluateTargetHours({
+          assignedHours: targetPeriodHours,
+          targetHours: rules.targetHours.amount,
+          targetTolerance: rules.targetTolerance
+        })
+    const upperBound = targetAssessment
+      ? roundHours(targetAssessment.upperBound)
+      : null
+    if (
+      targetPeriodHours !== null && upperBound !== null &&
+      targetPeriodHours > upperBound
+    ) {
       const employeeName = employee.fullNameSnapshot || employee.id
       addProfileFinding({
         input,
@@ -535,16 +545,6 @@ export const getGeneratorEvaluationLimitations = input => {
         code: LIMITATION_CODES.PERIOD_TARGET_BOUNDARY_UNRESOLVED,
         employeeId: employee.id,
         message: 'Cel godzinowy wymaga granic pełnego miesiąca albo okresu rozliczeniowego.'
-      })
-    }
-    if (
-      rules.breaks?.some(item => item?.applies) &&
-      input.generatorSettings.profileRules.breaks.mode !== 'off'
-    ) {
-      limitations.push({
-        code: LIMITATION_CODES.BREAK_PLACEMENT_NOT_AVAILABLE,
-        employeeId: employee.id,
-        message: 'Zmiana nie zawiera danych o rozmieszczeniu przerw.'
       })
     }
   })
