@@ -30,10 +30,12 @@
     "test:firestore-rules": "node scripts/runFirebaseEmulatorTests.mjs rules",
     "test:employee-auth-emulator": "node scripts/runFirebaseEmulatorTests.mjs auth",
     "test:schedule-availability-emulator": "node scripts/runFirebaseEmulatorTests.mjs availability",
+    "test:backup-emulator": "node scripts/runFirebaseEmulatorTests.mjs backup",
     "test:emulators": "node scripts/runFirebaseEmulatorTests.mjs all",
     "check:test-config": "node scripts/verifyFirebaseTestConfig.mjs",
     "deploy:test:rules": "node scripts/deployTestFirestoreRules.mjs --confirm-project=gasteomanager---test",
-    "preview": "vite preview"
+    "preview": "vite preview",
+    "convert:legacy-backup": "node scripts/convertLegacyBackup.mjs"
   },
   "dependencies": {
     "firebase": "^12.17.1",

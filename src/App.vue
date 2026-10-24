@@ -1965,6 +1965,8 @@ const loadSelectedRestaurantData = async () => {
 // --- KOLEKCJE ZAPISYWANE W KOPII ZAPASOWEJ ---
 // Główny dokument "state" jest zapisywany osobno.
 // Ta lista zawiera wyłącznie podkolekcje users/{uid}/...
+/* Usunięty mechanizm legacy pozostaje w historii Git. Nowy proces jest
+   obsługiwany przez BackupManager i zweryfikowane funkcje backendowe.
 const COLLECTIONS_TO_BACKUP = [
   'towary',
   'cartItems',
@@ -2190,6 +2192,7 @@ if (backupData.collections) {
     // =========================
     // SKĄD OTWARTO FORMULARZ TOWARU
     // =========================
+*/
     const towarFormSource = ref('towary')
 
 
@@ -6444,8 +6447,6 @@ const openZamawiarkaMenuFromHome = () => {
       settingsView,
       appVersion,
       aktywneModuly,
-      eksportujBackup,
-      wczytajBackup,
       recepturyView,
       isLoggedIn,
       isPublicAuthRoute,

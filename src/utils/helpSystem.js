@@ -66,14 +66,14 @@ const parseAccess = (value, fileName) => {
   if (!tags.length) {
     throw new Error(`[pomoc] ${fileName}: pole „access” nie może być puste.`)
   }
-  if (tags.includes('authenticated') && tags.length > 1) {
+  if ((tags.includes('authenticated') || tags.includes('owner')) && tags.length > 1) {
     throw new Error(
       `[pomoc] ${fileName}: „authenticated” nie może być łączone z uprawnieniami.`
     )
   }
 
   for (const tag of tags) {
-    if (tag !== 'authenticated' && !HELP_PERMISSION_KEYS.includes(tag)) {
+    if (!['authenticated', 'owner'].includes(tag) && !HELP_PERMISSION_KEYS.includes(tag)) {
       throw new Error(`[pomoc] ${fileName}: nieznany dostęp „${tag}”.`)
     }
   }
@@ -304,6 +304,7 @@ export const createHelpCatalog = modules => {
 export const canAccessHelpTopic = (topic, context) => {
   if (!topic || context?.principal === ACCESS_PRINCIPALS.NONE) return false
   if (context?.principal === ACCESS_PRINCIPALS.OWNER) return true
+  if (topic.access.includes('owner')) return false
   if (topic.access.includes('authenticated')) return true
   return accessContextHasAnyPermission(context, topic.access)
 }

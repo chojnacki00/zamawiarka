@@ -59,7 +59,7 @@
         👥 Grupy pracownicze
       </button>
 
-      <!-- SEKCJA KOPII ZAPASOWEJ (Tylko Główny Właściciel, brak dostępu dla jakiegokolwiek pracownika) -->
+      <!-- Funkcje właściciela (brak dostępu dla jakiegokolwiek pracownika) -->
       <div v-if="authorizationStore.isOwner">
         <button
           @click="router.push('/ustawienia/wlasne')"
@@ -69,26 +69,7 @@
           ⚙️ Ustawienia własne
         </button>
 
-        <button 
-          @click="showBackupOptions = !showBackupOptions" 
-          class="item-card" 
-          :class="{ 'item-card-active': showBackupOptions }"
-          style="width: 100%; text-align: center; margin-bottom: 15px; cursor: pointer; padding: 15px; font-size: 16px; font-weight: 600; color: #111827; display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;"
-        >
-          💾 Kopia zapasowa/wczytaj
-        </button>
-
-        <div v-if="showBackupOptions" style="display: flex; flex-direction: column; gap: 15px; margin-bottom: 15px;">
-          <button @click="eksportujBackup" class="item-card item-card-sub" style="width: 100%; text-align: center; cursor: pointer; padding: 15px; font-size: 16px; font-weight: 600; color: #111827; display: block;">
-            💾 Utwórz kopię zapasową
-          </button>
-
-          <button @click="triggerFileInput" class="item-card item-card-sub" style="width: 100%; text-align: center; cursor: pointer; padding: 15px; font-size: 16px; font-weight: 600; color: #111827; display: block;">
-            📂 Przywróć dane z pliku
-          </button>
-        </div>
-
-        <input type="file" ref="backupInputRef" style="display: none" accept=".json" @change="wczytajBackup" />
+        <BackupManager />
       </div>
 
     </div>
@@ -96,18 +77,10 @@
 </template>
 
 <script setup>
-import { ref, inject } from 'vue'
 import { useRouter } from 'vue-router'
 import { useAuthorizationStore } from '../stores/authorizationStore.js'
+import BackupManager from '../components/BackupManager.vue'
 
 const router = useRouter()
 const authorizationStore = useAuthorizationStore()
-const { eksportujBackup, wczytajBackup } = inject('appContext')
-
-const showBackupOptions = ref(false)
-const backupInputRef = ref(null)
-
-const triggerFileInput = () => {
-  if (backupInputRef.value) backupInputRef.value.click()
-}
 </script>

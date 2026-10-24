@@ -219,6 +219,8 @@ const createEmployeeAvailabilityHandler = ({
   const authTime = Number(auth.token?.auth_time || 0)
   const memberRef = db.collection('restaurants').doc(restaurantId)
     .collection('members').doc(auth.uid)
+  const backupRestoreLockRef = db.collection('restaurants').doc(restaurantId)
+    .collection('backupControl').doc('restore')
   const sessionRef = memberRef.collection('deviceSessions').doc(String(authTime))
   const employeeCollection = db.collection('users').doc(restaurantId)
     .collection('employees')
@@ -232,13 +234,27 @@ const createEmployeeAvailabilityHandler = ({
     const profileRef = db.collection('users').doc(restaurantId)
       .collection('permissionProfiles')
       .doc(member?.permissionProfileId || '__missing__')
-    const [employeeSnapshot, profileSnapshot, sessionSnapshot, employeesSnapshot] =
+    const [
+      employeeSnapshot,
+      profileSnapshot,
+      sessionSnapshot,
+      employeesSnapshot,
+      backupRestoreLockSnapshot
+    ] =
       await Promise.all([
         transaction.get(employeeRef),
         transaction.get(profileRef),
         transaction.get(sessionRef),
-        transaction.get(employeeCollection)
+        transaction.get(employeeCollection),
+        transaction.get(backupRestoreLockRef)
       ])
+    if (backupRestoreLockSnapshot.exists) {
+      throw new HttpsError(
+        'aborted',
+        'Trwa przywracanie kopii danych. Spróbuj ponownie po jego zakończeniu.',
+        { code: 'backup-restore-in-progress' }
+      )
+    }
     const employee = employeeSnapshot.data()
     assertEmployeeAccess({
       auth,

@@ -319,6 +319,39 @@ test('zapis wielu dni jest atomowy, gdy choć jeden dzień pogarsza obsadę', as
   assert.equal(secondDateSnapshot.exists(), false)
 })
 
+test('aktywna operacja przywracania blokuje także zapis dyspozycji przez backend', async () => {
+  const employee = await createVerifiedClient('employee-a')
+  const second = await createVerifiedClient('employee-b')
+  const third = await createVerifiedClient('employee-c')
+  await seedScenario({
+    'employee-a': employee,
+    'employee-b': second,
+    'employee-c': third
+  })
+  await seed([[
+    `restaurants/${restaurantId}/backupControl/restore`,
+    {
+      operationId: 'restore-in-progress',
+      status: 'running',
+      expiresAt: Timestamp.fromMillis(Date.now() + 60_000)
+    }
+  ]])
+
+  await assert.rejects(
+    callSave(employee, [entry(dates[0], 'full')]),
+    error => (
+      error?.code === 'functions/aborted' &&
+      error?.details?.code === 'backup-restore-in-progress'
+    )
+  )
+  assert.equal(
+    (await readAsAdmin(
+      `users/${restaurantId}/grafik_dyspozycyjnosc/employee-a_${dates[0]}`
+    )).exists(),
+    false
+  )
+})
+
 test('nadrzędny wpis managera pozostaje obowiązujący po zapisie pracownika', async () => {
   const employee = await createVerifiedClient('employee-a')
   const second = await createVerifiedClient('employee-b')

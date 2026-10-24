@@ -9,10 +9,14 @@ const {
   onDocumentUpdated
 } = require('firebase-functions/v2/firestore')
 const { HttpsError, onCall } = require('firebase-functions/v2/https')
+const { onSchedule } = require('firebase-functions/v2/scheduler')
 const webpush = require('web-push')
 const {
   createEmployeeAvailabilityHandler
 } = require('./employeeAvailability.js')
+const {
+  createBackupHandlers
+} = require('./backupService.js')
 const {
   NOTIFICATION_TYPES,
   buildNotificationContent,
@@ -58,9 +62,69 @@ const AVAILABILITY_RUNTIME_OPTIONS = Object.freeze({
   memory: '256MiB',
   timeoutSeconds: 30
 })
+const BACKUP_RUNTIME_OPTIONS = Object.freeze({
+  region: REGION,
+  minInstances: 0,
+  maxInstances: 1,
+  concurrency: 1,
+  memory: '512MiB',
+  timeoutSeconds: 540,
+  retry: false
+})
+const BACKUP_CLEANUP_RUNTIME_OPTIONS = Object.freeze({
+  region: REGION,
+  minInstances: 0,
+  maxInstances: 1,
+  concurrency: 1,
+  memory: '256MiB',
+  timeoutSeconds: 540
+})
 const scheduleAvailabilityDomainPromise = import(
   './scheduleAvailabilityDomain.mjs'
 )
+
+const backupHandlers = createBackupHandlers({
+  db: getFirestore(),
+  HttpsError,
+  projectId: process.env.GCLOUD_PROJECT || null
+})
+
+exports.createRestaurantBackup = onCall(
+  BACKUP_RUNTIME_OPTIONS,
+  backupHandlers.createRestaurantBackup
+)
+
+exports.previewRestaurantBackup = onCall(
+  BACKUP_RUNTIME_OPTIONS,
+  backupHandlers.previewRestaurantBackup
+)
+
+exports.restoreRestaurantBackup = onCall(
+  BACKUP_RUNTIME_OPTIONS,
+  backupHandlers.restoreRestaurantBackup
+)
+
+exports.recoverRestaurantBackup = onCall(
+  BACKUP_RUNTIME_OPTIONS,
+  backupHandlers.recoverRestaurantBackup
+)
+
+exports.getRestaurantBackupOperation = onCall(
+  BACKUP_RUNTIME_OPTIONS,
+  backupHandlers.getRestaurantBackupOperation
+)
+
+exports.getActiveRestaurantBackupOperation = onCall(
+  BACKUP_RUNTIME_OPTIONS,
+  backupHandlers.getActiveRestaurantBackupOperation
+)
+
+exports.cleanupCompletedBackupOperations = onSchedule({
+  ...BACKUP_CLEANUP_RUNTIME_OPTIONS,
+  schedule: 'every day 03:15',
+  timeZone: 'Europe/Warsaw',
+  retryCount: 0
+}, backupHandlers.cleanupCompletedBackupOperations)
 
 exports.saveEmployeeAvailability = onCall(
   AVAILABILITY_RUNTIME_OPTIONS,

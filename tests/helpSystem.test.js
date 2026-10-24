@@ -202,12 +202,38 @@ test('tematy są automatycznie odkrywane, a Pomoc znajduje się tylko w menu gł
   const routerSource = await readFile(resolve('src/router.js'), 'utf8')
   const topics = createHelpCatalog(modules)
 
-  assert.equal(topics.length, 14)
+  assert.equal(topics.length, 15)
   assert.match(catalogSource, /import\.meta\.glob\('\.\/topics\/\*\.md'/u)
   assert.match(homeSource, /navigateWithEffect\('\/pomoc'\)/u)
   assert.doesNotMatch(zamawiarkaSource, /ZamawiarkaPomocView|nowyWidok.*pomoc/u)
   assert.match(routerSource, /resolveHelpArticleAccess/u)
   assert.match(routerSource, /to\.name === 'PomocArtykul'/u)
+})
+
+test('pomoc o kopii danych jest dostępna wyłącznie właścicielowi', async () => {
+  const topicsDirectory = resolve('src/help/topics')
+  const files = (await readdir(topicsDirectory)).filter(file => file.endsWith('.md'))
+  const modules = Object.fromEntries(await Promise.all(files.map(async file => [
+    `./topics/${file}`,
+    await readFile(resolve(topicsDirectory, file), 'utf8')
+  ])))
+  const topics = createHelpCatalog(modules)
+  const backupTopic = topics.find(topic => topic.id === 'kopia-danych-aplikacji')
+
+  assert.deepEqual(backupTopic?.access, ['owner'])
+  assert.equal(canAccessHelpTopic(backupTopic, context({
+    principal: ACCESS_PRINCIPALS.OWNER
+  })), true)
+  assert.equal(canAccessHelpTopic(backupTopic, context({
+    permissions: {
+      can_manage_roles: true,
+      can_manage_employees: true,
+      can_manage_schedule: true
+    }
+  })), false)
+  assert.match(backupTopic?.body || '', /nie obejmuje bieżącego koszyka/iu)
+  assert.match(backupTopic?.body || '', /nie jest pełną kopią usług Firebase/iu)
+  assert.match(backupTopic?.body || '', /numer/u)
 })
 
 test('pomoc opisuje tworzenie, uzupełnianie i publikowanie grafiku zgodnie z interfejsem', async () => {

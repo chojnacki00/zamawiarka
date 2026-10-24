@@ -16,9 +16,13 @@ const modes = {
     only: 'auth,firestore,functions',
     command: 'node --test --test-concurrency=1 tests/scheduleAvailabilityBackend.emulator.test.js'
   },
+  backup: {
+    only: 'auth,firestore,functions',
+    command: 'node --test --test-concurrency=1 tests/backupBackend.emulator.test.js'
+  },
   all: {
     only: 'auth,firestore,functions',
-    command: 'node --test --test-concurrency=1 tests/firestoreRules.emulator.test.js tests/notificationRules.emulator.test.js tests/employeeAuthEmulator.test.js tests/scheduleAvailabilityBackend.emulator.test.js'
+    command: 'node --test --test-concurrency=1 tests/firestoreRules.emulator.test.js tests/notificationRules.emulator.test.js tests/employeeAuthEmulator.test.js tests/scheduleAvailabilityBackend.emulator.test.js tests/backupBackend.emulator.test.js'
   }
 }
 
