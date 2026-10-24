@@ -546,14 +546,15 @@ test('temat bazy towarów opisuje rzeczywiste filtry, PDF i formularz', async ()
   assert.match(productsTopic?.body || '', /nie zamówienie z koszyka/u)
   assert.match(productsTopic?.body || '', /\*\*Kiedy zamówienie\*\*/u)
   assert.match(productsTopic?.body || '', /Towar może należeć do kilku kategorii/u)
-  assert.match(productsTopic?.body || '', /\*\*Cena netto\*\* — opcjonalna/u)
-  assert.match(productsTopic?.body || '', /\*\*Stawka VAT\*\* — opcjonalna/u)
+  assert.match(productsTopic?.body || '', /Brak ceny netto lub stawki VAT oznacza towar jako niekompletny/u)
+  assert.match(productsTopic?.body || '', /Towary bez numeru znajdują się na końcu listy/u)
+  assert.match(productsTopic?.body || '', /Jeśli kilka towarów ma ten sam numer, są ułożone alfabetycznie/u)
   assert.match(productsTopic?.body || '', /nie oblicza tej różnicy automatycznie/u)
   assert.match(
     productsTopic?.body || '',
     /\[«Ustawienia Zamawiarki»\]\(\/pomoc\/ustawienia-zamawiarki\)/u
   )
-  assert.match(productsTopic?.body || '', /wpisz `2,5`/u)
+  assert.match(productsTopic?.body || '', /np\. `2,5`, aby umieścić towar między pozycjami 2 i 3/u)
   assert.ok(settingsTopic)
   assert.equal(sanitizeHelpLink('/pomoc/ustawienia-zamawiarki'), '/pomoc/ustawienia-zamawiarki')
   assert.match(zamawiarkaSource, /title="Generuj PDF"/u)

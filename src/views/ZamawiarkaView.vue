@@ -1071,7 +1071,7 @@ selectedWhoOrders !== 'wszystkie'
 
 
       <div class="supplier-form-group">
-        <label class="supplier-form-label">Cena netto (opcjonalnie)</label>
+        <label class="supplier-form-label">Cena netto</label>
         <input
           v-model="customCartItemForm.price"
           type="number"
@@ -1083,7 +1083,7 @@ selectedWhoOrders !== 'wszystkie'
       </div>
 
       <div class="supplier-form-group">
-        <label class="supplier-form-label">Stawka VAT (opcjonalnie)</label>
+        <label class="supplier-form-label">Stawka VAT</label>
         <input
           v-model="customCartItemForm.vat"
           type="number"
@@ -2085,7 +2085,7 @@ selectedWhoOrders !== 'wszystkie'
           </div>
 
           <div class="supplier-form-group">
-            <label class="supplier-form-label">Cena netto (opcjonalnie)</label>
+            <label class="supplier-form-label">Cena netto</label>
             <input
   v-model="towarForm.netPrice"
   type="text"
@@ -2096,7 +2096,7 @@ selectedWhoOrders !== 'wszystkie'
           </div>
 
           <div class="supplier-form-group">
-            <label class="supplier-form-label">Stawka VAT (opcjonalnie)</label>
+            <label class="supplier-form-label">Stawka VAT</label>
            <input
   v-model="towarForm.vat"
   type="text"
@@ -2255,11 +2255,12 @@ selectedWhoOrders !== 'wszystkie'
         </div>
 
                 <!-- MODAL: KIEDY ZAMÓWIENIE -->
-        <div
-          v-if="showOrderTimingModal"
-          class="supplier-modal-overlay contained-modal-overlay product-field-modal-overlay"
-        >
-          <div class="supplier-modal-card contained-modal-card product-field-modal-card">
+        <Teleport to="body">
+          <div
+            v-if="showOrderTimingModal"
+            class="supplier-modal-overlay contained-modal-overlay product-field-modal-overlay"
+          >
+            <div class="supplier-modal-card contained-modal-card product-field-modal-card">
             <div class="contained-modal-body">
               <h3 class="supplier-modal-title">WYBIERZ: KIEDY ZAMÓWIENIE</h3>
 
@@ -2303,17 +2304,19 @@ selectedWhoOrders !== 'wszystkie'
                 Zatwierdź
               </button>
             </div>
+            </div>
           </div>
-        </div>
+        </Teleport>
 
 
 
         <!-- MODAL: KTO ZAMAWIA -->
-        <div
-          v-if="showWhoOrdersModal"
-          class="supplier-modal-overlay contained-modal-overlay product-field-modal-overlay"
-        >
-          <div class="supplier-modal-card contained-modal-card product-field-modal-card">
+        <Teleport to="body">
+          <div
+            v-if="showWhoOrdersModal"
+            class="supplier-modal-overlay contained-modal-overlay product-field-modal-overlay"
+          >
+            <div class="supplier-modal-card contained-modal-card product-field-modal-card">
             <div class="contained-modal-body">
               <h3 class="supplier-modal-title">WYBIERZ: KTO ZAMAWIA</h3>
 
@@ -2357,19 +2360,21 @@ selectedWhoOrders !== 'wszystkie'
                 Zatwierdź
               </button>
             </div>
+            </div>
           </div>
-        </div>
+        </Teleport>
 
         
         
         
         
         <!-- MODAL: KATEGORIA TOWARU -->
-        <div
-          v-if="showCategoriesModal"
-          class="supplier-modal-overlay contained-modal-overlay product-field-modal-overlay"
-        >
-          <div class="supplier-modal-card contained-modal-card product-field-modal-card">
+        <Teleport to="body">
+          <div
+            v-if="showCategoriesModal"
+            class="supplier-modal-overlay contained-modal-overlay product-field-modal-overlay"
+          >
+            <div class="supplier-modal-card contained-modal-card product-field-modal-card">
             <div class="contained-modal-body">
               <h3 class="supplier-modal-title">WYBIERZ: KATEGORIA TOWARU</h3>
 
@@ -2413,15 +2418,17 @@ selectedWhoOrders !== 'wszystkie'
                 Zatwierdź
               </button>
             </div>
+            </div>
           </div>
-        </div>
+        </Teleport>
 
         <!-- MODAL: ILOŚĆ MAX -->
-        <div
-          v-if="showMaxQtyModal"
-          class="supplier-modal-overlay contained-modal-overlay product-field-modal-overlay"
-        >
-          <div class="supplier-modal-card contained-modal-card product-field-modal-card">
+        <Teleport to="body">
+          <div
+            v-if="showMaxQtyModal"
+            class="supplier-modal-overlay contained-modal-overlay product-field-modal-overlay"
+          >
+            <div class="supplier-modal-card contained-modal-card product-field-modal-card">
             <div class="contained-modal-body">
               <h3 class="supplier-modal-title">USTAW: ILOŚĆ MAX</h3>
 
@@ -2429,7 +2436,7 @@ selectedWhoOrders !== 'wszystkie'
               <div
                 v-for="itemName in towarForm.orderTimings"
                 :key="itemName"
-                style="display:flex; align-items:center; justify-content:space-between; gap:12px;"
+                class="product-field-max-row"
               >
                 <div style="font-size:14px; color:#111827;">
                   {{ itemName }}
@@ -2438,9 +2445,8 @@ selectedWhoOrders !== 'wszystkie'
                 <input
                 v-model="tempMaxQtyByOrderTiming[itemName]"
                 type="text"
-                class="supplier-form-input"
+                class="supplier-form-input product-field-max-input"
                 placeholder="Np. 15 kg / według potrzeb"
-                style="width:160px; padding:8px 10px;"
                 />
               </div>
               </div>
@@ -2463,8 +2469,9 @@ selectedWhoOrders !== 'wszystkie'
                 Zatwierdź
               </button>
             </div>
+            </div>
           </div>
-        </div>
+        </Teleport>
       </div>
     </div>
 

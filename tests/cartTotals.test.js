@@ -107,8 +107,9 @@ test('pozycję jednorazową można zapisać bez ceny i VAT, a puste wartości po
     readFile(new URL('../src/App.vue', import.meta.url), 'utf8')
   ])
 
-  assert.match(viewSource, /Cena netto \(opcjonalnie\)/u)
-  assert.match(viewSource, /Stawka VAT \(opcjonalnie\)/u)
+  assert.match(viewSource, /class="supplier-form-label">Cena netto<\/label>/u)
+  assert.match(viewSource, /class="supplier-form-label">Stawka VAT<\/label>/u)
+  assert.doesNotMatch(viewSource, /Cena netto \(opcjonalnie\)|Stawka VAT \(opcjonalnie\)/u)
   assert.match(appSource, /const price = rawPrice \? parseCartNetPrice\(rawPrice\) : null/u)
   assert.match(appSource, /const vatRate = rawVat \? parseCartVatRate\(rawVat\) : null/u)
   assert.match(appSource, /netPrice:\s*price,\s*\n\s*vat:\s*vatRate/u)

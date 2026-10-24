@@ -24,8 +24,8 @@ Wybierz przycisk **+**, a następnie uzupełnij formularz:
 - **Nazwa** — nazwa towaru.
 - **Jednostka miary** — jednostka, w której określasz ilość towaru.
 - **Hurtownia** — dostawca, u którego zamawiasz towar.
-- **Cena netto** — opcjonalna cena bez VAT za wskazaną jednostkę.
-- **Stawka VAT** — opcjonalna stawka podatku przypisana do towaru.
+- **Cena netto** — cena bez VAT za wskazaną jednostkę. Pole może pozostać puste.
+- **Stawka VAT** — stawka podatku przypisana do towaru. Pole może pozostać puste.
 - **Magazyn** — miejsce w lokalu, w którym przechowujesz towar.
 - **Kiedy zamówienie** — dni lub okresy, w których zamawiasz towar. Możesz wybrać kilka opcji.
 - **Kto zamawia** — nazwa osoby lub stanowiska odpowiedzialnego za zamawianie. Jest to etykieta, a nie konto pracownika.
@@ -36,13 +36,13 @@ Wybierz przycisk **+**, a następnie uzupełnij formularz:
 
 Opcja **aktywne** decyduje, czy towar jest dostępny podczas tworzenia zamówienia.
 
+Brak ceny netto lub stawki VAT oznacza towar jako niekompletny, ale nadal możesz go zapisać i zamawiać.
+
 Listy używane w formularzu przygotujesz w **Zamawiarka → Ustawienia**. Więcej informacji znajdziesz w pomocy [«Ustawienia Zamawiarki»](/pomoc/ustawienia-zamawiarki).
 
 ### Pozycja wyświetlania
 
-Niższy dodatni numer umieszcza towar wcześniej na liście **Zrób zamówienie**. Możesz w ten sposób ułożyć towary zgodnie z kolejnością produktów w magazynie i łatwiej sprawdzać zapasy.
-
-Możesz używać liczb z częścią dziesiętną. Aby umieścić towar między pozycjami 2 i 3, wpisz `2,5`. Dzięki temu nie musisz zmieniać numerów pozostałych towarów.
+Towary z podanym numerem pojawiają się w kolejności od najmniejszego do największego. Jeśli kilka towarów ma ten sam numer, są ułożone alfabetycznie. Towary bez numeru znajdują się na końcu listy, również alfabetycznie. Możesz użyć liczby z przecinkiem, np. `2,5`, aby umieścić towar między pozycjami 2 i 3.
 
 ### Ilość max
 

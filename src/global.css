@@ -1289,6 +1289,42 @@ textarea {
   max-height: none;
 }
 
+/* Selektory formularza są teleportowane obok głównej aplikacji. Warstwa 851
+   umieszcza je dokładnie nad akcjami formularza (850), bez ingerowania w
+   globalne okna systemowe aplikacji. */
+.product-field-modal-overlay {
+  z-index: 851;
+  overscroll-behavior: contain;
+}
+
+.product-field-modal-card {
+  width: min(420px, 100%);
+  min-width: 0;
+  box-sizing: border-box;
+}
+
+.product-field-modal-card .contained-modal-body,
+.product-field-modal-card .contained-modal-actions {
+  min-width: 0;
+  box-sizing: border-box;
+}
+
+.product-field-max-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px 12px;
+}
+
+.product-field-max-input {
+  width: min(160px, 100%);
+  min-width: 0;
+  flex: 1 1 160px;
+  box-sizing: border-box;
+  padding: 8px 10px;
+}
+
 @media (max-height: 520px) {
   .contained-modal-body {
     padding-top: 14px;

@@ -1002,6 +1002,11 @@ import {
   normalizeProductDisplayOrder,
   parseProductDisplayOrder
 } from './utils/productDisplayOrder.js'
+import {
+  getProductMissingFields,
+  isProductIncomplete
+} from './utils/productCompleteness.js'
+import { compareProductsForOrdering } from './utils/productOrdering.js'
 import { resetProductFormModalRefs } from './utils/productFormModalState.js'
 import {
   createInactivityLockController,
@@ -4946,88 +4951,14 @@ const getWarehouse = (item) => {
 // =========================
 // TOWAR - CZY NIEPEŁNY
 // =========================
-const isTowarIncomplete = (item) => {
-  const hasName = String(item.name || '').trim() !== ''
-  const hasUnit = String(item.unit || '').trim() !== ''
-  const hasSupplier = String(item.supplier || '').trim() !== ''
-  const hasWarehouse = String(item.warehouse || '').trim() !== ''
-  const hasOrderTimings =
-    Array.isArray(item.orderTimings) && item.orderTimings.length > 0
-  const hasWhoOrders =
-    Array.isArray(item.whoOrders) && item.whoOrders.length > 0
-  const hasCategories =
-    Array.isArray(item.categories) && item.categories.length > 0
-  const hasDisplayOrder = String(item.displayOrder || '').trim() !== ''
-
-  const hasMaxQty =
-    item.maxQtyByOrderTiming &&
-    typeof item.maxQtyByOrderTiming === 'object' &&
-    Object.values(item.maxQtyByOrderTiming).some(value => String(value || '').trim() !== '')
-
-  return !(
-    hasName &&
-    hasUnit &&
-    hasSupplier &&
-    hasWarehouse &&
-    hasOrderTimings &&
-    hasWhoOrders &&
-    hasCategories &&
-    hasDisplayOrder &&
-    hasMaxQty
-  )
-}
+const isTowarIncomplete = item => isProductIncomplete(item)
 
 
 
 // =========================
 // TOWAR - BRAKUJĄCE POLA
 // =========================
-const getTowarMissingFields = (item) => {
-  const missingFields = []
-
-  if (String(item.name || '').trim() === '') {
-    missingFields.push('Nazwa')
-  }
-
-  if (String(item.unit || '').trim() === '') {
-    missingFields.push('Jednostka miary')
-  }
-
-  if (String(item.supplier || '').trim() === '') {
-    missingFields.push('Hurtownia')
-  }
-
-  if (String(item.warehouse || '').trim() === '') {
-  missingFields.push('Magazyn')
-}
-
-  if (!Array.isArray(item.orderTimings) || item.orderTimings.length === 0) {
-    missingFields.push('Kiedy zamówienie')
-  }
-
-  if (!Array.isArray(item.whoOrders) || item.whoOrders.length === 0) {
-    missingFields.push('Kto zamawia')
-  }
-
-  if (!Array.isArray(item.categories) || item.categories.length === 0) {
-    missingFields.push('Kategoria towaru')
-  }
-
-  if (String(item.displayOrder || '').trim() === '') {
-    missingFields.push('Pozycja wyświetlania w zrób zamówienie')
-  }
-
-  const hasMaxQty =
-    item.maxQtyByOrderTiming &&
-    typeof item.maxQtyByOrderTiming === 'object' &&
-    Object.values(item.maxQtyByOrderTiming).some(value => String(value || '').trim() !== '')
-
-  if (!hasMaxQty) {
-    missingFields.push('Ilość max')
-  }
-
-  return missingFields
-}
+const getTowarMissingFields = item => getProductMissingFields(item)
 
 
 
@@ -5253,27 +5184,7 @@ const filteredCartItems = computed(() => {
  const filteredProducts = computed(() => {
       return filteredZamowienieTowary.value
         .slice()
-        .sort((a, b) => {
-          const aOrder = parseProductDisplayOrder(a.displayOrder)
-          const bOrder = parseProductDisplayOrder(b.displayOrder)
-
-          const aValid = aOrder !== null && aOrder > 0
-          const bValid = bOrder !== null && bOrder > 0
-
-          // oba mają poprawny displayOrder
-          if (aValid && bValid) {
-            return aOrder - bOrder
-          }
-
-          // tylko a ma → a wyżej
-          if (aValid) return -1
-
-          // tylko b ma → b wyżej
-          if (bValid) return 1
-
-          // oba nie mają → kolejność bez zmian
-          return 0
-        })
+        .sort(compareProductsForOrdering)
         .map(item => {
   let maxQtyLabel = ''
 
