@@ -107,16 +107,19 @@ const isExternalLink = href => /^https?:\/\//i.test(String(href || ''))
 
 .help-markdown h1 {
   margin: 0 0 18px;
+  color: #0f4c81;
   font-size: 25px;
 }
 
 .help-markdown h2 {
   margin: 26px 0 10px;
+  color: #1d4ed8;
   font-size: 20px;
 }
 
 .help-markdown h3 {
   margin: 22px 0 8px;
+  color: #0369a1;
   font-size: 18px;
 }
 

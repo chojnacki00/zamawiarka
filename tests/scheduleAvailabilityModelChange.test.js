@@ -12,9 +12,12 @@ import {
   findAvailabilityPeriodRangeConflicts
 } from '../src/utils/schedulePeriodDemandLifecycle.js'
 import {
-  buildManagerCoverageWarningMessage,
   evaluateAvailabilityDayCoverage
 } from '../src/utils/scheduleAvailabilityCoverage.js'
+import {
+  buildManagerAvailabilityFeedbackPresentation,
+  evaluateManagerAvailabilityFeedback
+} from '../src/utils/managerAvailabilityFeedback.js'
 import { resolveEffectiveAvailability } from '../src/utils/schedulePlanningContext.js'
 
 const dateKey = '2027-01-04'
@@ -180,12 +183,15 @@ test('zachowane dyspozycje są oceniane z nowym modelem i można zmniejszyć nie
   })
   assert.equal(improvedCoverage.status, 'shortage')
   assert.equal(improvedCoverage.shortageCount, 1)
+  const feedback = evaluateManagerAvailabilityFeedback({
+    dateKey,
+    currentCoverage: secondPeriodShortage,
+    proposedCoverage: improvedCoverage
+  })
+  assert.equal(feedback.type, 'info')
   assert.match(
-    buildManagerCoverageWarningMessage(
-      secondPeriodShortage,
-      improvedCoverage
-    ),
-    /nadal będzie miał problem z obsadą/u
+    buildManagerAvailabilityFeedbackPresentation([feedback]).summary,
+    /nie zwiększy ona istniejących braków/u
   )
 })
 
@@ -236,8 +242,10 @@ test('własny zapis pracownika przechodzi przez zaufaną kontrolę backendu', as
 
   assert.match(employeeSave, /saveEmployeeAvailability/u)
   assert.doesNotMatch(employeeSave, /writeBatch\(db\)/u)
-  assert.match(managerSave, /getManagerCoverageWarning/u)
+  assert.match(managerSave, /getManagerCoverageFeedback/u)
+  assert.match(source, /evaluateManagerAvailabilityFeedback/u)
   assert.match(source, /Zapisz mimo ostrzeżenia/u)
+  assert.match(source, /managerCoverageFeedbackModal\.type === 'warning'/u)
   assert.match(source, /Dyspozycja pracownika/u)
   assert.match(source, /Dyspozycja nadrzędna/u)
   assert.match(source, /nadal obowiązuje dyspozycja ustawiona przez/u)

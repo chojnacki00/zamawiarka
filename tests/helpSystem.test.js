@@ -202,7 +202,7 @@ test('tematy są automatycznie odkrywane, a Pomoc znajduje się tylko w menu gł
   const routerSource = await readFile(resolve('src/router.js'), 'utf8')
   const topics = createHelpCatalog(modules)
 
-  assert.equal(topics.length, 15)
+  assert.equal(topics.length, 16)
   assert.match(catalogSource, /import\.meta\.glob\('\.\/topics\/\*\.md'/u)
   assert.match(homeSource, /navigateWithEffect\('\/pomoc'\)/u)
   assert.doesNotMatch(zamawiarkaSource, /ZamawiarkaPomocView|nowyWidok.*pomoc/u)
@@ -234,6 +234,26 @@ test('pomoc o kopii danych jest dostępna wyłącznie właścicielowi', async ()
   assert.match(backupTopic?.body || '', /nie obejmuje bieżącego koszyka/iu)
   assert.match(backupTopic?.body || '', /nie jest pełną kopią usług Firebase/iu)
   assert.match(backupTopic?.body || '', /numer/u)
+})
+
+test('pomoc o grupach pracowniczych opisuje dezaktywację bez sugerowania usunięcia', async () => {
+  const topicsDirectory = resolve('src/help/topics')
+  const files = (await readdir(topicsDirectory)).filter(file => file.endsWith('.md'))
+  const modules = Object.fromEntries(await Promise.all(files.map(async file => [
+    `./topics/${file}`,
+    await readFile(resolve(topicsDirectory, file), 'utf8')
+  ])))
+  const topic = createHelpCatalog(modules).find(
+    item => item.id === 'grupy-pracownicze'
+  )
+
+  assert.equal(topic?.title, 'Grupy pracownicze')
+  assert.equal(topic?.category, 'Ustawienia')
+  assert.deepEqual(topic?.access, ['can_manage_employees'])
+  assert.match(topic?.body || '', /Ustawienia → Grupy pracownicze/u)
+  assert.match(topic?.body || '', /przy zapisywaniu grafiku do PDF/u)
+  assert.match(topic?.body || '', /Grupa nie jest usuwana/u)
+  assert.match(topic?.body || '', /Dotychczasowe przypisania pracowników pozostają/u)
 })
 
 test('pomoc opisuje tworzenie, uzupełnianie i publikowanie grafiku zgodnie z interfejsem', async () => {
@@ -296,6 +316,16 @@ test('pomoc opisuje tworzenie, uzupełnianie i publikowanie grafiku zgodnie z in
   assert.equal(availabilityTopic?.title, 'Wprowadzanie dyspozycji')
   assert.deepEqual(availabilityTopic?.access, ['can_view_schedule'])
   assert.match(availabilityTopic?.body || '', /Skontaktuj się z managerem|kontakt z managerem/ui)
+  assert.match(
+    availabilityTopic?.body || '',
+    /Domyślnie każdego dnia masz ustawione „Mogę cały dzień”/u
+  )
+  assert.match(availabilityTopic?.body || '', /czerwonymi pasami/u)
+  assert.match(availabilityTopic?.body || '', /„Prośba o wolne” nie jest blokowana/u)
+  assert.match(availabilityTopic?.body || '', /Wpis managera ma pierwszeństwo/u)
+  assert.match(availabilityTopic?.body || '', /„Informacjach dodatkowych”/u)
+  assert.match(availabilityTopic?.body || '', /\*\*E\*\* — nadrzędna dyspozycja/u)
+  assert.match(availabilityTopic?.body || '', /\*\*N\*\* — do dyspozycji dodano notatkę/u)
   assert.equal(availabilityPeriodsTopic?.title, 'Okresy dyspozycji')
   assert.deepEqual(
     availabilityPeriodsTopic?.access,

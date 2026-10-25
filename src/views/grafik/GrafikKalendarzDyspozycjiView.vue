@@ -1166,38 +1166,88 @@
 
 
 <div
-  v-if="managerCoverageWarningModal.visible"
+  v-if="managerCoverageFeedbackModal.visible"
   class="app-dialog-overlay"
-  @click.self="closeManagerCoverageWarning"
+  @click.self="closeManagerCoverageFeedback"
 >
-  <div class="app-dialog-card">
-    <div class="app-dialog-icon">
-      ⚠️
+  <div
+    class="app-dialog-card manager-coverage-feedback-card"
+    :class="`is-${managerCoverageFeedbackModal.type}`"
+  >
+    <div class="app-dialog-icon" aria-hidden="true">
+      {{ managerCoverageFeedbackModal.type === 'warning' ? '⚠️' : 'ℹ️' }}
     </div>
 
     <div class="app-dialog-title">
-      Ostrzeżenie o obsadzie
+      {{ managerCoverageFeedbackModal.type === 'warning'
+        ? 'Ostrzeżenie o obsadzie'
+        : 'Informacja o obsadzie' }}
     </div>
 
-    <div class="app-dialog-message">
-      {{ managerCoverageWarningModal.message }}
+    <div class="app-dialog-message manager-coverage-feedback-message">
+      <p>{{ managerCoverageFeedbackModal.summary }}</p>
+
+      <section
+        v-for="section in managerCoverageFeedbackModal.sections"
+        :key="section.title"
+        class="manager-coverage-feedback-section"
+        :class="`is-${section.tone}`"
+      >
+        <strong>{{ section.title }}</strong>
+        <article
+          v-for="day in section.days"
+          :key="`${section.title}-${day.dateKey}`"
+          class="manager-coverage-feedback-day"
+        >
+          <b>{{ day.dateLabel }} — {{ day.shortageLabel }}</b>
+          <ul>
+            <li
+              v-for="shortage in day.shortages"
+              :key="`${shortage.positionId}-${shortage.from}-${shortage.to}`"
+            >
+              {{ shortage.positionName }}, {{ shortage.from }}–{{ shortage.to }}:
+              brak {{ shortage.missingCount }}
+              {{ shortage.missingCount === 1 ? 'osoby' : 'osób' }}
+            </li>
+          </ul>
+        </article>
+      </section>
+
+      <section
+        v-if="managerCoverageFeedbackModal.preferredDays.length"
+        class="manager-coverage-feedback-section is-warning"
+      >
+        <strong>Wykorzystanie prośby o wolne</strong>
+        <p
+          v-for="day in managerCoverageFeedbackModal.preferredDays"
+          :key="`preferred-${day.dateKey}`"
+        >
+          {{ day.dateLabel }} — pełna obsada będzie możliwa tylko z wykorzystaniem
+          pracownika mającego prośbę o wolne.
+        </p>
+      </section>
     </div>
 
     <div class="app-dialog-actions">
       <button
         type="button"
         class="app-dialog-button app-dialog-cancel"
-        @click="closeManagerCoverageWarning"
+        @click="closeManagerCoverageFeedback"
       >
-        Wróć
+        Anuluj
       </button>
 
       <button
         type="button"
-        class="app-dialog-button app-dialog-delete"
+        class="app-dialog-button"
+        :class="managerCoverageFeedbackModal.type === 'warning'
+          ? 'app-dialog-delete'
+          : 'app-dialog-ok'"
         @click="confirmManagerAvailabilitySave"
       >
-        Zapisz mimo ostrzeżenia
+        {{ managerCoverageFeedbackModal.type === 'warning'
+          ? 'Zapisz mimo ostrzeżenia'
+          : 'Zapisz' }}
       </button>
     </div>
   </div>
@@ -1439,9 +1489,12 @@ import {
   shouldIgnoreScheduleListenerError
 } from '../../utils/scheduleAvailabilityAccess.js'
 import {
-  buildManagerCoverageWarningMessage,
   evaluateAvailabilityDayCoverage
 } from '../../utils/scheduleAvailabilityCoverage.js'
+import {
+  buildManagerAvailabilityFeedbackPresentation,
+  evaluateManagerAvailabilityFeedback
+} from '../../utils/managerAvailabilityFeedback.js'
 import {
   saveEmployeeAvailability
 } from '../../services/employeeAvailability.js'
@@ -1816,11 +1869,17 @@ const teamEditTimeFrom = ref('00:00')
 const teamEditTimeTo = ref('00:00')
 const teamEditNote = ref('')
 const isSavingTeamAvailability = ref(false)
-const managerCoverageWarningModal = ref({
+const createEmptyManagerCoverageFeedbackModal = () => ({
   visible: false,
-  message: '',
+  type: 'info',
+  summary: '',
+  sections: [],
+  preferredDays: [],
   saveSource: null
 })
+const managerCoverageFeedbackModal = ref(
+  createEmptyManagerCoverageFeedbackModal()
+)
 const hasTeamAvailabilityChanges = computed(() => {
   const availability = editingTeamEmployee.value?.availability
 
@@ -2010,15 +2069,12 @@ const closeTeamAvailabilityEdit = () => {
   isTeamAvailabilityEditOpen.value = false
 }
 
-const closeManagerCoverageWarning = () => {
-  managerCoverageWarningModal.value = {
-    visible: false,
-    message: '',
-    saveSource: null
-  }
+const closeManagerCoverageFeedback = () => {
+  managerCoverageFeedbackModal.value =
+    createEmptyManagerCoverageFeedbackModal()
 }
 
-const getManagerCoverageWarning = (
+const getManagerCoverageFeedback = (
   employee,
   dateKey
 ) => {
@@ -2053,7 +2109,7 @@ const getManagerCoverageWarning = (
     proposedTimeTo !== currentTimeTo
 
   if (!changesAvailabilityRules) {
-    return ''
+    return null
   }
 
   const currentCoverage = evaluateDayCoverage(
@@ -2076,17 +2132,21 @@ const getManagerCoverageWarning = (
     }
   )
 
-  return buildManagerCoverageWarningMessage(
-    currentCoverage,
-    proposedCoverage
-  )
+  return buildManagerAvailabilityFeedbackPresentation([
+    evaluateManagerAvailabilityFeedback({
+      dateKey,
+      dateLabel: formatCompactDateKey(dateKey),
+      currentCoverage,
+      proposedCoverage
+    })
+  ])
 }
 
 const confirmManagerAvailabilitySave = async () => {
   const saveSource =
-    managerCoverageWarningModal.value.saveSource
+    managerCoverageFeedbackModal.value.saveSource
 
-  closeManagerCoverageWarning()
+  closeManagerCoverageFeedback()
 
   if (saveSource === 'employee') {
     await saveEmployeeViewAsManager(true)
@@ -2139,15 +2199,15 @@ const saveTeamAvailability = async (
   }
 
   if (!ignoreCoverageWarning) {
-    const warningMessage = getManagerCoverageWarning(
+    const feedback = getManagerCoverageFeedback(
       employee,
       dateKey
     )
 
-    if (warningMessage) {
-      managerCoverageWarningModal.value = {
+    if (feedback) {
+      managerCoverageFeedbackModal.value = {
         visible: true,
-        message: warningMessage,
+        ...feedback,
         saveSource: 'team'
       }
 
@@ -2384,10 +2444,12 @@ const restoreEmployeeAvailability = async (
 }
 
 
-const getEmployeeViewManagerCoverageWarning = async (
+const getEmployeeViewManagerCoverageFeedback = async (
   employee,
   selectedDates
 ) => {
+  const feedbacks = []
+
   for (const dateKey of selectedDates) {
     const currentTeamAvailability =
       await fetchTeamAvailabilityRecordsForDay(dateKey)
@@ -2444,19 +2506,15 @@ const getEmployeeViewManagerCoverageWarning = async (
       }
     )
 
-    const warningMessage =
-      buildManagerCoverageWarningMessage(
-        currentCoverage,
-        proposedCoverage,
-        formatCompactDateKey(dateKey)
-      )
-
-    if (warningMessage) {
-      return warningMessage
-    }
+    feedbacks.push(evaluateManagerAvailabilityFeedback({
+      dateKey,
+      dateLabel: formatCompactDateKey(dateKey),
+      currentCoverage,
+      proposedCoverage
+    }))
   }
 
-  return ''
+  return buildManagerAvailabilityFeedbackPresentation(feedbacks)
 }
 
 const saveEmployeeViewAsManager = async (
@@ -2487,16 +2545,16 @@ const saveEmployeeViewAsManager = async (
   }
 
   if (!ignoreCoverageWarning) {
-    const warningMessage =
-      await getEmployeeViewManagerCoverageWarning(
+    const feedback =
+      await getEmployeeViewManagerCoverageFeedback(
         employee,
         selectedDates
       )
 
-    if (warningMessage) {
-      managerCoverageWarningModal.value = {
+    if (feedback) {
+      managerCoverageFeedbackModal.value = {
         visible: true,
-        message: warningMessage,
+        ...feedback,
         saveSource: 'employee'
       }
 
@@ -3104,11 +3162,8 @@ const clearManagerScheduleAvailabilityData = () => {
   isDemandDetailsExpanded.value = false
   isTeamAvailabilityEditOpen.value = false
   editingTeamEmployee.value = null
-  managerCoverageWarningModal.value = {
-    visible: false,
-    message: '',
-    saveSource: null
-  }
+  managerCoverageFeedbackModal.value =
+    createEmptyManagerCoverageFeedbackModal()
   isLoadingTeamAvailability.value = false
 }
 

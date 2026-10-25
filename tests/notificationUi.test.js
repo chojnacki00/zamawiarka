@@ -77,6 +77,8 @@ test('centrum bezpiecznie zarządza całą historią bez zmiany subskrypcji', as
   assert.match(component, /Oznacz wszystkie jako przeczytane/)
   assert.match(component, /Wyczyścić historię powiadomień/)
   assert.match(component, /class="notification-clear-action"/)
+  assert.match(component, /aria-label="Wyczyść powiadomienia"/)
+  assert.match(component, /<polyline points="3 6 5 6 21 6"/)
   assert.match(component, /await store\.markAllAsRead\(\)/)
   assert.match(component, /await store\.clearHistory\(\)/)
   assert.match(component, /const closePanel = \(\) => \{[\s\S]*clearTransientPanelState\(\)/)
@@ -172,5 +174,9 @@ test('centrum ma spójne ikony, wyróżnioną listę i właściwe akcje', async 
   assert.match(source, /\.notification-item\.unread \{[^}]*border-left: 4px solid #2563eb/)
   assert.doesNotMatch(source, /\.notification-item\.unread \{[^}]*border-right/)
   assert.match(source, /\.notification-actions \{[^}]*justify-content: flex-end/)
-  assert.match(source, /\.notification-clear-action \{[^}]*width: fit-content/)
+  assert.match(source, /\.notification-clear-action \{[^}]*width: 42px[^}]*border-radius: 50%/)
+  assert.ok(
+    source.indexOf('class="notification-clear-action"') <
+      source.indexOf('v-if="clearConfirmationVisible"')
+  )
 })

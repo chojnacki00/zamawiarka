@@ -179,7 +179,9 @@ onMounted(async () => {
 
 .help-topbar h1 {
   margin: 0;
+  color: #020617;
   font-size: 22px;
+  font-weight: 900;
   text-align: center;
 }
 
@@ -324,8 +326,9 @@ onMounted(async () => {
 
 .help-groups h2 {
   margin: 0 0 10px 2px;
-  color: #334155;
+  color: #1d4ed8;
   font-size: 15px;
+  font-weight: 900;
   letter-spacing: 0.03em;
   text-transform: uppercase;
 }

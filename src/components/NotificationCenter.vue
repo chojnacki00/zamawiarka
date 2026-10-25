@@ -35,12 +35,29 @@
     >
       <header>
         <h2>Powiadomienia</h2>
-        <button
-          class="notification-panel-close"
-          type="button"
-          aria-label="Zamknij powiadomienia"
-          @click="closePanel"
-        >×</button>
+        <div class="notification-header-actions">
+          <button
+            class="notification-clear-action"
+            type="button"
+            aria-label="Wyczyść powiadomienia"
+            title="Wyczyść powiadomienia"
+            :disabled="historyActionBusy || store.items.length === 0"
+            @click="openClearConfirmation"
+          >
+            <svg viewBox="0 0 24 24" aria-hidden="true">
+              <polyline points="3 6 5 6 21 6" />
+              <path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2" />
+              <line x1="10" y1="11" x2="10" y2="17" />
+              <line x1="14" y1="11" x2="14" y2="17" />
+            </svg>
+          </button>
+          <button
+            class="notification-panel-close"
+            type="button"
+            aria-label="Zamknij powiadomienia"
+            @click="closePanel"
+          >×</button>
+        </div>
       </header>
       <div v-if="clearConfirmationVisible" class="notification-clear-confirmation">
         <strong>Wyczyścić historię powiadomień?</strong>
@@ -114,14 +131,6 @@
             </button>
           </div>
         </template>
-        <button
-          class="notification-clear-action"
-          type="button"
-          :disabled="historyActionBusy || store.items.length === 0"
-          @click="openClearConfirmation"
-        >
-          Wyczyść powiadomienia
-        </button>
       </template>
     </section>
   </div>
@@ -380,6 +389,7 @@ onBeforeUnmount(() => {
 .notification-panel { position: absolute; top: 52px; right: 0; width: min(360px, calc(100vw - 24px)); max-height: min(520px, calc(100dvh - 86px)); overflow: auto; box-sizing: border-box; padding: 14px; border: 1px solid #dbe3ef; border-radius: 18px; background: #fff; box-shadow: 0 20px 55px rgba(15,23,42,.22); }
 .notification-panel header { position: sticky; top: -14px; display: flex; align-items: center; justify-content: space-between; margin: -14px -14px 8px; padding: 14px; background: #fff; }
 .notification-panel h2 { margin: 0; color: #0f172a; font-size: 19px; font-weight: 900; }
+.notification-header-actions { display: flex; align-items: center; gap: 7px; }
 .notification-panel header .notification-panel-close { display: grid; width: 42px; height: 42px; flex: 0 0 auto; place-items: center; padding: 0; border: 0; border-radius: 50%; color: #fff; background: #ef4444; font-size: 25px; line-height: 1; cursor: pointer; }
 .notification-actions { display: flex; justify-content: flex-end; padding: 2px 0 10px; }
 .notification-actions button, .notification-clear-action, .notification-clear-confirmation button { min-height: 40px; border: 1px solid #cbd5e1; border-radius: 11px; color: #1e3a8a; background: #fff; font-size: 12px; font-weight: 800; cursor: pointer; }
@@ -397,7 +407,8 @@ onBeforeUnmount(() => {
 .notification-empty { color: #64748b; text-align: center; }
 .notification-error { color: #b91c1c; }
 .notification-action-message { margin: 8px 0; color: #166534; font-size: 12px; font-weight: 700; }
-.notification-clear-action { display: block; width: fit-content; max-width: 100%; margin: 12px 0 0 auto; padding: 9px 12px; border-color: #fecaca; color: #b91c1c; background: #fff7f7; }
+.notification-clear-action { display: grid; width: 42px; height: 42px; flex: 0 0 42px; place-items: center; padding: 0; border-color: #fecaca; border-radius: 50%; color: #b91c1c; background: #fff7f7; }
+.notification-clear-action svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
 .notification-clear-confirmation { display: grid; gap: 9px; margin-top: 4px; padding: 12px; border: 1px solid #fecaca; border-radius: 14px; background: #fff7f7; }
 .notification-clear-confirmation strong { color: #991b1b; font-size: 14px; }
 .notification-clear-confirmation p { margin: 0; color: #7f1d1d; font-size: 12px; line-height: 1.45; }
