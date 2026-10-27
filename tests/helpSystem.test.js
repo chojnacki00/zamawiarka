@@ -202,7 +202,7 @@ test('tematy są automatycznie odkrywane, a Pomoc znajduje się tylko w menu gł
   const routerSource = await readFile(resolve('src/router.js'), 'utf8')
   const topics = createHelpCatalog(modules)
 
-  assert.equal(topics.length, 16)
+  assert.equal(topics.length, 17)
   assert.match(catalogSource, /import\.meta\.glob\('\.\/topics\/\*\.md'/u)
   assert.match(homeSource, /navigateWithEffect\('\/pomoc'\)/u)
   assert.doesNotMatch(zamawiarkaSource, /ZamawiarkaPomocView|nowyWidok.*pomoc/u)
@@ -254,6 +254,29 @@ test('pomoc o grupach pracowniczych opisuje dezaktywację bez sugerowania usuni�
   assert.match(topic?.body || '', /przy zapisywaniu grafiku do PDF/u)
   assert.match(topic?.body || '', /Grupa nie jest usuwana/u)
   assert.match(topic?.body || '', /Dotychczasowe przypisania pracowników pozostają/u)
+})
+
+test('pomoc o profilach uprawnień opisuje zakres i ochronę własnego profilu', async () => {
+  const topicsDirectory = resolve('src/help/topics')
+  const files = (await readdir(topicsDirectory)).filter(file => file.endsWith('.md'))
+  const modules = Object.fromEntries(await Promise.all(files.map(async file => [
+    `./topics/${file}`,
+    await readFile(resolve(topicsDirectory, file), 'utf8')
+  ])))
+  const topic = createHelpCatalog(modules).find(
+    item => item.id === 'profile-uprawnien'
+  )
+
+  assert.equal(topic?.title, 'Profile uprawnień')
+  assert.equal(topic?.category, 'Ustawienia')
+  assert.deepEqual(topic?.access, [
+    'can_manage_roles',
+    'can_manage_employees'
+  ])
+  assert.match(topic?.body || '', /Jeden profil może być przypisany kilku osobom/u)
+  assert.match(topic?.body || '', /Nie możesz edytować profilu przypisanego do Twojego konta/u)
+  assert.match(topic?.body || '', /zarówno jego obecny, jak i nowy profil/u)
+  assert.match(topic?.body || '', /Właściciel restauracji może zarządzać wszystkimi profilami/u)
 })
 
 test('pomoc opisuje tworzenie, uzupełnianie i publikowanie grafiku zgodnie z interfejsem', async () => {

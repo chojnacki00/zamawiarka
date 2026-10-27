@@ -25,7 +25,7 @@ test('formularz pozwala odpiąć profil i zapisuje pracownika oraz członkostwo 
 
   assert.match(viewSource, /<option value="">Brak profilu uprawnień<\/option>/)
   assert.doesNotMatch(viewSource, /Wybierz wymagany profil uprawnień/)
-  assert.match(viewSource, /permissionProfileId:\s*\n\s*form\.value\.permissionProfileId \|\| null/)
+  assert.match(viewSource, /permissionProfileId:\s*\n\s*isPermissionProfileSelectionLocked\.value[\s\S]*originalPermissionProfileId\.value[\s\S]*form\.value\.permissionProfileId \|\| null/)
   assert.doesNotMatch(viewSource, /syncEmployeeMembershipProfile\(\{/)
 
   const updateSource = employeeStoreSource.slice(

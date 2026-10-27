@@ -159,7 +159,8 @@ const identityInvitationDocuments = ({
   createdAt = null,
   expiresAt = null,
   status = 'pending',
-  createdByAuthUid = 'owner-auth'
+  createdByAuthUid = 'owner-auth',
+  permissionAssignmentVersion = 1
 } = {}) => {
   const slotId = `${restaurantId}__${employeeId}`
   const emailHash = 'e'.repeat(64)
@@ -176,6 +177,9 @@ const identityInvitationDocuments = ({
       restaurantId,
       employeeId,
       permissionProfileId: profileId,
+      ...(permissionAssignmentVersion == null
+        ? {}
+        : { permissionAssignmentVersion }),
       emailNormalized: email,
       emailHash,
       targetAuthUid,
@@ -1021,6 +1025,10 @@ test('manager zespołu tworzy zaproszenie, a zwykły pracownik nie', async () =>
     ['users/restaurant-a/employees/employee-1', {
       aktywny: true,
       permissionProfileId: 'profile-1'
+    }],
+    ['users/restaurant-a/permissionProfiles/profile-1', {
+      nazwa: 'Profil bez dodatkowych uprawnień',
+      uprawnienia: {}
     }]
   ])
   const managerDb = context({ uid: 'manager-auth', email: 'manager@example.com' }).firestore()
@@ -2690,7 +2698,10 @@ test('manager atomowo odpina i ponownie przypina profil pracownika oraz członko
     uid: 'manager-auth',
     employeeId: 'manager-employee',
     profileId: 'manager-profile',
-    permissions: { can_manage_employees: true }
+    permissions: {
+      can_manage_employees: true,
+      can_view_schedule: true
+    }
   })
   await seed([
     ['users/restaurant-a/permissionProfiles/employee-profile', {
@@ -2762,6 +2773,760 @@ test('manager atomowo odpina i ponownie przypina profil pracownika oraz członko
   })
   await assertSucceeds(attachBatch.commit())
   await assertSucceeds(getDoc(oldProfileRef))
+})
+
+test('manager zespołu nie eskaluje uprawnień przez pracownika, członkostwo, batch, utworzenie ani zaproszenie', async () => {
+  await seedEmployeeAccess({
+    uid: 'manager-auth',
+    employeeId: 'manager-employee',
+    profileId: 'manager-profile',
+    permissions: { can_manage_employees: true }
+  })
+  await seed([
+    ['users/restaurant-a/permissionProfiles/basic-profile', {
+      nazwa: 'Profil podstawowy',
+      uprawnienia: {}
+    }],
+    ['users/restaurant-a/permissionProfiles/roles-profile', {
+      nazwa: 'Zarządzanie rolami',
+      uprawnienia: { can_manage_roles: true }
+    }],
+    ['users/restaurant-a/employees/employee-only-target', {
+      id: 'employee-only-target',
+      imie: 'Osoba',
+      nazwisko: 'Pierwsza',
+      aktywny: true,
+      permissionProfileId: 'basic-profile'
+    }],
+    ['restaurants/restaurant-a/members/employee-only-auth', memberData({
+      uid: 'employee-only-auth',
+      restaurantId: 'restaurant-a',
+      employeeId: 'employee-only-target',
+      permissionProfileId: 'basic-profile'
+    })],
+    ['users/restaurant-a/employees/member-only-target', {
+      id: 'member-only-target',
+      imie: 'Osoba',
+      nazwisko: 'Druga',
+      aktywny: true,
+      permissionProfileId: 'roles-profile'
+    }],
+    ['restaurants/restaurant-a/members/member-only-auth', memberData({
+      uid: 'member-only-auth',
+      restaurantId: 'restaurant-a',
+      employeeId: 'member-only-target',
+      permissionProfileId: 'basic-profile'
+    })],
+    ['users/restaurant-a/employees/batch-target', {
+      id: 'batch-target',
+      imie: 'Osoba',
+      nazwisko: 'Trzecia',
+      aktywny: true,
+      permissionProfileId: 'basic-profile'
+    }],
+    ['restaurants/restaurant-a/members/batch-auth', memberData({
+      uid: 'batch-auth',
+      restaurantId: 'restaurant-a',
+      employeeId: 'batch-target',
+      permissionProfileId: 'basic-profile'
+    })],
+    ['users/restaurant-a/employees/invitation-target', {
+      id: 'invitation-target',
+      imie: 'Osoba',
+      nazwisko: 'Zapraszana',
+      email: 'invite@example.com',
+      aktywny: true,
+      permissionProfileId: 'roles-profile'
+    }],
+    ['users/restaurant-a/employees/activation-target', {
+      id: 'activation-target',
+      imie: 'Osoba',
+      nazwisko: 'Aktywowana',
+      email: 'activation@example.com',
+      aktywny: true,
+      permissionProfileId: 'roles-profile'
+    }],
+    ...identityInvitationDocuments({
+      tokenHash: 'c'.repeat(64),
+      employeeId: 'activation-target',
+      profileId: 'roles-profile',
+      email: 'activation@example.com',
+      createdByAuthUid: 'manager-auth',
+      permissionAssignmentVersion: null
+    })
+  ])
+
+  const managerDb = context({
+    uid: 'manager-auth',
+    email: 'manager@example.com'
+  }).firestore()
+
+  await assertFails(updateDoc(doc(
+    managerDb,
+    'users/restaurant-a/employees/employee-only-target'
+  ), { permissionProfileId: 'roles-profile' }))
+
+  await assertFails(updateDoc(doc(
+    managerDb,
+    'restaurants/restaurant-a/members/member-only-auth'
+  ), { permissionProfileId: 'roles-profile' }))
+
+  const escalationBatch = writeBatch(managerDb)
+  escalationBatch.update(doc(
+    managerDb,
+    'users/restaurant-a/employees/batch-target'
+  ), { permissionProfileId: 'roles-profile' })
+  escalationBatch.update(doc(
+    managerDb,
+    'restaurants/restaurant-a/members/batch-auth'
+  ), { permissionProfileId: 'roles-profile' })
+  await assertFails(escalationBatch.commit())
+
+  await assertFails(setDoc(doc(
+    managerDb,
+    'users/restaurant-a/employees/created-with-roles'
+  ), {
+    id: 'created-with-roles',
+    imie: 'Nowa',
+    nazwisko: 'Osoba',
+    aktywny: true,
+    permissionProfileId: 'roles-profile'
+  }))
+
+  await assertFails(writeIdentityInvitation({
+    db: managerDb,
+    options: {
+      tokenHash: 'b'.repeat(64),
+      employeeId: 'invitation-target',
+      profileId: 'roles-profile',
+      email: 'invite@example.com',
+      createdByAuthUid: 'manager-auth'
+    }
+  }))
+
+  const activationDb = context({
+    uid: 'activation-auth',
+    email: 'activation@example.com'
+  }).firestore()
+  await assertFails(acceptIdentityInvitation({
+    db: activationDb,
+    tokenHash: 'c'.repeat(64),
+    uid: 'activation-auth',
+    employeeId: 'activation-target',
+    profileId: 'roles-profile'
+  }))
+
+  await testEnv.withSecurityRulesDisabled(async adminContext => {
+    const adminDb = adminContext.firestore()
+    const [employeeOnly, memberOnly, batchEmployee, batchMember] =
+      await Promise.all([
+        getDoc(doc(
+          adminDb,
+          'users/restaurant-a/employees/employee-only-target'
+        )),
+        getDoc(doc(
+          adminDb,
+          'restaurants/restaurant-a/members/member-only-auth'
+        )),
+        getDoc(doc(
+          adminDb,
+          'users/restaurant-a/employees/batch-target'
+        )),
+        getDoc(doc(
+          adminDb,
+          'restaurants/restaurant-a/members/batch-auth'
+        ))
+      ])
+    assert.equal(employeeOnly.data().permissionProfileId, 'basic-profile')
+    assert.equal(memberOnly.data().permissionProfileId, 'basic-profile')
+    assert.equal(batchEmployee.data().permissionProfileId, 'basic-profile')
+    assert.equal(batchMember.data().permissionProfileId, 'basic-profile')
+  })
+})
+
+test('manager zespołu przypisuje profile równe lub węższe i edytuje dane silniejszego pracownika bez zmiany profilu', async () => {
+  await seedEmployeeAccess({
+    uid: 'manager-auth',
+    employeeId: 'manager-employee',
+    profileId: 'manager-profile',
+    permissions: {
+      can_manage_employees: true,
+      can_view_schedule: true
+    }
+  })
+  await seed([
+    ['users/restaurant-a/permissionProfiles/equal-profile', {
+      nazwa: 'Profil równy',
+      uprawnienia: {
+        can_manage_employees: true,
+        can_view_schedule: true
+      }
+    }],
+    ['users/restaurant-a/permissionProfiles/narrow-profile', {
+      nazwa: 'Profil węższy',
+      uprawnienia: { can_view_schedule: true }
+    }],
+    ['users/restaurant-a/permissionProfiles/strong-profile', {
+      nazwa: 'Profil silniejszy',
+      uprawnienia: { can_manage_roles: true }
+    }],
+    ['users/restaurant-a/employees/equal-target', {
+      id: 'equal-target',
+      imie: 'Równa',
+      nazwisko: 'Osoba',
+      aktywny: true,
+      permissionProfileId: null
+    }],
+    ['restaurants/restaurant-a/members/equal-auth', memberData({
+      uid: 'equal-auth',
+      restaurantId: 'restaurant-a',
+      employeeId: 'equal-target',
+      permissionProfileId: null
+    })],
+    ['users/restaurant-a/employees/strong-target', {
+      id: 'strong-target',
+      imie: 'Silna',
+      nazwisko: 'Osoba',
+      aktywny: true,
+      permissionProfileId: 'strong-profile'
+    }],
+    ['restaurants/restaurant-a/members/strong-auth', memberData({
+      uid: 'strong-auth',
+      restaurantId: 'restaurant-a',
+      employeeId: 'strong-target',
+      permissionProfileId: 'strong-profile'
+    })],
+    [`restaurants/restaurant-a/members/strong-auth/deviceSessions/${AUTH_TIME}`, {
+      deviceId: 'strong-device',
+      restaurantId: 'restaurant-a',
+      employeeId: 'strong-target',
+      authUid: 'strong-auth',
+      authTime: AUTH_TIME,
+      status: 'active'
+    }]
+  ])
+
+  const managerDb = context({
+    uid: 'manager-auth',
+    email: 'manager@example.com'
+  }).firestore()
+  const allowedBatch = writeBatch(managerDb)
+  allowedBatch.update(doc(
+    managerDb,
+    'users/restaurant-a/employees/equal-target'
+  ), { permissionProfileId: 'equal-profile' })
+  allowedBatch.update(doc(
+    managerDb,
+    'restaurants/restaurant-a/members/equal-auth'
+  ), { permissionProfileId: 'equal-profile' })
+  await assertSucceeds(allowedBatch.commit())
+
+  await assertSucceeds(setDoc(doc(
+    managerDb,
+    'users/restaurant-a/employees/narrow-created'
+  ), {
+    id: 'narrow-created',
+    imie: 'Nowa',
+    nazwisko: 'Osoba',
+    aktywny: true,
+    permissionProfileId: 'narrow-profile'
+  }))
+
+  await assertSucceeds(updateDoc(doc(
+    managerDb,
+    'users/restaurant-a/employees/strong-target'
+  ), {
+    nazwisko: 'Osoba po zmianie'
+  }))
+})
+
+test('właściciel i manager ról zachowują przypisywanie, a manager zespołu nie zmienia siebie, właściciela, obcej restauracji ani definicji profilu', async () => {
+  await seedOwner()
+  await seedEmployeeAccess({
+    uid: 'manager-auth',
+    employeeId: 'manager-employee',
+    profileId: 'manager-profile',
+    permissions: { can_manage_employees: true }
+  })
+  await seedEmployeeAccess({
+    uid: 'roles-auth',
+    employeeId: 'roles-employee',
+    profileId: 'roles-manager-profile',
+    permissions: {
+      can_manage_employees: true,
+      can_manage_roles: true,
+      can_edit_products: true
+    }
+  })
+  await seed([
+    ['users/restaurant-a/permissionProfiles/basic-profile', {
+      nazwa: 'Profil podstawowy',
+      uprawnienia: {}
+    }],
+    ['users/restaurant-a/permissionProfiles/roles-profile', {
+      nazwa: 'Profil ról',
+      uprawnienia: { can_manage_roles: true }
+    }],
+    ['users/restaurant-a/employees/target-employee', {
+      id: 'target-employee',
+      imie: 'Docelowa',
+      nazwisko: 'Osoba',
+      aktywny: true,
+      permissionProfileId: 'basic-profile'
+    }],
+    ['restaurants/restaurant-a/members/target-auth', memberData({
+      uid: 'target-auth',
+      restaurantId: 'restaurant-a',
+      employeeId: 'target-employee',
+      permissionProfileId: 'basic-profile'
+    })],
+    ['users/restaurant-b/employees/foreign-employee', {
+      id: 'foreign-employee',
+      imie: 'Obca',
+      nazwisko: 'Osoba',
+      aktywny: true,
+      permissionProfileId: null
+    }]
+  ])
+
+  const managerDb = context({
+    uid: 'manager-auth',
+    email: 'manager@example.com'
+  }).firestore()
+  await assertFails(updateDoc(doc(
+    managerDb,
+    'users/restaurant-a/employees/manager-employee'
+  ), { permissionProfileId: 'roles-profile' }))
+  await assertFails(updateDoc(doc(
+    managerDb,
+    'restaurants/restaurant-a/members/manager-auth'
+  ), { permissionProfileId: 'roles-profile' }))
+  await assertFails(updateDoc(doc(
+    managerDb,
+    'restaurants/restaurant-a/members/owner-auth'
+  ), { permissionProfileId: 'roles-profile' }))
+  await assertFails(updateDoc(doc(
+    managerDb,
+    'users/restaurant-b/employees/foreign-employee'
+  ), { nazwisko: 'Niedozwolona zmiana' }))
+  await assertFails(updateDoc(doc(
+    managerDb,
+    'users/restaurant-a/permissionProfiles/roles-profile'
+  ), { uprawnienia: { can_manage_roles: true, can_manage_employees: true } }))
+
+  const sameBatchEscalation = writeBatch(managerDb)
+  sameBatchEscalation.update(doc(
+    managerDb,
+    'users/restaurant-a/permissionProfiles/manager-profile'
+  ), {
+    uprawnienia: {
+      can_manage_employees: true,
+      can_manage_roles: true
+    }
+  })
+  sameBatchEscalation.update(doc(
+    managerDb,
+    'users/restaurant-a/employees/target-employee'
+  ), { permissionProfileId: 'roles-profile' })
+  sameBatchEscalation.update(doc(
+    managerDb,
+    'restaurants/restaurant-a/members/target-auth'
+  ), { permissionProfileId: 'roles-profile' })
+  await assertFails(sameBatchEscalation.commit())
+
+  const ownerDb = context({
+    uid: 'owner-auth',
+    email: 'owner@example.com'
+  }).firestore()
+  await assertSucceeds(setDoc(doc(
+    ownerDb,
+    'users/restaurant-a/permissionProfiles/owner-managed-profile'
+  ), {
+    nazwa: 'Profil zarządzany przez właściciela',
+    uprawnienia: { can_manage_roles: true, can_edit_menu: true }
+  }))
+  await assertSucceeds(updateDoc(doc(
+    ownerDb,
+    'users/restaurant-a/permissionProfiles/owner-managed-profile'
+  ), {
+    uprawnienia: { can_view_foodcost: true }
+  }))
+  await assertSucceeds(deleteDoc(doc(
+    ownerDb,
+    'users/restaurant-a/permissionProfiles/owner-managed-profile'
+  )))
+  const ownerAssignment = writeBatch(ownerDb)
+  ownerAssignment.update(doc(
+    ownerDb,
+    'users/restaurant-a/employees/target-employee'
+  ), { permissionProfileId: 'roles-profile' })
+  ownerAssignment.update(doc(
+    ownerDb,
+    'restaurants/restaurant-a/members/target-auth'
+  ), { permissionProfileId: 'roles-profile' })
+  await assertSucceeds(ownerAssignment.commit())
+
+  const rolesDb = context({
+    uid: 'roles-auth',
+    email: 'roles@example.com'
+  }).firestore()
+  await assertSucceeds(updateDoc(doc(
+    rolesDb,
+    'users/restaurant-a/permissionProfiles/roles-profile'
+  ), {
+    nazwa: 'Profil ról po zmianie',
+    uprawnienia: {
+      can_manage_roles: true,
+      can_edit_products: true
+    }
+  }))
+  const rolesAssignment = writeBatch(rolesDb)
+  rolesAssignment.update(doc(
+    rolesDb,
+    'users/restaurant-a/employees/target-employee'
+  ), { permissionProfileId: 'basic-profile' })
+  rolesAssignment.update(doc(
+    rolesDb,
+    'restaurants/restaurant-a/members/target-auth'
+  ), { permissionProfileId: 'basic-profile' })
+  await assertSucceeds(rolesAssignment.commit())
+})
+
+test('odebrane uprawnienie działa natychmiast mimo starego stanu zapamiętanego przez klienta', async () => {
+  await seedEmployeeAccess({
+    uid: 'manager-auth',
+    employeeId: 'manager-employee',
+    profileId: 'manager-profile',
+    permissions: { can_manage_employees: true }
+  })
+  await seed([['users/restaurant-a/employees/target-employee', {
+    id: 'target-employee',
+    imie: 'Docelowa',
+    nazwisko: 'Osoba',
+    aktywny: true,
+    permissionProfileId: null
+  }]])
+  const managerDb = context({
+    uid: 'manager-auth',
+    email: 'manager@example.com'
+  }).firestore()
+
+  await assertSucceeds(updateDoc(doc(
+    managerDb,
+    'users/restaurant-a/employees/target-employee'
+  ), { nazwisko: 'Pierwsza zmiana' }))
+
+  await testEnv.withSecurityRulesDisabled(async adminContext => {
+    await updateDoc(doc(
+      adminContext.firestore(),
+      'users/restaurant-a/permissionProfiles/manager-profile'
+    ), { uprawnienia: {} })
+  })
+
+  await assertFails(updateDoc(doc(
+    managerDb,
+    'users/restaurant-a/employees/target-employee'
+  ), { nazwisko: 'Zmiana z pamięci klienta' }))
+})
+
+test('manager profili nie edytuje ani nie usuwa własnego współdzielonego profilu i nie wychodzi poza swój zakres', async () => {
+  await seedEmployeeAccess({
+    uid: 'roles-auth',
+    employeeId: 'roles-employee',
+    profileId: 'shared-actor-profile',
+    permissions: {
+      can_manage_roles: true,
+      can_manage_employees: true,
+      can_view_schedule: true
+    }
+  })
+  await seed([
+    ['users/restaurant-a/employees/shared-employee', {
+      id: 'shared-employee',
+      imie: 'Współdzielona',
+      nazwisko: 'Osoba',
+      aktywny: true,
+      permissionProfileId: 'shared-actor-profile'
+    }],
+    ['users/restaurant-a/permissionProfiles/narrow-profile', {
+      nazwa: 'Węższy profil',
+      uprawnienia: { can_view_schedule: true }
+    }],
+    ['users/restaurant-a/permissionProfiles/strong-profile', {
+      nazwa: 'Silniejszy profil',
+      uprawnienia: {
+        can_manage_roles: true,
+        can_edit_products: true
+      }
+    }]
+  ])
+
+  const db = context({
+    uid: 'roles-auth',
+    email: 'roles@example.com'
+  }).firestore()
+
+  await assertFails(updateDoc(doc(
+    db,
+    'users/restaurant-a/permissionProfiles/shared-actor-profile'
+  ), { nazwa: 'Próba edycji własnego profilu' }))
+  await assertFails(deleteDoc(doc(
+    db,
+    'users/restaurant-a/permissionProfiles/shared-actor-profile'
+  )))
+
+  await assertSucceeds(setDoc(doc(
+    db,
+    'users/restaurant-a/permissionProfiles/equal-created'
+  ), {
+    nazwa: 'Profil równy',
+    uprawnienia: {
+      can_manage_roles: true,
+      can_manage_employees: true,
+      can_view_schedule: true
+    }
+  }))
+  await assertSucceeds(setDoc(doc(
+    db,
+    'users/restaurant-a/permissionProfiles/narrow-created'
+  ), {
+    nazwa: 'Profil węższy',
+    uprawnienia: { can_view_schedule: true }
+  }))
+  await assertFails(setDoc(doc(
+    db,
+    'users/restaurant-a/permissionProfiles/too-strong-created'
+  ), {
+    nazwa: 'Profil z obcym prawem',
+    uprawnienia: { can_edit_products: true }
+  }))
+
+  await assertSucceeds(updateDoc(doc(
+    db,
+    'users/restaurant-a/permissionProfiles/narrow-profile'
+  ), {
+    nazwa: 'Węższy po zmianie',
+    uprawnienia: {
+      can_view_schedule: true,
+      can_manage_employees: true
+    }
+  }))
+  await assertFails(updateDoc(doc(
+    db,
+    'users/restaurant-a/permissionProfiles/narrow-profile'
+  ), {
+    uprawnienia: {
+      can_view_schedule: true,
+      can_edit_products: true
+    }
+  }))
+
+  await assertFails(updateDoc(doc(
+    db,
+    'users/restaurant-a/permissionProfiles/strong-profile'
+  ), {
+    nazwa: 'Próba osłabienia silniejszego profilu',
+    uprawnienia: {}
+  }))
+  await assertFails(deleteDoc(doc(
+    db,
+    'users/restaurant-a/permissionProfiles/strong-profile'
+  )))
+})
+
+test('zmiana cudzego przypisania sprawdza obecny i nowy profil, a własne przypisanie pozostaje chronione', async () => {
+  await seedEmployeeAccess({
+    uid: 'manager-auth',
+    employeeId: 'manager-employee',
+    profileId: 'schedule-manager-profile',
+    permissions: {
+      can_manage_roles: true,
+      can_manage_employees: true,
+      can_view_schedule: true
+    }
+  })
+  await seed([
+    ['users/restaurant-a/permissionProfiles/schedule-profile', {
+      nazwa: 'Grafik',
+      uprawnienia: { can_view_schedule: true }
+    }],
+    ['users/restaurant-a/permissionProfiles/empty-profile', {
+      nazwa: 'Profil podstawowy',
+      uprawnienia: {}
+    }],
+    ['users/restaurant-a/permissionProfiles/zamawiarka-profile', {
+      nazwa: 'Zamawiarka',
+      uprawnienia: { can_view_zamawiarka: true }
+    }],
+    ['users/restaurant-a/employees/zamawiarka-manager', {
+      id: 'zamawiarka-manager',
+      imie: 'Manager',
+      nazwisko: 'Zamawiarki',
+      aktywny: true,
+      permissionProfileId: 'zamawiarka-profile'
+    }],
+    ['restaurants/restaurant-a/members/zamawiarka-auth', memberData({
+      uid: 'zamawiarka-auth',
+      restaurantId: 'restaurant-a',
+      employeeId: 'zamawiarka-manager',
+      permissionProfileId: 'zamawiarka-profile'
+    })],
+    ['users/restaurant-a/employees/schedule-target', {
+      id: 'schedule-target',
+      imie: 'Osoba',
+      nazwisko: 'Grafiku',
+      aktywny: true,
+      permissionProfileId: 'schedule-profile'
+    }],
+    ['restaurants/restaurant-a/members/schedule-target-auth', memberData({
+      uid: 'schedule-target-auth',
+      restaurantId: 'restaurant-a',
+      employeeId: 'schedule-target',
+      permissionProfileId: 'schedule-profile'
+    })],
+    ['users/restaurant-a/employees/invalid-target', {
+      id: 'invalid-target',
+      imie: 'Nieprawidłowa',
+      nazwisko: 'Referencja',
+      aktywny: true,
+      permissionProfileId: 'missing-profile'
+    }]
+  ])
+
+  const db = context({
+    uid: 'manager-auth',
+    email: 'manager@example.com'
+  }).firestore()
+
+  const replaceOtherManager = writeBatch(db)
+  replaceOtherManager.update(doc(
+    db,
+    'users/restaurant-a/employees/zamawiarka-manager'
+  ), { permissionProfileId: 'schedule-manager-profile' })
+  replaceOtherManager.update(doc(
+    db,
+    'restaurants/restaurant-a/members/zamawiarka-auth'
+  ), { permissionProfileId: 'schedule-manager-profile' })
+  await assertFails(replaceOtherManager.commit())
+
+  await assertFails(updateDoc(doc(
+    db,
+    'users/restaurant-a/employees/zamawiarka-manager'
+  ), { permissionProfileId: null }))
+  await assertSucceeds(updateDoc(doc(
+    db,
+    'users/restaurant-a/employees/zamawiarka-manager'
+  ), { nazwisko: 'Zamawiarki po zwykłej zmianie' }))
+
+  const allowedChange = writeBatch(db)
+  allowedChange.update(doc(
+    db,
+    'users/restaurant-a/employees/schedule-target'
+  ), { permissionProfileId: 'empty-profile' })
+  allowedChange.update(doc(
+    db,
+    'restaurants/restaurant-a/members/schedule-target-auth'
+  ), { permissionProfileId: 'empty-profile' })
+  await assertSucceeds(allowedChange.commit())
+
+  await assertFails(updateDoc(doc(
+    db,
+    'users/restaurant-a/employees/manager-employee'
+  ), { permissionProfileId: 'schedule-profile' }))
+  await assertFails(updateDoc(doc(
+    db,
+    'restaurants/restaurant-a/members/manager-auth'
+  ), { permissionProfileId: 'schedule-profile' }))
+  await assertFails(updateDoc(doc(
+    db,
+    'users/restaurant-a/employees/invalid-target'
+  ), { permissionProfileId: null }))
+})
+
+test('batch i transakcja nie łączą zmiany definicji profilu z niedozwolonym przypisaniem', async () => {
+  await seedEmployeeAccess({
+    uid: 'manager-auth',
+    employeeId: 'manager-employee',
+    profileId: 'manager-profile',
+    permissions: {
+      can_manage_roles: true,
+      can_manage_employees: true,
+      can_view_schedule: true
+    }
+  })
+  await seed([
+    ['users/restaurant-a/permissionProfiles/weak-profile', {
+      nazwa: 'Profil grafiku',
+      uprawnienia: { can_view_schedule: true }
+    }],
+    ['users/restaurant-a/permissionProfiles/strong-profile', {
+      nazwa: 'Profil Zamawiarki',
+      uprawnienia: { can_view_zamawiarka: true }
+    }],
+    ['users/restaurant-a/employees/target-employee', {
+      id: 'target-employee',
+      imie: 'Docelowa',
+      nazwisko: 'Osoba',
+      aktywny: true,
+      permissionProfileId: null
+    }]
+  ])
+  const db = context({
+    uid: 'manager-auth',
+    email: 'manager@example.com'
+  }).firestore()
+
+  const strengthenAndAssign = writeBatch(db)
+  strengthenAndAssign.update(doc(
+    db,
+    'users/restaurant-a/permissionProfiles/weak-profile'
+  ), {
+    uprawnienia: {
+      can_view_schedule: true,
+      can_view_zamawiarka: true
+    }
+  })
+  strengthenAndAssign.update(doc(
+    db,
+    'users/restaurant-a/employees/target-employee'
+  ), { permissionProfileId: 'weak-profile' })
+  await assertFails(strengthenAndAssign.commit())
+
+  const weakenAndAssign = writeBatch(db)
+  weakenAndAssign.update(doc(
+    db,
+    'users/restaurant-a/permissionProfiles/strong-profile'
+  ), { uprawnienia: { can_view_schedule: true } })
+  weakenAndAssign.update(doc(
+    db,
+    'users/restaurant-a/employees/target-employee'
+  ), { permissionProfileId: 'strong-profile' })
+  await assertFails(weakenAndAssign.commit())
+
+  const createAndAssign = writeBatch(db)
+  createAndAssign.set(doc(
+    db,
+    'users/restaurant-a/permissionProfiles/new-profile'
+  ), {
+    nazwa: 'Nowy profil',
+    uprawnienia: { can_view_schedule: true }
+  })
+  createAndAssign.update(doc(
+    db,
+    'users/restaurant-a/employees/target-employee'
+  ), { permissionProfileId: 'new-profile' })
+  await assertFails(createAndAssign.commit())
+
+  await assertFails(runTransaction(db, async transaction => {
+    const employeeRef = doc(
+      db,
+      'users/restaurant-a/employees/target-employee'
+    )
+    await transaction.get(employeeRef)
+    transaction.update(employeeRef, {
+      permissionProfileId: 'strong-profile'
+    })
+  }))
 })
 
 test('nazwa profilu nie nadaje uprawnień grafiku', async () => {

@@ -186,6 +186,7 @@ export const createIdentityInvitationBundle = async ({
     restaurantId: normalizeText(restaurantId),
     employeeId: normalizeText(employeeId),
     permissionProfileId: normalizeText(permissionProfileId) || null,
+    permissionAssignmentVersion: 1,
     emailNormalized: normalizedEmail,
     emailHash,
     targetAuthUid: purpose === INVITATION_PURPOSES.DEVICE_ENROLLMENT

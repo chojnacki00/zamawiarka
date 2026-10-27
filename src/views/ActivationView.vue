@@ -108,6 +108,7 @@ import {
   EMAIL_VERIFICATION_RESEND_COOLDOWN_MS,
   getVerificationResendSeconds
 } from '../utils/emailActionHandler.js'
+import { getActivationErrorMessage } from '../utils/activationErrorMessages.js'
 
 const route = useRoute()
 const router = useRouter()
@@ -162,28 +163,7 @@ const formatDate = value => {
     : date.toLocaleString('pl-PL')
 }
 
-const getActivationErrorMessage = error => {
-  const code = String(error?.code || '')
-  if (code === 'auth/invalid-credential' || code === 'auth/wrong-password') {
-    return 'Nieprawidłowy e-mail lub hasło.'
-  }
-  if (code === 'auth/too-many-requests') {
-    return 'Zbyt wiele prób. Odczekaj chwilę i spróbuj ponownie.'
-  }
-  if (
-    code.includes('permission-denied') ||
-    code.includes('unavailable') ||
-    code.includes('network')
-  ) {
-    return 'Nie udało się potwierdzić zaproszenia. Odśwież widok i spróbuj ponownie.'
-  }
-  const message = String(error?.message || '')
-  return message && !message.includes('Firebase')
-    ? message
-    : 'Nie udało się wykonać operacji. Spróbuj ponownie.'
-}
-
-const runAction = async action => {
+const runAction = async (action, { loginAttempt = false } = {}) => {
   isBusy.value = true
   errorMessage.value = ''
   message.value = ''
@@ -191,7 +171,7 @@ const runAction = async action => {
     await action()
   } catch (error) {
     console.error('Błąd aktywacji:', error?.code || error?.message || 'activation/failed')
-    errorMessage.value = getActivationErrorMessage(error)
+    errorMessage.value = getActivationErrorMessage(error, { loginAttempt })
   } finally {
     isBusy.value = false
   }
@@ -310,7 +290,7 @@ const login = () => runAction(async () => {
   await authPersistenceReady
   const credential = await signInWithEmailAndPassword(auth, email.value, password.value)
   await afterAuthentication(credential.user)
-})
+}, { loginAttempt: true })
 
 const resetPassword = () => runAction(async () => {
   if (!email.value) throw new Error('Najpierw wpisz adres e-mail.')

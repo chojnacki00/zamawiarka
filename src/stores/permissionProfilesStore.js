@@ -9,6 +9,10 @@ import {
   createProfileInUseError,
   getEmployeeProfileDependencies
 } from '../utils/employeeProfileDependencies.js'
+import {
+  getPermissionProfileManagementRestriction,
+  permissionMapIsWithinScope
+} from '../utils/permissionProfileScope.js'
 
 const normalizeProfileData = profileData => ({
   ...(profileData || {}),
@@ -75,12 +79,24 @@ export const usePermissionProfilesStore = defineStore('permissionProfiles', () =
   }
 
   const addProfile = async (profileData) => {
-    useAuthorizationStore().requirePermission('can_manage_roles')
+    const authorizationStore = useAuthorizationStore()
+    authorizationStore.requirePermission('can_manage_roles')
     const uid = await getUid()
     if (!uid) return null
     try {
       // ZMIANA 2: Zapis do kolekcji 'permissionProfiles'
       const normalizedProfileData = normalizeProfileData(profileData)
+      if (
+        !authorizationStore.isOwner &&
+        !permissionMapIsWithinScope(
+          normalizedProfileData.uprawnienia,
+          authorizationStore.permissions
+        )
+      ) {
+        throw new Error(
+          'Ten profil zawiera uprawnienia, których nie posiadasz. Nie możesz go zmieniać.'
+        )
+      }
       const docRef = await addDoc(collection(db, 'users', uid, 'permissionProfiles'), normalizedProfileData)
       const newProfile = { id: docRef.id, ...normalizedProfileData }
       if (!unsubscribeProfiles && !profiles.value.some(profile => profile.id === newProfile.id)) profiles.value.push(newProfile)
@@ -89,11 +105,31 @@ export const usePermissionProfilesStore = defineStore('permissionProfiles', () =
   }
 
   const updateProfile = async (profileId, updatedData) => {
-    useAuthorizationStore().requirePermission('can_manage_roles')
+    const authorizationStore = useAuthorizationStore()
+    authorizationStore.requirePermission('can_manage_roles')
     const uid = await getUid()
     if (!uid) return
     try {
       const normalizedProfileData = normalizeProfileData(updatedData)
+      const currentProfile = profiles.value.find(profile => profile.id === profileId)
+      const restriction = getPermissionProfileManagementRestriction({
+        isOwner: authorizationStore.isOwner,
+        actorProfileId: authorizationStore.permissionProfileId,
+        actorPermissions: authorizationStore.permissions,
+        profile: currentProfile
+      })
+      if (restriction) throw new Error(restriction)
+      if (
+        !authorizationStore.isOwner &&
+        !permissionMapIsWithinScope(
+          normalizedProfileData.uprawnienia,
+          authorizationStore.permissions
+        )
+      ) {
+        throw new Error(
+          'Ten profil zawiera uprawnienia, których nie posiadasz. Nie możesz go zmieniać.'
+        )
+      }
       await updateDoc(doc(db, 'users', uid, 'permissionProfiles', profileId), normalizedProfileData)
       if (!unsubscribeProfiles) {
         const index = profiles.value.findIndex(p => p.id === profileId)
@@ -106,7 +142,16 @@ export const usePermissionProfilesStore = defineStore('permissionProfiles', () =
     employees = [],
     dependenciesVerified = false
   } = {}) => {
-    useAuthorizationStore().requirePermission('can_manage_roles')
+    const authorizationStore = useAuthorizationStore()
+    authorizationStore.requirePermission('can_manage_roles')
+    const currentProfile = profiles.value.find(profile => profile.id === profileId)
+    const restriction = getPermissionProfileManagementRestriction({
+      isOwner: authorizationStore.isOwner,
+      actorProfileId: authorizationStore.permissionProfileId,
+      actorPermissions: authorizationStore.permissions,
+      profile: currentProfile
+    })
+    if (restriction) throw new Error(restriction)
     if (!dependenciesVerified) {
       throw new Error('Nie udało się bezpiecznie sprawdzić przypisań profilu.')
     }

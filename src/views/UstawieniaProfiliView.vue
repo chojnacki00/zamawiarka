@@ -10,6 +10,11 @@
       
       <!-- === WIDOK 1: LISTA PROFILI === -->
       <div v-if="!isFormOpen">
+        <p
+          v-if="profileActionMessage"
+          class="permission-profile-message"
+          role="alert"
+        >{{ profileActionMessage }}</p>
         <button 
           @click="openForm()" 
           class="item-card" 
@@ -38,19 +43,27 @@
             class="item-card"
             role="button"
             tabindex="0"
+            :aria-disabled="Boolean(getProfileRestriction(profil))"
             @click="openForm(profil)"
             @keydown.enter="openForm(profil)"
             @keydown.space.prevent="openForm(profil)"
             style="padding: 15px; margin-bottom: 10px; display: flex; justify-content: space-between; align-items: center;"
           >
-            <span translate="no" class="notranslate" style="font-weight: 600; color: #111827; font-size: 16px;">
-              {{ profil.nazwa }}
+            <span style="display: grid; gap: 4px;">
+              <span translate="no" class="notranslate" style="font-weight: 600; color: #111827; font-size: 16px;">
+                {{ profil.nazwa }}
+              </span>
+              <small v-if="getProfileRestriction(profil)" class="permission-profile-restriction">
+                {{ getProfileRestriction(profil) }}
+              </small>
             </span>
             
             <div style="display: flex; gap: 10px;">
               <!-- Ikonka Usuń -->
               <button 
                 v-if="canInspectProfileDependencies"
+                :disabled="Boolean(getProfileRestriction(profil))"
+                :aria-label="`Usuń profil ${profil.nazwa}`"
                 @click.stop="confirmDelete(profil)"
                 @keydown.stop
                 style="background: #fef2f2; border: 1px solid #fecaca; border-radius: 8px; color: #ef4444; cursor: pointer; padding: 8px; display: flex; align-items: center; justify-content: center; transition: background 0.2s;"
@@ -69,6 +82,11 @@
 
       <!-- === WIDOK 2: FORMULARZ DODAWANIA/EDYCJI === -->
       <div v-else class="floating-actions-content">
+        <p
+          v-if="profileActionMessage"
+          class="permission-profile-message"
+          role="alert"
+        >{{ profileActionMessage }}</p>
         <div style="margin-bottom: 25px;">
           <label style="display: block; font-size: 13px; font-weight: 600; color: #6b7280; text-transform: uppercase; margin-bottom: 8px;">
             Nazwa profilu (np. Kelnerzy)
@@ -108,8 +126,11 @@
             }"
             style="padding: 15px; margin-bottom: 8px; display: flex; justify-content: space-between; align-items: center; transition: all 0.2s;"
           >
-            <span translate="no" class="notranslate" style="font-size: 14px; color: #374151; font-weight: 500; line-height: 1.4; padding-right: 15px;">
-              {{ uprawnienie.label }}
+            <span translate="no" class="notranslate" style="display: grid; gap: 4px; font-size: 14px; color: #374151; font-weight: 500; line-height: 1.4; padding-right: 15px;">
+              <span>{{ uprawnienie.label }}</span>
+              <small v-if="uprawnienie.description" class="permission-description">
+                {{ uprawnienie.description }}
+              </small>
             </span>
             
             <div 
@@ -210,6 +231,10 @@ import {
   normalizePermissionDependencies,
   togglePermissionWithDependencies
 } from '../utils/permissionDependencies.js'
+import {
+  getPermissionProfileManagementRestriction,
+  permissionMapIsWithinScope
+} from '../utils/permissionProfileScope.js'
 
 const router = useRouter()
 const profilesStore = usePermissionProfilesStore()
@@ -246,9 +271,25 @@ const isSaving = ref(false) // Zabezpieczenie przed podwójnym kliknięciem
 const showDeleteModal = ref(false)
 const profileToDelete = ref(null)
 const profileDependencies = ref([])
+const profileActionMessage = ref('')
+
+const getProfileRestriction = profile => (
+  getPermissionProfileManagementRestriction({
+    isOwner: authorizationStore.isOwner,
+    actorProfileId: authorizationStore.permissionProfileId,
+    actorPermissions: authorizationStore.permissions,
+    profile
+  })
+)
 
 const openForm = (profile = null) => {
+  profileActionMessage.value = ''
   if (profile) {
+    const restriction = getProfileRestriction(profile)
+    if (restriction) {
+      profileActionMessage.value = restriction
+      return
+    }
     editingProfileId.value = profile.id
     newProfileName.value = profile.nazwa
     newProfilePermissions.value = {}
@@ -276,9 +317,15 @@ const openForm = (profile = null) => {
 const cancelForm = () => {
   isFormOpen.value = false
   editingProfileId.value = null
+  profileActionMessage.value = ''
 }
 
 const isPermissionDisabled = (permKey) => {
+  if (
+    !authorizationStore.isOwner &&
+    !authorizationStore.hasPermission(permKey)
+  ) return true
+
   if (permKey === 'can_manage_schedule') {
     return !newProfilePermissions.value['can_view_schedule']
   }
@@ -342,6 +389,18 @@ const saveProfile = async () => {
       )
     }
 
+    if (
+      !authorizationStore.isOwner &&
+      !permissionMapIsWithinScope(
+        profileData.uprawnienia,
+        authorizationStore.permissions
+      )
+    ) {
+      profileActionMessage.value =
+        'Ten profil zawiera uprawnienia, których nie posiadasz. Nie możesz go zmieniać.'
+      return
+    }
+
     if (editingProfileId.value) {
       await profilesStore.updateProfile(editingProfileId.value, profileData)
     } else {
@@ -351,13 +410,20 @@ const saveProfile = async () => {
     isFormOpen.value = false
     editingProfileId.value = null
   } catch (error) {
-    alert('Wystąpił błąd podczas zapisu do bazy.')
+    profileActionMessage.value = error?.message ||
+      'Wystąpił błąd podczas zapisu do bazy.'
   } finally {
     isSaving.value = false
   }
 }
 
 const confirmDelete = (profile) => {
+  profileActionMessage.value = ''
+  const restriction = getProfileRestriction(profile)
+  if (restriction) {
+    profileActionMessage.value = restriction
+    return
+  }
   profileToDelete.value = profile
   profileDependencies.value = getEmployeeProfileDependencies({
     employees: employeesStore.employees,
@@ -385,7 +451,9 @@ const executeDelete = async () => {
       showDeleteModal.value = false
       profileToDelete.value = null
     } catch (error) {
-      alert('Wystąpił błąd podczas usuwania.')
+      showDeleteModal.value = false
+      profileActionMessage.value = error?.message ||
+        'Wystąpił błąd podczas usuwania.'
     } finally {
       isSaving.value = false
     }
@@ -410,4 +478,22 @@ const executeDelete = async () => {
   color: #334155;
 }
 .permission-profile-dependencies span { color: #64748b; }
+.permission-profile-message {
+  margin: 0 0 16px;
+  padding: 12px 14px;
+  border: 1px solid #fca5a5;
+  border-radius: 12px;
+  background: #fef2f2;
+  color: #991b1b;
+  line-height: 1.45;
+}
+.permission-profile-restriction {
+  color: #92400e;
+  line-height: 1.35;
+}
+.permission-description {
+  color: #64748b;
+  font-weight: 400;
+  line-height: 1.35;
+}
 </style>

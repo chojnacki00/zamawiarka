@@ -33,8 +33,18 @@ export const PERMISSIONS_DICTIONARY = [
   {
     module: 'Zarządzanie Aplikacją',
     permissions: [
-      { key: 'can_manage_roles', label: 'Zarządzanie uprawnieniami (tworzenie stanowisk)' },
+      {
+        key: 'can_manage_roles',
+        label: 'Zarządzanie uprawnieniami (tworzenie stanowisk)',
+        description: 'Pozwala tworzyć i edytować profile w zakresie własnych uprawnień. Nie pozwala zmieniać własnego profilu.'
+      },
       { key: 'can_manage_employees', label: 'Zarządzanie zespołem (konta i PIN)' }
     ]
   }
 ];
+
+export const PERMISSION_KEYS = Object.freeze(
+  PERMISSIONS_DICTIONARY.flatMap(module => (
+    module.permissions.map(permission => permission.key)
+  ))
+)

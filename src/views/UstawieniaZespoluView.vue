@@ -112,7 +112,8 @@
         <article :ref="element => setSectionElement('permissions', element)" class="accordion-card" :class="{ open: openSections.permissions }">
           <button class="accordion-toggle" type="button" @click="toggleSection('permissions')"><span><b>5</b>Profil uprawnień</span><i>{{ openSections.permissions ? '−' : '+' }}</i></button>
           <section v-if="openSections.permissions" class="accordion-content">
-            <label class="form-field permission-profile-field"><span>Profil uprawnień</span><select v-model="form.permissionProfileId"><option value="">Brak profilu uprawnień</option><option v-for="profile in availablePermissionProfiles" :key="profile.id" :value="profile.id">{{ profile.nazwa }}</option></select></label>
+            <label class="form-field permission-profile-field"><span>Profil uprawnień</span><select v-model="form.permissionProfileId" :disabled="isPermissionProfileSelectionLocked"><option value="">Brak profilu uprawnień</option><option v-if="isCurrentPermissionProfileMissing" :value="originalPermissionProfileId">Nieznany profil (zachowany)</option><option v-for="profile in availablePermissionProfiles" :key="profile.id" :value="profile.id">{{ profile.nazwa }}</option></select></label>
+            <p v-if="permissionProfileSelectionMessage" class="field-note permission-profile-warning">{{ permissionProfileSelectionMessage }}</p>
             <p class="field-note">Bez profilu pracownik zachowuje wyłącznie bazowy dostęp i nie otrzymuje dodatkowych uprawnień.</p>
             <div v-if="editingEmployeeId" class="account-access-card">
               <strong>Dostęp pracownika</strong>
@@ -194,7 +195,7 @@
         <p>Przekaż pracownikowi link lub pokaż kod QR.</p>
         <img v-if="identityInvitation.qrDataUrl" class="invitation-qr" :src="identityInvitation.qrDataUrl" alt="Kod QR zaproszenia">
         <label class="form-field"><span>Link aktywacyjny</span><input :value="identityInvitation.link" type="text" readonly></label>
-        <small>Dla aplikacji z ekranu głównego skopiuj link i wklej go w tej aplikacji. Kod QR otwiera zaproszenie w Safari.</small>
+        <small>Skopiuj link i otwórz go w przeglądarce lub zeskanuj kod QR. Jeśli aktywujesz aplikację z ekranu głównego telefonu, wklej link na jej ekranie aktywacji.</small>
         <small>Ważne do: {{ formatInvitationDate(identityInvitation.expiresAt) }}</small>
         <button class="invite-button full" type="button" @click="copyActivationLink">Kopiuj link</button>
         <button class="block-access-button full" type="button" :disabled="isAccountActionPending" @click="cancelVisibleInvitation">Anuluj zaproszenie</button>
@@ -235,6 +236,10 @@ import {
   roundHours
 } from '../utils/employmentRules.js'
 import { getSchedulePositionColorOption } from '../utils/schedulePositionColors.js'
+import {
+  getEmployeePermissionAssignmentRestriction,
+  permissionProfileIsWithinScope
+} from '../utils/permissionProfileScope.js'
 
 const router = useRouter()
 const route = useRoute()
@@ -257,6 +262,7 @@ const positionPickerSelection = ref([])
 const employeeToDelete = ref(null)
 const pairingCode = ref('')
 const formError = ref('')
+const originalPermissionProfileId = ref(null)
 const closedSections = () => ({ basic: false, employment: false, groups: false, positions: false, permissions: false })
 const openSections = ref(closedSections())
 const sectionElements = ref({})
@@ -312,8 +318,40 @@ const filteredEmployees = computed(() => {
 })
 const availablePermissionProfiles = computed(() => {
   if (authorizationStore.isOwner) return permissionProfilesStore.profiles
-  return permissionProfilesStore.profiles.filter(profile => Object.entries(profile.uprawnienia || {}).every(([key, enabled]) => !enabled || authorizationStore.hasPermission(key)))
+  const allowed = permissionProfilesStore.profiles.filter(profile => (
+    permissionProfileIsWithinScope(
+      profile,
+      authorizationStore.permissions
+    )
+  ))
+  const current = permissionProfilesStore.profiles.find(
+    profile => profile.id === originalPermissionProfileId.value
+  )
+  return current && !allowed.some(profile => profile.id === current.id)
+    ? [current, ...allowed]
+    : allowed
 })
+const currentPermissionProfile = computed(() => (
+  permissionProfilesStore.profiles.find(
+    profile => profile.id === originalPermissionProfileId.value
+  ) || null
+))
+const isCurrentPermissionProfileMissing = computed(() => Boolean(
+  originalPermissionProfileId.value && !currentPermissionProfile.value
+))
+const permissionProfileSelectionMessage = computed(() => (
+  getEmployeePermissionAssignmentRestriction({
+    isOwner: authorizationStore.isOwner,
+    actorEmployeeId: authorizationStore.employeeId,
+    targetEmployeeId: editingEmployeeId.value,
+    currentProfile: currentPermissionProfile.value,
+    currentProfileId: originalPermissionProfileId.value,
+    actorPermissions: authorizationStore.permissions
+  })
+))
+const isPermissionProfileSelectionLocked = computed(() => Boolean(
+  permissionProfileSelectionMessage.value
+))
 const selectableGroups = computed(() => groupsStore.groups.filter(group => group.active !== false || form.value.employeeGroupIds.includes(group.id)))
 const positionPickerPositions = computed(() => positionsStore.positions.filter(position => position.active !== false || form.value.positionAssignments.some(assignment => assignment.positionId === position.id)))
 const isHourlyCompensation = computed(() => (
@@ -501,6 +539,7 @@ const openForm = (employee = null) => {
   stopEmployeeDevicesSubscription()
   clearActionFeedback()
   editingEmployeeId.value = employee?.id || null
+  originalPermissionProfileId.value = employee?.permissionProfileId || null
   const dictionaryValues = employee
     ? getEmployeeDictionaryFormValues({
         employee,
@@ -547,6 +586,7 @@ const cancelForm = () => {
   clearActionFeedback()
   isFormOpen.value = false
   editingEmployeeId.value = null
+  originalPermissionProfileId.value = null
   formError.value = ''
   accountAccess.value = null
   employeeDevices.value = []
@@ -678,7 +718,9 @@ const saveEmployee = async () => {
     const payload = {
       ...form.value,
       permissionProfileId:
-        form.value.permissionProfileId || null,
+        isPermissionProfileSelectionLocked.value
+          ? originalPermissionProfileId.value
+          : form.value.permissionProfileId || null,
       employmentPercentage: form.value.employmentProfileId
         ? form.value.employmentPercentage
         : 100,
@@ -978,6 +1020,7 @@ const generatePairingCode = async () => {
 .assignment-position-name { justify-self: start; max-width: 100%; padding: 4px 8px; border: 1px solid rgba(15,23,42,.09); border-radius: 8px; box-sizing: border-box; line-height: 1.3; }
 .permission-profile-field { margin-right: -6px; margin-left: -6px; padding: 12px; border: 1px solid #bfdbfe; border-radius: 13px; background: #eff6ff; }
 .permission-profile-field select { border-color: #93c5fd; background: #fff; }
+.permission-profile-warning { margin-top: 8px; color: #92400e; font-weight: 650; }
 .employment-summary { display: grid; gap: 5px; margin-top: 12px; padding: 12px; border-radius: 11px; background: #f0f9ff; color: #075985; font-size: 13px; }
 .employment-summary span { line-height: 1.4; }
 .employment-summary span b { color: #0c4a6e; }

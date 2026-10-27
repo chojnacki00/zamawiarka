@@ -83,5 +83,5 @@ test('logowanie i niezatwierdzone urządzenie udostępniają ten sam bezpieczny 
   assert.match(entry, /Użyj linku zaproszenia/)
   assert.doesNotMatch(entry, /ekranu początkowego/)
   assert.doesNotMatch(entry, /localStorage|sessionStorage/)
-  assert.match(team, /Dla aplikacji z ekranu głównego skopiuj link i wklej go w tej aplikacji\. Kod QR otwiera zaproszenie w Safari\./)
+  assert.match(team, /Skopiuj link i otwórz go w przeglądarce lub zeskanuj kod QR\. Jeśli aktywujesz aplikację z ekranu głównego telefonu, wklej link na jej ekranie aktywacji\./)
 })

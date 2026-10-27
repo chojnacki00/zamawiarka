@@ -44,6 +44,11 @@ export const useAuthorizationStore = defineStore('authorization', () => {
     context.value.principal === ACCESS_PRINCIPALS.LEGACY_PIN
   ))
   const employeeId = computed(() => context.value.employeeId)
+  const permissionProfileId = computed(() => (
+    context.value.principal === ACCESS_PRINCIPALS.EMPLOYEE
+      ? accountSessionStore.currentMembership?.permissionProfileId || null
+      : null
+  ))
   const restaurantId = computed(() => context.value.restaurantId)
   const permissions = computed(() => context.value.permissions)
   const employeeNameSnapshot = computed(() => {
@@ -74,6 +79,7 @@ export const useAuthorizationStore = defineStore('authorization', () => {
     isFirebaseEmployee,
     isLegacyPin,
     employeeId,
+    permissionProfileId,
     employeeNameSnapshot,
     restaurantId,
     permissions,

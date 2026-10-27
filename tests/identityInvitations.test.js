@@ -67,6 +67,8 @@ test('surowy token i pełny e-mail nie trafiają do publicznego dokumentu', asyn
   assert.equal(serializedPrivate.includes(bundle.rawToken), false)
   assert.equal(serializedPublic.includes(bundle.rawToken), false)
   assert.equal(serializedPublic.includes('jan@example.com'), false)
+  assert.equal(bundle.privateInvitation.permissionAssignmentVersion, 1)
+  assert.equal('permissionAssignmentVersion' in bundle.publicInvitation, false)
   assert.equal(bundle.publicInvitation.maskedEmail, 'j***@example.com')
 })
 

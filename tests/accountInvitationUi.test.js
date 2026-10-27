@@ -156,6 +156,10 @@ test('aktywacja pozwala wybrać istniejące konto i przypomnieć hasło bez nazw
     source,
     /Konto z tym adresem e-mail już istnieje\. Wróć i wybierz „Mam już konto”\./
   )
+  assert.match(
+    source,
+    /runAction\(async \(\) => \{[\s\S]*signInWithEmailAndPassword[\s\S]*\}, \{ loginAttempt: true \}\)/
+  )
 })
 
 test('prawidłowe nazwanie urządzenia nie proponuje zmiany konta', async () => {
