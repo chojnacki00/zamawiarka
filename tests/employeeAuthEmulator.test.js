@@ -623,6 +623,38 @@ test('rzeczywiste konto pracownika zapisuje własną dyspozycję i reaguje na zm
       aktywny: true,
       permissionProfileId: profileId
     }],
+    [`users/${restaurantId}/scheduleEmployees/${employeeId}`, {
+      id: employeeId,
+      employeeId,
+      imie: 'Julia',
+      nazwisko: 'Testowa',
+      aktywny: true,
+      archived: false,
+      deletionPending: false,
+      positionIds: [],
+      competencyStars: [],
+      employeeGroupIds: [],
+      employmentProfileId: null,
+      employmentPercentage: null,
+      schemaVersion: 1,
+      updatedAt: Timestamp.now()
+    }],
+    [`users/${restaurantId}/scheduleEmployees/${otherEmployeeId}`, {
+      id: otherEmployeeId,
+      employeeId: otherEmployeeId,
+      imie: 'Marzena',
+      nazwisko: 'Testowa',
+      aktywny: true,
+      archived: false,
+      deletionPending: false,
+      positionIds: [],
+      competencyStars: [],
+      employeeGroupIds: [],
+      employmentProfileId: null,
+      employmentPercentage: null,
+      schemaVersion: 1,
+      updatedAt: Timestamp.now()
+    }],
     [`users/${restaurantId}/permissionProfiles/${profileId}`, {
       nazwa: 'Grafik',
       uprawnienia: {
@@ -694,9 +726,9 @@ test('rzeczywiste konto pracownika zapisuje własną dyspozycję i reaguje na zm
     employee.db,
     `users/${restaurantId}/grafik_dyspozycyjnosc`
   )
-  const employeesCollection = collection(
+  const scheduleEmployeesCollection = collection(
     employee.db,
-    `users/${restaurantId}/employees`
+    `users/${restaurantId}/scheduleEmployees`
   )
   const modelsCollection = collection(
     employee.db,
@@ -732,7 +764,7 @@ test('rzeczywiste konto pracownika zapisuje własną dyspozycję i reaguje na zm
 
   try {
     await initialPermission
-    await getDocs(employeesCollection)
+    await getDocs(scheduleEmployeesCollection)
     await getDocs(modelsCollection)
 
     const revoked = waitForPermission(false)
@@ -745,7 +777,7 @@ test('rzeczywiste konto pracownika zapisuje własną dyspozycję i reaguje na zm
     await revoked
 
     await assert.rejects(
-      getDocs(employeesCollection),
+      getDocs(scheduleEmployeesCollection),
       error => String(error?.code || '').includes('permission-denied')
     )
     await assert.rejects(
@@ -809,7 +841,7 @@ test('rzeczywiste konto pracownika zapisuje własną dyspozycję i reaguje na zm
       }
     })
     await granted
-    assert.equal((await getDocs(employeesCollection)).size, 2)
+    assert.equal((await getDocs(scheduleEmployeesCollection)).size, 2)
     assert.equal((await getDocs(modelsCollection)).size, 1)
     assert.equal((await getDocs(availabilityCollection)).size, 3)
   } finally {
@@ -1449,7 +1481,7 @@ test('zweryfikowane konto przyjmuje zaproszenie atomowo w Auth i Firestore Emula
   assert.notEqual(credential.user.uid, 'restaurant-a')
 })
 
-test('cztery rzeczywiste listenery kończą pięć cykli odebrania uprawnienia bez raportowania', async () => {
+test('listenery Grafiku kończą pięć cykli odebrania uprawnienia bez raportowania', async () => {
   const restaurantId = 'restaurant-listener-cycles'
   const employeeId = 'employee-manager'
   const otherEmployeeId = 'employee-other'
@@ -1523,6 +1555,22 @@ test('cztery rzeczywiste listenery kończą pięć cykli odebrania uprawnienia b
       aktywny: true,
       permissionProfileId: profileId
     }],
+    [`users/${restaurantId}/scheduleEmployees/${otherEmployeeId}`, {
+      id: otherEmployeeId,
+      employeeId: otherEmployeeId,
+      imie: 'Pracownik',
+      nazwisko: 'Testowy',
+      aktywny: true,
+      archived: false,
+      deletionPending: false,
+      positionIds: [],
+      competencyStars: [],
+      employeeGroupIds: [],
+      employmentProfileId: null,
+      employmentPercentage: null,
+      schemaVersion: 1,
+      updatedAt: Timestamp.now()
+    }],
     [`users/${restaurantId}/permissionProfiles/${profileId}`, {
       nazwa: 'Manager grafiku',
       uprawnienia: {
@@ -1553,6 +1601,10 @@ test('cztery rzeczywiste listenery kończą pięć cykli odebrania uprawnienia b
     `users/${restaurantId}/grafik_dyspozycyjnosc`
   )
   const listenerQueries = {
+    'schedule-employees': collection(
+      employee.db,
+      `users/${restaurantId}/scheduleEmployees`
+    ),
     'demand-models': collection(
       employee.db,
       `users/${restaurantId}/scheduleDemandModels`
@@ -1668,6 +1720,15 @@ test('cztery rzeczywiste listenery kończą pięć cykli odebrania uprawnienia b
         note: `Zmiana po odebraniu ${cycle}`
       })
     ])
+    await rulesEnv.withSecurityRulesDisabled(async adminContext => {
+      await updateDoc(doc(
+        adminContext.firestore(),
+        `users/${restaurantId}/scheduleEmployees/${otherEmployeeId}`
+      ), {
+        nazwisko: `Testowy ${cycle}`,
+        updatedAt: Timestamp.now()
+      })
+    })
 
     const errors = await Promise.all(
       Object.entries(listeners).map(([kind, state]) => (
@@ -1697,6 +1758,7 @@ test('cztery rzeczywiste listenery kończą pięć cykli odebrania uprawnienia b
 
   assert.equal(reportedErrors, 0)
   assert.deepEqual(unsubscribeCalls, {
+    'schedule-employees': 5,
     'demand-models': 5,
     'employee-availability': 5,
     'team-availability': 5,

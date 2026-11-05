@@ -8,11 +8,10 @@ import {
 } from "firebase/auth";
 // Zmieniony import pod nowy standard offline
 import {
+  clearIndexedDbPersistence,
   connectFirestoreEmulator,
   initializeFirestore,
-  memoryLocalCache,
-  persistentLocalCache,
-  persistentMultipleTabManager
+  memoryLocalCache
 } from "firebase/firestore";
 import {
   connectFunctionsEmulator,
@@ -79,10 +78,17 @@ const authPersistenceReady = setPersistence(
 
 // NOWY SPOSÓB: Inicjalizacja bazy od razu z nowym trybem offline
 const db = initializeFirestore(app, {
-  localCache: useFirebaseEmulators || useFirebaseTestProject
-    ? memoryLocalCache()
-    : persistentLocalCache({ tabManager: persistentMultipleTabManager() })
+  localCache: memoryLocalCache()
 });
+
+// Dane biznesowe i kadrowe nie są utrwalane w IndexedDB. Dotychczasowy cache
+// jest usuwany przed pierwszym odczytem, a nowy klient używa tylko pamięci.
+const firestoreCacheReady = clearIndexedDbPersistence(db).catch(error => {
+  // Starsza, nadal otwarta karta może chwilowo blokować usunięcie bazy.
+  // Nowa karta nie korzysta jednak z tego trwałego cache.
+  console.warn('Nie udało się usunąć wcześniejszego cache Firestore:', error)
+})
+await firestoreCacheReady
 
 if (useFirebaseEmulators) {
   connectFirestoreEmulator(

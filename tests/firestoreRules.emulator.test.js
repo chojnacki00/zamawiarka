@@ -58,6 +58,185 @@ const seed = async documents => {
   })
 }
 
+test('A2: manager Grafiku odczytuje wyłącznie bezpieczną projekcję pracowników', async () => {
+  await seedEmployeeAccess({
+    permissions: {
+      can_view_schedule: true,
+      can_manage_schedule: true
+    }
+  })
+  const updatedAt = now()
+  await seed([
+    ['users/restaurant-a/employees/employee-a2-target', {
+      id: 'employee-a2-target',
+      imie: 'Pracownik',
+      nazwisko: 'Grafiku',
+      aktywny: true,
+      archived: false,
+      deletionPending: false,
+      telefon: 'dane-prywatne',
+      stawkaGodzinowa: 99,
+      permissionProfileId: 'profile-secret',
+      pin: '1234',
+      positionAssignments: [{
+        positionId: 'position-1',
+        competencyStars: 4,
+        hourlyRateOverride: 120
+      }],
+      schedulePositionIds: ['position-1'],
+      scheduleCompetencyStars: [4],
+      employeeGroupIds: ['group-1'],
+      employmentProfileId: 'employment-1',
+      employmentPercentage: 80,
+      updatedAt
+    }],
+    ['users/restaurant-a/scheduleEmployees/employee-a2-target', {
+      id: 'employee-a2-target',
+      employeeId: 'employee-a2-target',
+      imie: 'Pracownik',
+      nazwisko: 'Grafiku',
+      aktywny: true,
+      archived: false,
+      deletionPending: false,
+      positionIds: ['position-1'],
+      competencyStars: [4],
+      employeeGroupIds: ['group-1'],
+      employmentProfileId: 'employment-1',
+      employmentPercentage: 80,
+      schemaVersion: 1,
+      updatedAt
+    }]
+  ])
+
+  const db = context({
+    uid: 'employee-auth',
+    email: 'employee@example.com'
+  }).firestore()
+  await assertFails(getDoc(doc(
+    db,
+    'users/restaurant-a/employees/employee-a2-target'
+  )))
+  const projection = await assertSucceeds(getDoc(doc(
+    db,
+    'users/restaurant-a/scheduleEmployees/employee-a2-target'
+  )))
+  const projectionList = await assertSucceeds(getDocs(collection(
+    db,
+    'users/restaurant-a/scheduleEmployees'
+  )))
+  assert.equal(projectionList.size, 1)
+  assert.deepEqual(projection.data().positionIds, ['position-1'])
+  assert.equal(Object.hasOwn(projection.data(), 'telefon'), false)
+  assert.equal(Object.hasOwn(projection.data(), 'permissionProfileId'), false)
+  assert.equal(Object.hasOwn(projection.data(), 'pin'), false)
+  assert.equal(Object.hasOwn(projection.data(), 'positionAssignments'), false)
+
+  await assertFails(updateDoc(projection.ref, { imie: 'Sfałszowane' }))
+
+  await seed([['users/restaurant-a/permissionProfiles/profile-1', {
+    nazwa: 'Profil bez Grafiku',
+    uprawnienia: {}
+  }]])
+  await assertFails(getDoc(projection.ref))
+})
+
+test('A2: pełny pracownik i projekcja są zapisywane atomowo', async () => {
+  await seedEmployeeAccess({
+    permissions: { can_manage_employees: true }
+  })
+  const db = context({
+    uid: 'employee-auth',
+    email: 'employee@example.com'
+  }).firestore()
+  const employeeRef = doc(
+    db,
+    'users/restaurant-a/employees/employee-a2-created'
+  )
+  const projectionRef = doc(
+    db,
+    'users/restaurant-a/scheduleEmployees/employee-a2-created'
+  )
+  const updatedAt = now()
+  const employee = {
+    id: 'employee-a2-created',
+    imie: 'Nowy',
+    nazwisko: 'Pracownik',
+    aktywny: true,
+    archived: false,
+    deletionPending: false,
+    permissionProfileId: null,
+    positionAssignments: [{
+      positionId: 'position-1',
+      competencyStars: 3,
+      hourlyRateOverride: 80
+    }],
+    schedulePositionIds: ['position-1'],
+    scheduleCompetencyStars: [3],
+    employeeGroupIds: [],
+    employmentProfileId: null,
+    employmentPercentage: null,
+    updatedAt
+  }
+  const projection = {
+    id: 'employee-a2-created',
+    employeeId: 'employee-a2-created',
+    imie: 'Nowy',
+    nazwisko: 'Pracownik',
+    aktywny: true,
+    archived: false,
+    deletionPending: false,
+    positionIds: ['position-1'],
+    competencyStars: [3],
+    employeeGroupIds: [],
+    employmentProfileId: null,
+    employmentPercentage: null,
+    schemaVersion: 1,
+    updatedAt
+  }
+
+  await assertFails(setDoc(employeeRef, employee))
+
+  const createBatch = writeBatch(db)
+  createBatch.set(employeeRef, employee)
+  createBatch.set(projectionRef, projection)
+  await assertSucceeds(createBatch.commit())
+
+  await assertFails(updateDoc(employeeRef, { imie: 'Niespójne' }))
+  await assertFails(updateDoc(projectionRef, { imie: 'Niespójne' }))
+
+  const nextUpdatedAt = Timestamp.fromMillis(updatedAt.toMillis() + 1)
+  const updateBatch = writeBatch(db)
+  updateBatch.update(employeeRef, {
+    imie: 'Spójne',
+    updatedAt: nextUpdatedAt
+  })
+  updateBatch.update(projectionRef, {
+    imie: 'Spójne',
+    updatedAt: nextUpdatedAt
+  })
+  await assertSucceeds(updateBatch.commit())
+
+  const nestedPrivateDataBatch = writeBatch(db)
+  const nestedUpdatedAt = Timestamp.fromMillis(nextUpdatedAt.toMillis() + 1)
+  nestedPrivateDataBatch.update(employeeRef, {
+    schedulePositionIds: [{ hourlyRateOverride: 120 }],
+    scheduleCompetencyStars: [3],
+    updatedAt: nestedUpdatedAt
+  })
+  nestedPrivateDataBatch.update(projectionRef, {
+    positionIds: [{ hourlyRateOverride: 120 }],
+    competencyStars: [3],
+    updatedAt: nestedUpdatedAt
+  })
+  await assertFails(nestedPrivateDataBatch.commit())
+
+  await assertFails(deleteDoc(employeeRef))
+  const deleteBatch = writeBatch(db)
+  deleteBatch.delete(projectionRef)
+  deleteBatch.delete(employeeRef)
+  await assertSucceeds(deleteBatch.commit())
+})
+
 const memberData = ({
   uid,
   restaurantId,
@@ -3021,7 +3200,9 @@ test('manager zespołu przypisuje profile równe lub węższe i edytuje dane sil
   ), { permissionProfileId: 'equal-profile' })
   await assertSucceeds(allowedBatch.commit())
 
-  await assertSucceeds(setDoc(doc(
+  const narrowCreatedAt = now()
+  const narrowCreateBatch = writeBatch(managerDb)
+  narrowCreateBatch.set(doc(
     managerDb,
     'users/restaurant-a/employees/narrow-created'
   ), {
@@ -3029,8 +3210,31 @@ test('manager zespołu przypisuje profile równe lub węższe i edytuje dane sil
     imie: 'Nowa',
     nazwisko: 'Osoba',
     aktywny: true,
-    permissionProfileId: 'narrow-profile'
-  }))
+    permissionProfileId: 'narrow-profile',
+    schedulePositionIds: [],
+    scheduleCompetencyStars: [],
+    updatedAt: narrowCreatedAt
+  })
+  narrowCreateBatch.set(doc(
+    managerDb,
+    'users/restaurant-a/scheduleEmployees/narrow-created'
+  ), {
+    id: 'narrow-created',
+    employeeId: 'narrow-created',
+    imie: 'Nowa',
+    nazwisko: 'Osoba',
+    aktywny: true,
+    archived: false,
+    deletionPending: false,
+    positionIds: [],
+    competencyStars: [],
+    employeeGroupIds: [],
+    employmentProfileId: null,
+    employmentPercentage: null,
+    schemaVersion: 1,
+    updatedAt: narrowCreatedAt
+  })
+  await assertSucceeds(narrowCreateBatch.commit())
 
   await assertSucceeds(updateDoc(doc(
     managerDb,

@@ -7,7 +7,6 @@ import {
   getDocs,
   onSnapshot,
   query,
-  setDoc,
   serverTimestamp,
   where,
   writeBatch
@@ -19,6 +18,11 @@ import {
   normalizeEmployeeData,
   replaceEmployeeInList
 } from '../utils/employeeDictionaryReferences.js'
+import { isPermissionDeniedError } from '../utils/accountAccessUx.js'
+import {
+  buildScheduleEmployeeProjection,
+  withScheduleEmployeeFields
+} from '../utils/scheduleEmployeeProjection.js'
 
 export const useEmployeesStore = defineStore('employees', () => {
   const employees = ref([])
@@ -26,6 +30,7 @@ export const useEmployeesStore = defineStore('employees', () => {
   let unsubscribeEmployees = null
   let listenerUid = null
   let listenerReadyPromise = null
+  let listenerGeneration = 0
 
   const getUid = async () => (
     useAuthorizationStore().requireRestaurantId()
@@ -36,7 +41,9 @@ export const useEmployeesStore = defineStore('employees', () => {
     if (!uid) return []
     if (unsubscribeEmployees && listenerUid === uid) return listenerReadyPromise || employees.value
 
+    listenerGeneration += 1
     if (unsubscribeEmployees) unsubscribeEmployees()
+    const generation = listenerGeneration
     listenerUid = uid
     isLoading.value = true
     listenerReadyPromise = new Promise(resolve => {
@@ -44,6 +51,7 @@ export const useEmployeesStore = defineStore('employees', () => {
       unsubscribeEmployees = onSnapshot(
         collection(db, 'users', uid, 'employees'),
         snapshot => {
+          if (generation !== listenerGeneration) return
           if (!isRestaurantContextCurrent(uid, useAuthorizationStore().restaurantId)) {
             if (firstSnapshot) {
               firstSnapshot = false
@@ -64,9 +72,12 @@ export const useEmployeesStore = defineStore('employees', () => {
           }
         },
         error => {
+          if (generation !== listenerGeneration) return
           console.error('Błąd pobierania pracowników:', error)
+          if (isPermissionDeniedError(error)) employees.value = []
           unsubscribeEmployees = null
           listenerUid = null
+          listenerReadyPromise = null
           isLoading.value = false
           if (firstSnapshot) {
             firstSnapshot = false
@@ -84,14 +95,30 @@ export const useEmployeesStore = defineStore('employees', () => {
     if (!uid) return null
     try {
       const employeeRef = doc(collection(db, 'users', uid, 'employees'))
+      const scheduleEmployeeRef = doc(
+        db,
+        'users',
+        uid,
+        'scheduleEmployees',
+        employeeRef.id
+      )
       const normalizedEmployee = normalizeEmployeeData(employeeData, employeeRef.id)
-      const storedEmployee = {
+      const updatedAt = serverTimestamp()
+      const storedEmployee = withScheduleEmployeeFields({
         ...normalizedEmployee,
         id: employeeRef.id,
         createdAt: serverTimestamp(),
-        updatedAt: serverTimestamp()
-      }
-      await setDoc(employeeRef, storedEmployee)
+        updatedAt
+      })
+      const batch = writeBatch(db)
+      batch.set(employeeRef, storedEmployee)
+      batch.set(
+        scheduleEmployeeRef,
+        buildScheduleEmployeeProjection(storedEmployee, employeeRef.id, {
+          updatedAt
+        })
+      )
+      await batch.commit()
       const newEmployee = normalizeEmployeeData(
         normalizedEmployee,
         employeeRef.id,
@@ -108,6 +135,13 @@ export const useEmployeesStore = defineStore('employees', () => {
     if (!uid) return
     try {
       const employeeRef = doc(db, 'users', uid, 'employees', empId)
+      const scheduleEmployeeRef = doc(
+        db,
+        'users',
+        uid,
+        'scheduleEmployees',
+        empId
+      )
       const currentSnapshot = await getDoc(employeeRef)
       const normalizedEmployee = normalizeEmployeeData(updatedData, empId)
       const wasActive = currentSnapshot.data()?.aktywny !== false
@@ -130,12 +164,19 @@ export const useEmployeesStore = defineStore('employees', () => {
       }
 
       const batch = writeBatch(db)
-      batch.set(employeeRef, {
+      const updatedAt = serverTimestamp()
+      const storedEmployee = withScheduleEmployeeFields({
         ...normalizedEmployee,
         id: empId,
         createdAt: currentSnapshot.data()?.createdAt || serverTimestamp(),
-        updatedAt: serverTimestamp()
-      }, { merge: false })
+        updatedAt
+      })
+      batch.set(employeeRef, storedEmployee, { merge: false })
+      batch.set(
+        scheduleEmployeeRef,
+        buildScheduleEmployeeProjection(storedEmployee, empId, { updatedAt }),
+        { merge: false }
+      )
       if (!membershipsSnapshot.empty) {
         batch.update(membershipsSnapshot.docs[0].ref, {
           permissionProfileId:
@@ -162,6 +203,7 @@ export const useEmployeesStore = defineStore('employees', () => {
   }
 
   const clearSensitiveData = () => {
+    listenerGeneration += 1
     if (unsubscribeEmployees) unsubscribeEmployees()
     unsubscribeEmployees = null
     listenerUid = null

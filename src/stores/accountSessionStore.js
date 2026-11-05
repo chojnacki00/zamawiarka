@@ -72,6 +72,10 @@ import {
   runDeviceRemovalReaction
 } from '../utils/deviceRemovalReaction.js'
 import { hardDeleteEmployeeFromRestaurant } from '../services/employeeHardDelete.js'
+import {
+  buildScheduleEmployeeProjection,
+  withScheduleEmployeeFields
+} from '../utils/scheduleEmployeeProjection.js'
 const ACTIVE_RESTAURANT_KEY = 'gm_active_restaurant_id'
 const INVITATION_LIFETIME_DAYS = 7
 
@@ -490,7 +494,7 @@ export const useAccountSessionStore = defineStore(
 
         let hasReceivedSnapshot = false
 
-        unsubscribePermissionProfile = onSnapshot(profileRef, snapshot => {
+        unsubscribePermissionProfile = onSnapshot(profileRef, async snapshot => {
           if (listenerGeneration !== permissionProfileListenerGeneration) {
             return
           }
@@ -498,11 +502,21 @@ export const useAccountSessionStore = defineStore(
           permissionProfile.value = snapshot.exists()
             ? { id: snapshot.id, ...snapshot.data() }
             : null
-          permissions.value = snapshot.exists()
+          const nextPermissions = snapshot.exists()
             ? snapshot.data().uprawnienia || snapshot.data()
             : {}
+          permissions.value = nextPermissions
+          const { clearBusinessDataForPermissionChange } = await import(
+            '../utils/businessSessionCleanup.js'
+          )
+          if (
+            listenerGeneration === permissionProfileListenerGeneration &&
+            restaurantId === currentRestaurantId.value
+          ) {
+            clearBusinessDataForPermissionChange(nextPermissions)
+          }
           applyCompatibilityContext()
-        }, listenerError => {
+        }, async listenerError => {
           if (listenerGeneration !== permissionProfileListenerGeneration) {
             return
           }
@@ -514,6 +528,12 @@ export const useAccountSessionStore = defineStore(
             unsubscribePermissionProfile = null
             permissionProfile.value = null
             permissions.value = {}
+            const { clearBusinessDataForPermissionChange } = await import(
+              '../utils/businessSessionCleanup.js'
+            )
+            if (listenerGeneration === permissionProfileListenerGeneration) {
+              clearBusinessDataForPermissionChange({})
+            }
             applyCompatibilityContext()
             return
           }
@@ -1763,6 +1783,13 @@ export const useAccountSessionStore = defineStore(
         'employees',
         employeeId
       )
+      const scheduleEmployeeRef = doc(
+        db,
+        'users',
+        restaurantId,
+        'scheduleEmployees',
+        employeeId
+      )
       const [employeeSnapshot, memberSnapshot] = await Promise.all([
         getDoc(employeeRef),
         getEmployeeMembershipSnapshot(employeeId)
@@ -1781,15 +1808,31 @@ export const useAccountSessionStore = defineStore(
       }
 
       const batch = writeBatch(db)
+      const updatedAt = serverTimestamp()
       const employeeUpdate = {
         aktywny: active === true,
-        updatedAt: serverTimestamp()
+        updatedAt
       }
       if (active === true) {
         employeeUpdate.archived = false
         employeeUpdate.archivedAt = null
       }
-      batch.update(employeeRef, employeeUpdate)
+      const nextEmployee = withScheduleEmployeeFields({
+        ...employeeSnapshot.data(),
+        ...employeeUpdate
+      })
+      batch.update(employeeRef, {
+        ...employeeUpdate,
+        schedulePositionIds: nextEmployee.schedulePositionIds,
+        scheduleCompetencyStars: nextEmployee.scheduleCompetencyStars
+      })
+      batch.set(
+        scheduleEmployeeRef,
+        buildScheduleEmployeeProjection(nextEmployee, employeeId, {
+          updatedAt
+        }),
+        { merge: false }
+      )
       if (memberSnapshot) {
         batch.update(memberSnapshot.ref, {
           status: active === true ? 'active' : 'blocked'

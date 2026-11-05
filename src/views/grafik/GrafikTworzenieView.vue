@@ -778,7 +778,7 @@ import {
 } from 'firebase/firestore'
 import { db } from '../../firebase.js'
 import { useAuthorizationStore } from '../../stores/authorizationStore.js'
-import { useEmployeesStore } from '../../stores/employeesStore.js'
+import { useScheduleEmployeesStore as useEmployeesStore } from '../../stores/scheduleEmployeesStore.js'
 import { useSchedulePositionsStore } from '../../stores/schedulePositionsStore.js'
 import {
   SCHEDULE_CREATION_ERROR_CODES,

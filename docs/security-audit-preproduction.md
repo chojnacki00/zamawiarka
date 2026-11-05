@@ -191,6 +191,21 @@ udostępniać grafikowi osobną kolekcję. Zmiana dotknie store pracowników,
 formularz, generator, kopie zapasowe i reguły; wymaga testów braku dostępu do
 wynagrodzeń i danych dostępowych przy zachowaniu działania grafiku.
 
+**Stan naprawy testowej (05.11.2026):** na gałęzi
+`fix/security-schedule-employee-data` przygotowano ograniczoną kolekcję
+`scheduleEmployees`, atomowe utrzymywanie jej razem z pełnym pracownikiem,
+odczyty Grafiku i backendu z projekcji, odbudowę przy restore/rollback oraz
+końcowe reguły odbierające `can_manage_schedule` odczyt pełnego `employees`.
+Naprawa przeszła lokalne testy jednostkowe i Emulatory, a następnie została
+wdrożona w `gasteomanager---test` zgodnie z procedurą przejściową. Końcowa
+weryfikacja wykazała 13 pracowników, 13 zgodnych projekcji i zero rekordów do
+przygotowania lub osieroconych. Użytkownik potwierdził pełny cykl Grafiku oraz
+bezpośrednio: dozwolony odczyt `scheduleEmployees` i odmowę
+`permission-denied` dla dokumentu innego pracownika oraz całej kolekcji
+`employees`. Produkcja nie otrzymała tej zmiany i nie jest oznaczona jako
+naprawiona. Szczegóły oraz jawnie pozostawione ryzyka opisuje
+`docs/security-a2-employee-data-audit.md`.
+
 ### A3. Zależności z aktywnymi ostrzeżeniami bezpieczeństwa — wysokie
 
 **Scenariusz:** wykorzystanie podatnej ścieżki biblioteki przez spreparowane

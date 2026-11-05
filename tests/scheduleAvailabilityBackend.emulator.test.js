@@ -184,6 +184,22 @@ const seedScenario = async clients => {
           competencyStars: 3
         }]
       }],
+      [`users/${restaurantId}/scheduleEmployees/${employeeId}`, {
+        id: employeeId,
+        employeeId,
+        imie: employeeId.toUpperCase(),
+        nazwisko: 'Test',
+        aktywny: true,
+        archived: false,
+        deletionPending: false,
+        positionIds: ['waiter'],
+        competencyStars: [3],
+        employeeGroupIds: [],
+        employmentProfileId: null,
+        employmentPercentage: null,
+        schemaVersion: 1,
+        updatedAt: Timestamp.now()
+      }],
       [`restaurants/${restaurantId}/members/${client.user.uid}`, {
         authUid: client.user.uid,
         restaurantId,

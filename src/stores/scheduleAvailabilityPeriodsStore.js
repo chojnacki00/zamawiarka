@@ -21,6 +21,7 @@ import { getAuth } from 'firebase/auth'
 import { db } from '../firebase.js'
 import { useAuthorizationStore } from './authorizationStore.js'
 import { isRestaurantContextCurrent } from '../utils/restaurantDataContext.js'
+import { normalizeScheduleEmployeeProjection } from '../utils/scheduleEmployeeProjection.js'
 import {
   getScheduleRangeConflicts,
   isPeriodEffectivelyOpen
@@ -1302,7 +1303,7 @@ export const useScheduleAvailabilityPeriodsStore = defineStore(
             period.demandModelId
           )),
           getDocs(collection(db, 'users', restaurantId, 'positions')),
-          getDocs(collection(db, 'users', restaurantId, 'employees')),
+          getDocs(collection(db, 'users', restaurantId, 'scheduleEmployees')),
           getDocs(query(
             collection(
               db,
@@ -1318,6 +1319,12 @@ export const useScheduleAvailabilityPeriodsStore = defineStore(
         if (!demandModelSnapshot.exists()) {
           throw new Error(
             'Wybrany model zapotrzebowania już nie istnieje. Wybierz inny model.'
+          )
+        }
+
+        if (employeesSnapshot.empty) {
+          throw new Error(
+            'Dane pracowników dla Grafiku nie są jeszcze przygotowane. Poproś właściciela o przygotowanie danych przed otwarciem okresu.'
           )
         }
 
@@ -1338,10 +1345,9 @@ export const useScheduleAvailabilityPeriodsStore = defineStore(
         const coverageShortages = evaluatePeriodOpeningCoverageShortages({
           period,
           openedDaySnapshots,
-          employees: employeesSnapshot.docs.map(snapshot => ({
-            id: snapshot.id,
-            ...snapshot.data()
-          })),
+          employees: employeesSnapshot.docs.map(snapshot => (
+            normalizeScheduleEmployeeProjection(snapshot.data(), snapshot.id)
+          )),
           availabilityEntries: availabilitySnapshot.docs.map(
             snapshot => ({
               id: snapshot.id,

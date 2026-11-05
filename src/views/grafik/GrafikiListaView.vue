@@ -275,7 +275,7 @@ import SchedulePdfExportDialog from '../../components/grafik/SchedulePdfExportDi
 import { useScheduleDraftsStore } from '../../stores/scheduleDraftsStore.js'
 import { useAuthorizationStore } from '../../stores/authorizationStore.js'
 import { useEmployeeGroupsStore } from '../../stores/employeeGroupsStore.js'
-import { useEmployeesStore } from '../../stores/employeesStore.js'
+import { useScheduleEmployeesStore as useEmployeesStore } from '../../stores/scheduleEmployeesStore.js'
 import { canDeleteUnpublishedSchedule } from '../../utils/scheduleStructure.js'
 import { PUBLICATION_STATUSES } from '../../utils/schedulePublication.js'
 import {

@@ -8,6 +8,10 @@ const modes = {
     only: 'firestore',
     command: 'node --test --test-concurrency=1 tests/firestoreRules.emulator.test.js tests/notificationRules.emulator.test.js'
   },
+  a2transition: {
+    only: 'firestore',
+    command: 'node --test --test-concurrency=1 tests/a2TransitionRules.emulator.test.js tests/a2EmployeeWriteRules.emulator.test.js'
+  },
   auth: {
     only: 'auth,firestore,functions',
     command: 'node --test tests/employeeAuthEmulator.test.js'

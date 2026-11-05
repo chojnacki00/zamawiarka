@@ -483,44 +483,8 @@ service cloud.firestore {
       nextPermissions,
       actorPermissions
     ) {
-      return permissionMapContainsOnlyKnownPermissions(currentPermissions) &&
-        permissionMapContainsOnlyKnownPermissions(nextPermissions) &&
-        [false, actorPermissions.get('can_view_zamawiarka', false)].hasAll([
-          currentPermissions.get('can_view_zamawiarka', false),
-          nextPermissions.get('can_view_zamawiarka', false)
-        ]) &&
-        [false, actorPermissions.get('can_create_orders', false)].hasAll([
-          currentPermissions.get('can_create_orders', false),
-          nextPermissions.get('can_create_orders', false)
-        ]) &&
-        [false, actorPermissions.get('can_edit_products', false)].hasAll([
-          currentPermissions.get('can_edit_products', false),
-          nextPermissions.get('can_edit_products', false)
-        ]) &&
-        [false, actorPermissions.get('can_view_foodcost', false)].hasAll([
-          currentPermissions.get('can_view_foodcost', false),
-          nextPermissions.get('can_view_foodcost', false)
-        ]) &&
-        [false, actorPermissions.get('can_edit_menu', false)].hasAll([
-          currentPermissions.get('can_edit_menu', false),
-          nextPermissions.get('can_edit_menu', false)
-        ]) &&
-        [false, actorPermissions.get('can_view_schedule', false)].hasAll([
-          currentPermissions.get('can_view_schedule', false),
-          nextPermissions.get('can_view_schedule', false)
-        ]) &&
-        [false, actorPermissions.get('can_manage_schedule', false)].hasAll([
-          currentPermissions.get('can_manage_schedule', false),
-          nextPermissions.get('can_manage_schedule', false)
-        ]) &&
-        [false, actorPermissions.get('can_manage_roles', false)].hasAll([
-          currentPermissions.get('can_manage_roles', false),
-          nextPermissions.get('can_manage_roles', false)
-        ]) &&
-        [false, actorPermissions.get('can_manage_employees', false)].hasAll([
-          currentPermissions.get('can_manage_employees', false),
-          nextPermissions.get('can_manage_employees', false)
-        ]);
+      return permissionMapIsSubset(currentPermissions, actorPermissions) &&
+        permissionMapIsSubset(nextPermissions, actorPermissions);
     }
 
     // Uprawnienia wykonawcy są zawsze czytane przez get(), czyli ze stanu
@@ -607,47 +571,6 @@ service cloud.firestore {
         );
     }
 
-    function canChangeAssignedPermissionProfile(
-      restaurantId,
-      targetEmployeeId,
-      currentProfileId,
-      nextProfileId
-    ) {
-      let member = memberDocument(restaurantId);
-      let actorProfilePath = /databases/$(database)/documents/users/$(restaurantId)/permissionProfiles/$(member.data.permissionProfileId);
-      let currentProfilePath = /databases/$(database)/documents/users/$(restaurantId)/permissionProfiles/$(currentProfileId);
-      let nextProfilePath = /databases/$(database)/documents/users/$(restaurantId)/permissionProfiles/$(nextProfileId);
-      return member.data.role == 'owner' ||
-        (
-          hasActiveMembership(restaurantId) &&
-          member.data.role == 'employee' &&
-          member.data.employeeId != targetEmployeeId &&
-          member.data.permissionProfileId is string &&
-          exists(actorProfilePath) &&
-          get(actorProfilePath).data.uprawnienia.get(
-            'can_manage_employees',
-            false
-          ) == true &&
-          (
-            currentProfileId == null ||
-            exists(currentProfilePath)
-          ) &&
-          (
-            nextProfileId == null ||
-            exists(nextProfilePath)
-          ) &&
-          permissionMapsAreSubsets(
-            currentProfileId == null
-              ? {}
-              : get(currentProfilePath).data.uprawnienia,
-            nextProfileId == null
-              ? {}
-              : get(nextProfilePath).data.uprawnienia,
-            get(actorProfilePath).data.uprawnienia
-          )
-        );
-    }
-
     function canWriteEmployeeWithPermissionProfile(
       restaurantId,
       employeeId,
@@ -658,9 +581,9 @@ service cloud.firestore {
       let actorProfilePath = /databases/$(database)/documents/users/$(restaurantId)/permissionProfiles/$(member.data.permissionProfileId);
       let currentProfilePath = /databases/$(database)/documents/users/$(restaurantId)/permissionProfiles/$(currentProfileId);
       let nextProfilePath = /databases/$(database)/documents/users/$(restaurantId)/permissionProfiles/$(nextProfileId);
-      return isRestaurantOwner(restaurantId) ||
+      return hasActiveMembership(restaurantId) && (
+        member.data.role == 'owner' ||
         (
-          hasActiveMembership(restaurantId) &&
           member.data.role == 'employee' &&
           member.data.permissionProfileId is string &&
           exists(actorProfilePath) &&
@@ -674,24 +597,28 @@ service cloud.firestore {
               member.data.employeeId != employeeId &&
               (
                 currentProfileId == null ||
-                exists(currentProfilePath)
+                (
+                  exists(currentProfilePath) &&
+                  permissionMapIsSubset(
+                    get(currentProfilePath).data.uprawnienia,
+                    get(actorProfilePath).data.uprawnienia
+                  )
+                )
               ) &&
               (
                 nextProfileId == null ||
-                exists(nextProfilePath)
-              ) &&
-              permissionMapsAreSubsets(
-                currentProfileId == null
-                  ? {}
-                  : get(currentProfilePath).data.uprawnienia,
-                nextProfileId == null
-                  ? {}
-                  : get(nextProfilePath).data.uprawnienia,
-                get(actorProfilePath).data.uprawnienia
+                (
+                  exists(nextProfilePath) &&
+                  permissionMapIsSubset(
+                    get(nextProfilePath).data.uprawnienia,
+                    get(actorProfilePath).data.uprawnienia
+                  )
+                )
               )
             )
           )
-        );
+        )
+      );
     }
 
     function employeePermissionProfileCanBeCreated(
@@ -916,6 +843,182 @@ service cloud.firestore {
         memberDocument(restaurantId).data.employeeId == employeeId;
     }
 
+    function scheduleEmployeePath(restaurantId, employeeId) {
+      return /databases/$(database)/documents/users/$(restaurantId)/scheduleEmployees/$(employeeId);
+    }
+
+    function scheduleEmployeeStringListIsValid(values) {
+      return values is list &&
+        values.size() <= 16 &&
+        (
+          values.size() == 0 ||
+          values.join('~#A2#~').split('~#A2#~') == values
+        );
+    }
+
+    function scheduleEmployeeCompetencyListIsValid(values) {
+      return values is list &&
+        values.size() <= 16 &&
+        values.hasOnly([0, 1, 2, 3, 4, 5]);
+    }
+
+    function scheduleEmployeeProjectionHasValidShape(employeeId, data) {
+      return data.keys().hasOnly([
+          'id',
+          'employeeId',
+          'imie',
+          'nazwisko',
+          'aktywny',
+          'archived',
+          'deletionPending',
+          'positionIds',
+          'competencyStars',
+          'employeeGroupIds',
+          'employmentProfileId',
+          'employmentPercentage',
+          'schemaVersion',
+          'updatedAt'
+        ]) &&
+        data.keys().hasAll([
+          'id',
+          'employeeId',
+          'imie',
+          'nazwisko',
+          'aktywny',
+          'archived',
+          'deletionPending',
+          'positionIds',
+          'competencyStars',
+          'employeeGroupIds',
+          'employmentProfileId',
+          'employmentPercentage',
+          'schemaVersion',
+          'updatedAt'
+        ]) &&
+        data.id == employeeId &&
+        data.employeeId == employeeId &&
+        data.imie is string &&
+        data.nazwisko is string &&
+        data.aktywny is bool &&
+        data.archived is bool &&
+        data.deletionPending is bool &&
+        scheduleEmployeeStringListIsValid(data.positionIds) &&
+        scheduleEmployeeCompetencyListIsValid(data.competencyStars) &&
+        data.positionIds.size() == data.competencyStars.size() &&
+        scheduleEmployeeStringListIsValid(data.employeeGroupIds) &&
+        (
+          data.employmentProfileId == null ||
+          data.employmentProfileId is string
+        ) &&
+        (
+          data.employmentPercentage == null ||
+          (
+            data.employmentPercentage is number &&
+            data.employmentPercentage >= 0
+          )
+        ) &&
+        data.schemaVersion == 1 &&
+        data.updatedAt is timestamp;
+    }
+
+    function scheduleEmployeeProjectionMatchesEmployeeAfter(
+      restaurantId,
+      employeeId
+    ) {
+      let employeePath = /databases/$(database)/documents/users/$(restaurantId)/employees/$(employeeId);
+      let projectionPath = scheduleEmployeePath(restaurantId, employeeId);
+      let employee = getAfter(employeePath).data;
+      let projection = getAfter(projectionPath).data;
+      return existsAfter(employeePath) &&
+        existsAfter(projectionPath) &&
+        scheduleEmployeeProjectionHasValidShape(employeeId, projection) &&
+        employee.get('schedulePositionIds', []) is list &&
+        employee.get('scheduleCompetencyStars', []) is list &&
+        employee.get('schedulePositionIds', []).size() ==
+          employee.get('scheduleCompetencyStars', []).size() &&
+        projection.imie == employee.get('imie', '') &&
+        projection.nazwisko == employee.get('nazwisko', '') &&
+        projection.aktywny == employee.get('aktywny', true) &&
+        projection.archived == employee.get('archived', false) &&
+        projection.deletionPending ==
+          employee.get('deletionPending', false) &&
+        projection.positionIds == employee.get('schedulePositionIds', []) &&
+        projection.competencyStars ==
+          employee.get('scheduleCompetencyStars', []) &&
+        projection.employeeGroupIds == employee.get('employeeGroupIds', []) &&
+        projection.employmentProfileId ==
+          employee.get('employmentProfileId', null) &&
+        projection.employmentPercentage ==
+          (
+            employee.get('employmentProfileId', null) == null
+              ? null
+              : employee.get('employmentPercentage', 100)
+          ) &&
+        projection.updatedAt == employee.get('updatedAt', null);
+    }
+
+    // Projekcja nie ma samodzielnej ścieżki zapisu. Każda jej zmiana musi
+    // należeć do tej samej operacji co utworzenie albo rzeczywista aktualizacja
+    // pełnego pracownika. Autoryzację i blokadę przywracania sprawdza wtedy
+    // reguła dokumentu employees; dzięki temu nie powielamy kosztownej kontroli
+    // profilu uprawnień dla drugiego dokumentu tej samej operacji.
+    function scheduleEmployeeProjectionWriteIsAtomic(restaurantId, employeeId) {
+      let employeePath = /databases/$(database)/documents/users/$(restaurantId)/employees/$(employeeId);
+      return existsAfter(employeePath) && (
+          !exists(employeePath) ||
+          getAfter(employeePath).data.get('updatedAt', null) !=
+            get(employeePath).data.get('updatedAt', null)
+        ) &&
+        scheduleEmployeeProjectionMatchesEmployeeAfter(
+          restaurantId,
+          employeeId
+        );
+    }
+
+    function employeeProjectionCreateIsAtomic(restaurantId, employeeId) {
+      let projectionPath = scheduleEmployeePath(restaurantId, employeeId);
+      return request.resource.data.get('updatedAt', null) is timestamp &&
+        existsAfter(projectionPath) &&
+        getAfter(projectionPath).data.get('updatedAt', null) ==
+          request.resource.data.updatedAt;
+    }
+
+    function employeeProjectionUpdateIsCompatible(restaurantId, employeeId) {
+      let projectionPath = scheduleEmployeePath(restaurantId, employeeId);
+      let scheduleFieldsChanged = request.resource.data.diff(resource.data)
+        .affectedKeys().hasAny([
+          'imie',
+          'nazwisko',
+          'aktywny',
+          'archived',
+          'deletionPending',
+          'schedulePositionIds',
+          'scheduleCompetencyStars',
+          'employeeGroupIds',
+          'employmentProfileId',
+          'employmentPercentage'
+        ]);
+      return !resource.data.keys().hasAll([
+          'schedulePositionIds',
+          'scheduleCompetencyStars'
+        ]) || !scheduleFieldsChanged || (
+          request.resource.data.get('updatedAt', null) is timestamp &&
+          request.resource.data.updatedAt !=
+            resource.data.get('updatedAt', null) &&
+          existsAfter(projectionPath) &&
+          getAfter(projectionPath).data.get('updatedAt', null) ==
+            request.resource.data.updatedAt
+        );
+    }
+
+    function employeeProjectionDeleteIsAtomic(restaurantId, employeeId) {
+      let projectionPath = scheduleEmployeePath(restaurantId, employeeId);
+      return !resource.data.keys().hasAll([
+          'schedulePositionIds',
+          'scheduleCompetencyStars'
+        ]) || !existsAfter(projectionPath);
+    }
+
     function invitationMatchesAuthenticatedEmail(invitation) {
       return hasVerifiedEmail() &&
         invitation.emailNormalized == request.auth.token.get('email', null);
@@ -1093,7 +1196,7 @@ service cloud.firestore {
         request.resource.data.acceptedAt == resource.data.acceptedAt;
     }
 
-    function membershipPermissionProfileCanBeUpdated(
+    function membershipPermissionProfileChangesWithEmployee(
       restaurantId,
       memberId
     ) {
@@ -1103,23 +1206,13 @@ service cloud.firestore {
       let employeeAfter = getAfter(
         /databases/$(database)/documents/users/$(restaurantId)/employees/$(resource.data.employeeId)
       );
-      return request.resource.data.permissionProfileId ==
-          resource.data.permissionProfileId ||
-        (
-          resource.data.role == 'employee' &&
-          request.resource.data.permissionProfileId ==
-            employeeAfter.data.get('permissionProfileId', null) &&
-          (
-            employeeAfter.data.get('permissionProfileId', null) !=
-              employeeBefore.data.get('permissionProfileId', null) ||
-            canChangeAssignedPermissionProfile(
-              restaurantId,
-              resource.data.employeeId,
-              resource.data.get('permissionProfileId', null),
-              request.resource.data.get('permissionProfileId', null)
-            )
-          )
-        );
+      return request.resource.data.permissionProfileId !=
+          resource.data.permissionProfileId &&
+        resource.data.role == 'employee' &&
+        request.resource.data.permissionProfileId ==
+          employeeAfter.data.get('permissionProfileId', null) &&
+        employeeAfter.data.get('permissionProfileId', null) !=
+          employeeBefore.data.get('permissionProfileId', null);
     }
 
     function isValidDeviceSessionCreate(restaurantId, memberId) {
@@ -1335,17 +1428,26 @@ service cloud.firestore {
           isValidOwnerBootstrap(restaurantId, memberId) ||
           isValidInvitedMembership(restaurantId, memberId)
         );
-        allow update: if membershipIdentityIsUnchanged() &&
-          membershipPermissionProfileCanBeUpdated(
+        // Gdy profil zmienia się razem z dokumentem pracownika, pełną kontrolę
+        // zakresu A1 wykonuje reguła zapisu employees w tej samej atomowej
+        // operacji. Nie powtarzamy jej tutaj, bo każdy zapis batcha musi zostać
+        // dopuszczony osobno, a podwójna ocena przekraczała budżet reguł.
+        allow update: if membershipIdentityIsUnchanged() && (
+          membershipPermissionProfileChangesWithEmployee(
             restaurantId,
             memberId
-          ) && (
-            isRestaurantOwner(restaurantId) ||
+          ) || (
+            request.resource.data.permissionProfileId ==
+              resource.data.permissionProfileId &&
             (
-              canManageEmployees(restaurantId) &&
-              memberId != request.auth.uid
+              isRestaurantOwner(restaurantId) ||
+              (
+                canManageEmployees(restaurantId) &&
+                memberId != request.auth.uid
+              )
             )
-          );
+          )
+        );
         allow delete: if isRestaurantOwner(restaurantId) || (
           canManageEmployees(restaurantId) &&
           memberId != request.auth.uid
@@ -1687,23 +1789,41 @@ service cloud.firestore {
 
       match /employees/{employeeId} {
         allow read: if isOwnEmployee(restaurantId, employeeId) ||
-          canManageSchedule(restaurantId) ||
           canManageEmployees(restaurantId);
         allow create: if
           backupRestoreNotRunning(restaurantId) &&
+          employeeProjectionCreateIsAtomic(restaurantId, employeeId) &&
           employeePermissionProfileCanBeCreated(
             restaurantId,
             employeeId
           );
         allow update: if
           backupRestoreNotRunning(restaurantId) &&
+          employeeProjectionUpdateIsCompatible(restaurantId, employeeId) &&
           employeePermissionProfileCanBeUpdated(
             restaurantId,
             employeeId
           );
         allow delete: if
           backupRestoreNotRunning(restaurantId) &&
+          canManageEmployees(restaurantId) &&
+          employeeProjectionDeleteIsAtomic(restaurantId, employeeId);
+      }
+
+      match /scheduleEmployees/{employeeId} {
+        allow read: if
+          isOwnEmployee(restaurantId, employeeId) ||
+          canManageSchedule(restaurantId) ||
           canManageEmployees(restaurantId);
+        allow create, update: if
+          scheduleEmployeeProjectionWriteIsAtomic(
+            restaurantId,
+            employeeId
+          );
+        allow delete: if
+          !existsAfter(
+            /databases/$(database)/documents/users/$(restaurantId)/employees/$(employeeId)
+          );
       }
 
       match /permissionProfiles/{profileId} {

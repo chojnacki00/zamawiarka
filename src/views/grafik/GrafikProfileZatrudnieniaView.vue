@@ -656,7 +656,7 @@ import {
   createDefaultEmploymentProfile,
   useScheduleEmploymentProfilesStore
 } from '../../stores/scheduleEmploymentProfilesStore.js'
-import { useEmployeesStore } from '../../stores/employeesStore.js'
+import { useScheduleEmployeesStore as useEmployeesStore } from '../../stores/scheduleEmployeesStore.js'
 import {
   getRequiredWeeklyMaximumHours,
   getWeeklyMaximumValidationMessage

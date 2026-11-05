@@ -169,7 +169,7 @@ const loadRecipients = async (db, restaurantId, notificationEvent) => {
   )]
   const employeeSnapshots = await Promise.all(employeeIds.map(employeeId => (
     db.collection('users').doc(restaurantId)
-      .collection('employees').doc(employeeId).get()
+      .collection('scheduleEmployees').doc(employeeId).get()
   )))
   const employeesById = new Map(employeeSnapshots
     .filter(snapshot => snapshot.exists)

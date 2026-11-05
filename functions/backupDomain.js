@@ -52,7 +52,9 @@ const EMPLOYEE_ACCESS_FIELDS = Object.freeze([
   'accessToken',
   'sessionId',
   'deviceId',
-  'invitationId'
+  'invitationId',
+  'schedulePositionIds',
+  'scheduleCompetencyStars'
 ])
 
 const AUDIT_ACCOUNT_FIELDS = Object.freeze([

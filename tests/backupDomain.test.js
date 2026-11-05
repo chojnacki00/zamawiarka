@@ -236,6 +236,8 @@ test('dane pracownika i grafiku nie eksportują pól dostępu ani UID audytu', (
     pinHash: 'hash',
     permissionProfileId: 'manager',
     authUid: 'secret-auth-link',
+    schedulePositionIds: ['position-1'],
+    scheduleCompetencyStars: [5],
     legacyAccess: {
       deviceId: 'nested-device',
       profileLabel: 'Informacja biznesowa'

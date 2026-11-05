@@ -289,7 +289,7 @@ import { useRoute, useRouter } from 'vue-router'
 import AppSelectDropdown from '../../components/common/AppSelectDropdown.vue'
 import { useEmployeeAuthStore } from '../../stores/employeeAuthStore.js'
 import { useAuthorizationStore } from '../../stores/authorizationStore.js'
-import { useEmployeesStore } from '../../stores/employeesStore.js'
+import { useScheduleEmployeesStore as useEmployeesStore } from '../../stores/scheduleEmployeesStore.js'
 import {
   PUBLISHED_CALENDAR_ERROR_CODES,
   usePublishedScheduleCalendarStore

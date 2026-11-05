@@ -28,14 +28,20 @@
     "test:employee-identity": "node --test tests/employeeIdentity.test.js",
     "test:temporary-data-cleanup": "node --test tests/temporaryDataCleanup.test.js",
     "test:firestore-rules": "node scripts/runFirebaseEmulatorTests.mjs rules",
+    "test:a2-transition-rules": "npm.cmd run check:a2-transition-rules && node scripts/runFirebaseEmulatorTests.mjs a2transition",
+    "test:schedule-employees-admin": "node --test tests/firebaseAdminClient.test.js",
     "test:employee-auth-emulator": "node scripts/runFirebaseEmulatorTests.mjs auth",
     "test:schedule-availability-emulator": "node scripts/runFirebaseEmulatorTests.mjs availability",
     "test:backup-emulator": "node scripts/runFirebaseEmulatorTests.mjs backup",
     "test:emulators": "node scripts/runFirebaseEmulatorTests.mjs all",
     "check:test-config": "node scripts/verifyFirebaseTestConfig.mjs",
     "deploy:test:rules": "node scripts/deployTestFirestoreRules.mjs --confirm-project=gasteomanager---test",
+    "prepare:a2-transition-rules": "node scripts/buildA2TransitionRules.mjs",
+    "check:a2-transition-rules": "node scripts/buildA2TransitionRules.mjs --check",
+    "deploy:test:a2-transition-rules": "node scripts/deployTestA2TransitionRules.mjs --confirm-project=gasteomanager---test",
     "preview": "vite preview",
-    "convert:legacy-backup": "node scripts/convertLegacyBackup.mjs"
+    "convert:legacy-backup": "node scripts/convertLegacyBackup.mjs",
+    "prepare:schedule-employees": "node scripts/backfillScheduleEmployees.mjs"
   },
   "dependencies": {
     "firebase": "^12.17.1",

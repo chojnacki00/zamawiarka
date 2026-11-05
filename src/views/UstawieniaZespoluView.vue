@@ -236,6 +236,7 @@ import {
   roundHours
 } from '../utils/employmentRules.js'
 import { getSchedulePositionColorOption } from '../utils/schedulePositionColors.js'
+import { SCHEDULE_EMPLOYEE_LIST_LIMIT } from '../utils/scheduleEmployeeProjection.js'
 import {
   getEmployeePermissionAssignmentRestriction,
   permissionProfileIsWithinScope
@@ -668,6 +669,14 @@ const blurFinancialInputOnWheel = event => {
 const validateForm = () => {
   form.value.positionAssignments.forEach(commitAssignmentRate)
   if (!form.value.imie.trim() || !form.value.nazwisko.trim() || form.value.pin.trim().length !== 4) { openOnlySection('basic'); return 'Uzupełnij imię, nazwisko i czterocyfrowy PIN.' }
+  if (form.value.positionAssignments.length > SCHEDULE_EMPLOYEE_LIST_LIMIT) {
+    openOnlySection('positions')
+    return `Pracownik może mieć najwyżej ${SCHEDULE_EMPLOYEE_LIST_LIMIT} przypisanych stanowisk.`
+  }
+  if (form.value.employeeGroupIds.length > SCHEDULE_EMPLOYEE_LIST_LIMIT) {
+    openOnlySection('groups')
+    return `Pracownik może należeć najwyżej do ${SCHEDULE_EMPLOYEE_LIST_LIMIT} grup pracowniczych.`
+  }
   if (isHourlyCompensation.value) {
     const generalHourlyRate = normalizeMoneyValue(
       form.value.compensation.generalHourlyRate
@@ -737,7 +746,11 @@ const saveEmployee = async () => {
     }
     cancelForm()
     searchQuery.value = ''
-  } catch (error) { formError.value = 'Nie udało się zapisać pracownika.' }
+  } catch (error) {
+    formError.value = /limit danych pracownika Grafiku/i.test(error?.message || '')
+      ? error.message
+      : 'Nie udało się zapisać pracownika.'
+  }
   finally { isSaving.value = false }
 }
 

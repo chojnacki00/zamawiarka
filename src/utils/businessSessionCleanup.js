@@ -1,5 +1,6 @@
 import { useEmployeeGroupsStore } from '../stores/employeeGroupsStore.js'
 import { useEmployeesStore } from '../stores/employeesStore.js'
+import { useScheduleEmployeesStore } from '../stores/scheduleEmployeesStore.js'
 import { usePermissionProfilesStore } from '../stores/permissionProfilesStore.js'
 import { usePublishedScheduleCalendarStore } from '../stores/publishedScheduleCalendarStore.js'
 import { useScheduleAvailabilityPeriodsStore } from '../stores/scheduleAvailabilityPeriodsStore.js'
@@ -11,6 +12,7 @@ import { useSchedulePositionsStore } from '../stores/schedulePositionsStore.js'
 
 export const clearPiniaBusinessSessionData = () => {
   useEmployeesStore().clearSensitiveData()
+  useScheduleEmployeesStore().clearSensitiveData()
   useSchedulePositionsStore().clearSensitiveData()
   useEmployeeGroupsStore().clearSensitiveData()
   usePermissionProfilesStore().clearSensitiveData()
@@ -20,4 +22,29 @@ export const clearPiniaBusinessSessionData = () => {
   useScheduleDraftsStore().clearSensitiveData()
   useScheduleAvailabilityPeriodsStore().clearSensitiveData()
   usePublishedScheduleCalendarStore().reset()
+}
+
+export const clearBusinessDataForPermissionChange = permissions => {
+  const current = permissions && typeof permissions === 'object'
+    ? permissions
+    : {}
+  const canManageEmployees = current.can_manage_employees === true
+  const canManageSchedule = current.can_manage_schedule === true
+
+  if (!canManageEmployees) {
+    useEmployeesStore().clearSensitiveData()
+  }
+
+  if (!canManageEmployees && !canManageSchedule) {
+    useScheduleEmployeesStore().clearSensitiveData()
+    useEmployeeGroupsStore().clearSensitiveData()
+    useScheduleEmploymentProfilesStore().clearSensitiveData()
+  }
+
+  if (!canManageSchedule) {
+    useScheduleDemandModelsStore().clearSensitiveData()
+    useScheduleGeneratorSettingsStore().clearSensitiveData()
+    useScheduleDraftsStore().clearSensitiveData()
+    useScheduleAvailabilityPeriodsStore().clearSensitiveData()
+  }
 }

@@ -370,7 +370,26 @@ const seedCompleteApplication = async ownerUid => {
       employeeGroupIds: ['kitchen'],
       employmentProfileId: 'full-time',
       employmentPercentage: 100,
-      positionAssignments: [{ positionId: 'cook', competencyStars: 5 }]
+      positionAssignments: [{ positionId: 'cook', competencyStars: 5 }],
+      schedulePositionIds: ['cook'],
+      scheduleCompetencyStars: [5],
+      updatedAt: timestamp
+    }],
+    [`users/${restaurantId}/scheduleEmployees/employee-1`, {
+      id: 'employee-1',
+      employeeId: 'employee-1',
+      imie: 'Ala',
+      nazwisko: 'Testowa',
+      aktywny: true,
+      archived: false,
+      deletionPending: false,
+      positionIds: ['cook'],
+      competencyStars: [5],
+      employeeGroupIds: ['kitchen'],
+      employmentProfileId: 'full-time',
+      employmentPercentage: 100,
+      schemaVersion: 1,
+      updatedAt: timestamp
     }],
     [`users/${restaurantId}/permissionProfiles/schedule-profile`, {
       name: 'Grafik',
@@ -573,6 +592,11 @@ test('eksport i import odtwarza Zamawiarkę i Grafik bez koszyka, menu i dostęp
   const exportedEmployee = backup.modules.employees.records[0].data
   assert.equal(Object.hasOwn(exportedEmployee, 'pin'), false)
   assert.equal(Object.hasOwn(exportedEmployee, 'permissionProfileId'), false)
+  assert.equal(Object.hasOwn(exportedEmployee, 'schedulePositionIds'), false)
+  assert.equal(
+    Object.hasOwn(exportedEmployee, 'scheduleCompetencyStars'),
+    false
+  )
 
   await seed([
     [`users/${restaurantId}/app/state`, {
@@ -619,6 +643,7 @@ test('eksport i import odtwarza Zamawiarkę i Grafik bez koszyka, menu i dostęp
     cart,
     menu,
     employee,
+    scheduleEmployee,
     accessProfile,
     publicDay,
     version,
@@ -634,6 +659,7 @@ test('eksport i import odtwarza Zamawiarkę i Grafik bez koszyka, menu i dostęp
       readAdmin(`users/${restaurantId}/cartItems/product-1`),
       readAdmin(`users/${restaurantId}/menuItems/dish-1`),
       readAdmin(`users/${restaurantId}/employees/employee-1`),
+      readAdmin(`users/${restaurantId}/scheduleEmployees/employee-1`),
       readAdmin(`users/${restaurantId}/permissionProfiles/schedule-profile`),
       readAdmin(`users/${restaurantId}/grafik_opublikowane_dni/2026-10-05`),
       readAdmin(`users/${restaurantId}/grafik_dyspozycyjnosc_wersje/2026-10-05`),
@@ -657,6 +683,15 @@ test('eksport i import odtwarza Zamawiarkę i Grafik bez koszyka, menu i dostęp
   assert.equal(employee.data().aktywny, false)
   assert.equal(employee.data().permissionProfileId, 'schedule-profile')
   assert.equal(employee.data().pinHash, 'target-only')
+  assert.equal(scheduleEmployee.data().employeeId, 'employee-1')
+  assert.equal(scheduleEmployee.data().imie, 'Ala')
+  assert.equal(scheduleEmployee.data().aktywny, false)
+  assert.deepEqual(scheduleEmployee.data().positionIds, ['cook'])
+  assert.equal(Object.hasOwn(scheduleEmployee.data(), 'pinHash'), false)
+  assert.equal(
+    Object.hasOwn(scheduleEmployee.data(), 'permissionProfileId'),
+    false
+  )
   assert.equal(accessProfile.data().name, 'Bieżący profil dostępu')
   assert.equal(publicDay.data().shifts[0].employeeNameSnapshot, 'Ala Testowa')
   assert.equal(publicDay.data().id, '2026-10-05')
@@ -764,6 +799,9 @@ test('brak modułu nie zmienia danych, a pusty moduł wymaga potwierdzenia', asy
   partial.modules = { products: partial.modules.products }
   partial.scope.includedModules = ['products']
   partial.integrity.digest = calculateBackupDigest(partial)
+  const projectionBeforePartialRestore = (await readAdmin(
+    `users/${restaurantId}/scheduleEmployees/employee-1`
+  )).data()
   const preview = (await owner.previewBackup({ restaurantId, backup: partial })).data
   assert.ok(preview.preview.untouched.some(item => item.moduleKey === 'schedules'))
   await owner.restoreBackup({
@@ -773,6 +811,13 @@ test('brak modułu nie zmienia danych, a pusty moduł wymaga potwierdzenia', asy
     confirmDeletions: false
   })
   assert.equal((await readAdmin(`users/${restaurantId}/grafiki/schedule-1`)).exists(), true)
+  const projectionAfterPartialRestore = (await readAdmin(
+    `users/${restaurantId}/scheduleEmployees/employee-1`
+  )).data()
+  assert.deepEqual(
+    projectionAfterPartialRestore,
+    projectionBeforePartialRestore
+  )
 
   const empty = structuredClone(partial)
   empty.modules.products.records = []
@@ -1188,6 +1233,13 @@ test('nagłe zakończenie po zapisanej partii pozostawia blokadę i pozwala wzno
   assert.equal(employee.imie, 'Stan docelowy')
   assert.equal(employee.permissionProfileId, 'concurrent-profile')
   assert.equal(employee.pinHash, 'concurrent-pin')
+  const scheduleEmployee = (await readAdmin(
+    `users/${restaurantId}/scheduleEmployees/employee-1`
+  )).data()
+  assert.equal(scheduleEmployee.imie, 'Stan docelowy')
+  assert.equal(scheduleEmployee.employeeId, 'employee-1')
+  assert.equal(Object.hasOwn(scheduleEmployee, 'permissionProfileId'), false)
+  assert.equal(Object.hasOwn(scheduleEmployee, 'pinHash'), false)
 
   const beforeSnapshots = await recoveryBackend.db.collection(
     `restaurants/${restaurantId}/backupOperations/${preview.operationId}/beforeDocuments`

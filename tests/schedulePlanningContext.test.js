@@ -251,8 +251,20 @@ test('kolor kalendarza trafia do snapshotu stanowiska', () => {
 })
 
 test('snapshot pracownika nie zawiera danych finansowych', () => {
-  const snapshotEmployee = buildContext().employees[0]
+  const snapshotEmployee = buildContext({
+    employees: [employee({
+      telefon: 'nie kopiuj',
+      permissionProfileId: 'profil-prywatny',
+      pin: '1234',
+      pinHash: 'hash',
+      compensation: { hourlyRate: 50 }
+    })]
+  }).employees[0]
   assert.equal('compensation' in snapshotEmployee, false)
+  assert.equal('telefon' in snapshotEmployee, false)
+  assert.equal('permissionProfileId' in snapshotEmployee, false)
+  assert.equal('pin' in snapshotEmployee, false)
+  assert.equal('pinHash' in snapshotEmployee, false)
   assert.equal('hourlyRateOverride' in snapshotEmployee.positionAssignments[0], false)
 })
 

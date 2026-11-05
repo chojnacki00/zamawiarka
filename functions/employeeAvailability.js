@@ -163,10 +163,21 @@ const buildCoveragePeriod = day => ({
 })
 
 const activeEmployeesFromSnapshot = snapshot => snapshot.docs
-  .map(documentSnapshot => ({
-    id: documentSnapshot.id,
-    ...documentSnapshot.data()
-  }))
+  .map(documentSnapshot => {
+    const data = documentSnapshot.data()
+    const positionIds = Array.isArray(data.positionIds) ? data.positionIds : []
+    const competencyStars = Array.isArray(data.competencyStars)
+      ? data.competencyStars
+      : []
+    return {
+      id: documentSnapshot.id,
+      ...data,
+      positionAssignments: positionIds.map((positionId, index) => ({
+        positionId,
+        competencyStars: Number(competencyStars[index]) || 0
+      }))
+    }
+  })
   .filter(isCurrentEmployee)
 
 const recordsFromSnapshot = snapshot => Object.fromEntries(
@@ -224,6 +235,8 @@ const createEmployeeAvailabilityHandler = ({
   const sessionRef = memberRef.collection('deviceSessions').doc(String(authTime))
   const employeeCollection = db.collection('users').doc(restaurantId)
     .collection('employees')
+  const scheduleEmployeeCollection = db.collection('users').doc(restaurantId)
+    .collection('scheduleEmployees')
   const { evaluateAvailabilityDayCoverage, evaluateEmployeeCoverageChange } =
     await domainPromise
 
@@ -245,7 +258,7 @@ const createEmployeeAvailabilityHandler = ({
         transaction.get(employeeRef),
         transaction.get(profileRef),
         transaction.get(sessionRef),
-        transaction.get(employeeCollection),
+        transaction.get(scheduleEmployeeCollection),
         transaction.get(backupRestoreLockRef)
       ])
     if (backupRestoreLockSnapshot.exists) {

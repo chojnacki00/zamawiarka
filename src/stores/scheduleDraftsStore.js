@@ -15,6 +15,7 @@ import {
 } from 'firebase/auth'
 import { db } from '../firebase.js'
 import { useAuthorizationStore } from './authorizationStore.js'
+import { normalizeScheduleEmployeeProjection } from '../utils/scheduleEmployeeProjection.js'
 import {
   DEFAULT_GENERATOR_SETTINGS,
   normalizeGeneratorSettings
@@ -280,7 +281,7 @@ export const useScheduleDraftsStore = defineStore(
         availabilityDaysSnapshot,
         periodsSnapshot
       ] = await Promise.all([
-        getDocs(collection(db, 'users', restaurantId, 'employees')),
+        getDocs(collection(db, 'users', restaurantId, 'scheduleEmployees')),
         getDocs(collection(db, 'users', restaurantId, 'positions')),
         getDocs(collection(
           db,
@@ -304,10 +305,14 @@ export const useScheduleDraftsStore = defineStore(
           'grafik_okresy_dyspozycji'
         ))
       ])
-      const employees = employeesSnapshot.docs.map(snapshot => ({
-        id: snapshot.id,
-        ...snapshot.data()
-      }))
+      if (employeesSnapshot.empty) {
+        throw new Error(
+          'Dane pracowników dla Grafiku nie są jeszcze przygotowane. Poproś właściciela o przygotowanie danych przed utworzeniem grafiku.'
+        )
+      }
+      const employees = employeesSnapshot.docs.map(snapshot => (
+        normalizeScheduleEmployeeProjection(snapshot.data(), snapshot.id)
+      ))
       const positions = positionsSnapshot.docs.map(snapshot => ({
         id: snapshot.id,
         ...snapshot.data()

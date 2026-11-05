@@ -101,9 +101,10 @@ test('implementacja nie usuwa Auth, konta, innych restauracji ani grafików', as
   )
   assert.match(source, /normalizedRestaurantId/)
   assert.match(source, /deleteDoc\(membershipSnapshot\.ref\)/)
-  assert.match(source, /deleteDoc\(employeeRef\)/)
+  assert.match(source, /batch\.delete\(scheduleEmployeeRef\)/)
+  assert.match(source, /batch\.delete\(employeeRef\)/)
   assert.ok(
-    source.lastIndexOf('deleteDoc(employeeRef)') >
+    source.lastIndexOf('batch.delete(employeeRef)') >
       source.indexOf('removeEmployeeCurrentData')
   )
 })

@@ -12,6 +12,10 @@ import {
 } from 'firebase/firestore'
 import { db } from '../firebase.js'
 import { removeEmployeeCurrentData } from '../utils/employeeDataCleanup.js'
+import {
+  buildScheduleEmployeeProjection,
+  withScheduleEmployeeFields
+} from '../utils/scheduleEmployeeProjection.js'
 
 const BATCH_SIZE = 400
 
@@ -59,6 +63,7 @@ const assertEmployeeMembership = ({
 const blockEmployeeDeletion = async ({
   firestore,
   employeeRef,
+  scheduleEmployeeRef,
   employeeSnapshot,
   membershipSnapshot,
   restaurantId,
@@ -73,12 +78,29 @@ const blockEmployeeDeletion = async ({
   let hasWrites = false
 
   if (employeeSnapshot.exists()) {
-    batch.update(employeeRef, {
+    const updatedAt = serverTimestamp()
+    const employeeUpdate = {
       aktywny: false,
       deletionPending: true,
       deletionStartedAt: serverTimestamp(),
-      updatedAt: serverTimestamp()
+      updatedAt
+    }
+    const nextEmployee = withScheduleEmployeeFields({
+      ...employeeSnapshot.data(),
+      ...employeeUpdate
     })
+    batch.update(employeeRef, {
+      ...employeeUpdate,
+      schedulePositionIds: nextEmployee.schedulePositionIds,
+      scheduleCompetencyStars: nextEmployee.scheduleCompetencyStars
+    })
+    batch.set(
+      scheduleEmployeeRef,
+      buildScheduleEmployeeProjection(nextEmployee, employeeRef.id, {
+        updatedAt
+      }),
+      { merge: false }
+    )
     hasWrites = true
   }
   if (membershipSnapshot) {
@@ -213,6 +235,13 @@ export const hardDeleteEmployeeFromRestaurant = async ({
     'employees',
     normalizedEmployeeId
   )
+  const scheduleEmployeeRef = doc(
+    firestore,
+    'users',
+    normalizedRestaurantId,
+    'scheduleEmployees',
+    normalizedEmployeeId
+  )
   const [employeeSnapshot, membershipSnapshot] = await Promise.all([
     getDoc(employeeRef),
     getEmployeeMembershipSnapshot({
@@ -225,6 +254,7 @@ export const hardDeleteEmployeeFromRestaurant = async ({
     ['blocked', () => blockEmployeeDeletion({
       firestore,
       employeeRef,
+      scheduleEmployeeRef,
       employeeSnapshot,
       membershipSnapshot,
       restaurantId: normalizedRestaurantId,
@@ -250,7 +280,10 @@ export const hardDeleteEmployeeFromRestaurant = async ({
       return true
     }],
     ['removedEmployee', async () => {
-      await deleteDoc(employeeRef)
+      const batch = writeBatch(firestore)
+      batch.delete(scheduleEmployeeRef)
+      batch.delete(employeeRef)
+      await batch.commit()
       return employeeSnapshot.exists()
     }]
   ])

@@ -21,6 +21,10 @@ const {
   validateBackupFile,
   validateReferences
 } = require('./backupDomain.js')
+const {
+  buildScheduleEmployeeProjection,
+  withScheduleEmployeeFields
+} = require('./scheduleEmployeeProjection.js')
 
 const MAX_AUTH_AGE_SECONDS = 5 * 60
 const LOCK_TTL_MS = 30 * 60 * 1000
@@ -629,6 +633,45 @@ const buildScopedDocumentPatch = ({
   return patch
 }
 
+const scheduleEmployeeRef = ({ db, restaurantId, employeeId }) => (
+  db.collection('users').doc(restaurantId)
+    .collection('scheduleEmployees').doc(employeeId)
+)
+
+const buildEmployeeRestoreWrite = ({
+  desiredData,
+  currentData,
+  recordId,
+  hasMembership = false
+}) => {
+  const patch = buildScopedDocumentPatch({
+    moduleKey: 'employees',
+    desiredData,
+    currentData,
+    recordId,
+    hasMembership
+  })
+  const source = preserveEmployeeAccess({
+    incoming: { ...(desiredData || {}), id: recordId },
+    current: currentData || {},
+    hasMembership
+  })
+  const withDerivedFields = withScheduleEmployeeFields(source)
+  const updatedAt = desiredData?.updatedAt ??
+    currentData?.updatedAt ?? Timestamp.now()
+  patch.schedulePositionIds = withDerivedFields.schedulePositionIds
+  patch.scheduleCompetencyStars = withDerivedFields.scheduleCompetencyStars
+  patch.updatedAt = updatedAt
+  return {
+    patch,
+    projection: buildScheduleEmployeeProjection(
+      { ...withDerivedFields, updatedAt },
+      recordId,
+      { updatedAt }
+    )
+  }
+}
+
 const applySettingsPatch = ({ transaction, ref, desiredData, currentData }) => {
   const update = { ...(desiredData || {}) }
   ZAMAWIARKA_STATE_FIELDS.forEach(field => {
@@ -715,6 +758,16 @@ const applyIncomingModules = async ({
           )
         }
         operations.push({ type: 'delete', ref: document.ref })
+        if (moduleKey === 'employees') {
+          operations.push({
+            type: 'delete',
+            ref: scheduleEmployeeRef({
+              db,
+              restaurantId,
+              employeeId: document.id
+            })
+          })
+        }
       }
     })
     incomingModule.records.forEach(record => {
@@ -730,6 +783,8 @@ const applyIncomingModules = async ({
           current: currentById.get(record.id)?.data() || null,
           hasMembership: memberEmployeeIds.has(record.id)
         })
+        data = withScheduleEmployeeFields(data)
+        data.updatedAt = data.updatedAt ?? Timestamp.now()
       }
       operations.push({
         type: 'set',
@@ -738,6 +793,19 @@ const applyIncomingModules = async ({
         }),
         data
       })
+      if (moduleKey === 'employees') {
+        operations.push({
+          type: 'set',
+          ref: scheduleEmployeeRef({
+            db,
+            restaurantId,
+            employeeId: record.id
+          }),
+          data: buildScheduleEmployeeProjection(data, record.id, {
+            updatedAt: data.updatedAt ?? Timestamp.now()
+          })
+        })
+      }
     })
 
     for (let offset = 0; offset < operations.length; offset += WRITE_BATCH_SIZE) {
@@ -865,8 +933,11 @@ const applyIncomingModulesV2 = async ({
       })
     })
 
-    for (let offset = 0; offset < operations.length; offset += WRITE_BATCH_SIZE) {
-      const chunk = operations.slice(offset, offset + WRITE_BATCH_SIZE)
+    const operationChunkSize = moduleKey === 'employees'
+      ? 200
+      : WRITE_BATCH_SIZE
+    for (let offset = 0; offset < operations.length; offset += operationChunkSize) {
+      const chunk = operations.slice(offset, offset + operationChunkSize)
       completedBatches += 1
       completedWrites += chunk.length
       await guardedOperationTransaction({
@@ -877,18 +948,49 @@ const applyIncomingModulesV2 = async ({
             currentSnapshots.push(await transaction.get(operation.ref))
           }
           chunk.forEach((operation, index) => {
-            if (operation.type === 'delete') transaction.delete(operation.ref)
-            else {
+            if (operation.type === 'delete') {
+              transaction.delete(operation.ref)
+              if (operation.moduleKey === 'employees') {
+                transaction.delete(scheduleEmployeeRef({
+                  db,
+                  restaurantId,
+                  employeeId: operation.recordId
+                }))
+              }
+            } else {
               const current = currentSnapshots[index].exists
                 ? currentSnapshots[index].data()
                 : {}
-              transaction.set(operation.ref, buildScopedDocumentPatch({
-                moduleKey: operation.moduleKey,
-                desiredData: operation.data,
-                currentData: current,
-                recordId: operation.recordId,
-                hasMembership: operation.hasMembership
-              }), { merge: true })
+              if (operation.moduleKey === 'employees') {
+                const employeeWrite = buildEmployeeRestoreWrite({
+                  desiredData: operation.data,
+                  currentData: current,
+                  recordId: operation.recordId,
+                  hasMembership: operation.hasMembership
+                })
+                transaction.set(
+                  operation.ref,
+                  employeeWrite.patch,
+                  { merge: true }
+                )
+                transaction.set(
+                  scheduleEmployeeRef({
+                    db,
+                    restaurantId,
+                    employeeId: operation.recordId
+                  }),
+                  employeeWrite.projection,
+                  { merge: false }
+                )
+              } else {
+                transaction.set(operation.ref, buildScopedDocumentPatch({
+                  moduleKey: operation.moduleKey,
+                  desiredData: operation.data,
+                  currentData: current,
+                  recordId: operation.recordId,
+                  hasMembership: operation.hasMembership
+                }), { merge: true })
+              }
             }
           })
           transaction.update(operationRef, {
@@ -1072,8 +1174,9 @@ const rollbackOperationV2 = async ({
   const remaining = records.filter(record => record.snapshotId > cursor)
   let batchNumber = 0
 
-  for (let offset = 0; offset < remaining.length; offset += WRITE_BATCH_SIZE) {
-    const chunk = remaining.slice(offset, offset + WRITE_BATCH_SIZE)
+  const rollbackChunkSize = 200
+  for (let offset = 0; offset < remaining.length; offset += rollbackChunkSize) {
+    const chunk = remaining.slice(offset, offset + rollbackChunkSize)
     await guardedOperationTransaction({
       db, refs, operationRef, operationId, token, phase: 'recovery',
       callback: async ({ transaction }) => {
@@ -1108,13 +1211,34 @@ const rollbackOperationV2 = async ({
               throw error
             }
             if (currentSnapshot.exists) transaction.delete(target)
+            if (record.moduleKey === 'employees') {
+              transaction.delete(scheduleEmployeeRef({
+                db,
+                restaurantId,
+                employeeId: record.recordId
+              }))
+            }
           } else {
-            transaction.set(target, buildScopedDocumentPatch({
-              moduleKey: record.moduleKey,
-              desiredData: record.data || {},
-              currentData: current,
-              recordId: record.recordId
-            }), { merge: true })
+            if (record.moduleKey === 'employees') {
+              const employeeWrite = buildEmployeeRestoreWrite({
+                desiredData: record.data || {},
+                currentData: current,
+                recordId: record.recordId
+              })
+              transaction.set(target, employeeWrite.patch, { merge: true })
+              transaction.set(scheduleEmployeeRef({
+                db,
+                restaurantId,
+                employeeId: record.recordId
+              }), employeeWrite.projection, { merge: false })
+            } else {
+              transaction.set(target, buildScopedDocumentPatch({
+                moduleKey: record.moduleKey,
+                desiredData: record.data || {},
+                currentData: current,
+                recordId: record.recordId
+              }), { merge: true })
+            }
           }
         })
         cursor = chunk[chunk.length - 1].snapshotId
@@ -1187,15 +1311,58 @@ const rollbackOperationV2 = async ({
           )
         }
       } else {
-        const actual = currentSnapshot.exists
+        let actual = currentSnapshot.exists
           ? snapshotToRecord(record.moduleKey, currentSnapshot).data
           : null
+        // Starsze kopie i migawki cofania mogą pochodzić sprzed dodania
+        // technicznego `updatedAt`, które spina pełny profil z projekcją
+        // Grafiku. Rollback musi wtedy odtworzyć projekcję, ale nie może
+        // uznać samego dodania tego pola za zmianę danych biznesowych.
+        if (
+          record.moduleKey === 'employees' &&
+          actual &&
+          !Object.hasOwn(record.data || {}, 'updatedAt')
+        ) {
+          const { updatedAt: ignoredUpdatedAt, ...withoutUpdatedAt } = actual
+          actual = withoutUpdatedAt
+        }
         if (actual === null ||
           canonicalize(encodeFirestoreValue(record.data || {})) !==
             canonicalize(actual)) {
           throw new Error(
             `Kontrola rekordu „${record.recordId}” po cofnięciu nie powiodła się.`
           )
+        }
+      }
+      if (record.moduleKey === 'employees') {
+        const projectionSnapshot = await scheduleEmployeeRef({
+          db,
+          restaurantId,
+          employeeId: record.recordId
+        }).get()
+        if (!record.existed) {
+          if (projectionSnapshot.exists) {
+            throw new Error(
+              `Projekcja pracownika „${record.recordId}” nadal istnieje po cofnięciu.`
+            )
+          }
+        } else {
+          const employeeSnapshot = await target.get()
+          const expectedProjection = employeeSnapshot.exists
+            ? buildScheduleEmployeeProjection(
+                employeeSnapshot.data(),
+                record.recordId
+              )
+            : null
+          if (
+            !projectionSnapshot.exists ||
+            canonicalize(encodeFirestoreValue(expectedProjection)) !==
+              canonicalize(encodeFirestoreValue(projectionSnapshot.data()))
+          ) {
+            throw new Error(
+              `Kontrola projekcji pracownika „${record.recordId}” po cofnięciu nie powiodła się.`
+            )
+          }
         }
       }
       verifyCursor = record.snapshotId
@@ -1271,7 +1438,40 @@ const verifyRestoredModules = async ({ db, restaurantId, incomingModules }) => {
     currentModules[moduleKey] = await loadExportModule({
       db, restaurantId, moduleKey
     })
-    if (moduleKey === 'employees') continue
+    if (moduleKey === 'employees') {
+      const [employeesSnapshot, projectionsSnapshot] = await Promise.all([
+        db.collection('users').doc(restaurantId)
+          .collection('employees').get(),
+        db.collection('users').doc(restaurantId)
+          .collection('scheduleEmployees').get()
+      ])
+      const projectionsById = new Map(projectionsSnapshot.docs.map(snapshot => [
+        snapshot.id,
+        snapshot.data()
+      ]))
+      if (employeesSnapshot.size !== projectionsSnapshot.size) {
+        throw new Error(
+          'Kontrola danych pracowników po przywróceniu wykryła brak projekcji Grafiku.'
+        )
+      }
+      for (const employeeSnapshot of employeesSnapshot.docs) {
+        const expectedProjection = buildScheduleEmployeeProjection(
+          employeeSnapshot.data(),
+          employeeSnapshot.id
+        )
+        const actualProjection = projectionsById.get(employeeSnapshot.id)
+        if (
+          !actualProjection ||
+          canonicalize(encodeFirestoreValue(expectedProjection)) !==
+            canonicalize(encodeFirestoreValue(actualProjection))
+        ) {
+          throw new Error(
+            `Kontrola projekcji pracownika „${employeeSnapshot.id}” po przywróceniu nie powiodła się.`
+          )
+        }
+      }
+      continue
+    }
     const expected = canonicalize(module.records)
     const actual = canonicalize(currentModules[moduleKey].records)
     if (expected !== actual) {
