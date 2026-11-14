@@ -41,6 +41,7 @@ const routes = [
   { path: '/konto', name: 'KontoDostep', component: () => import('./views/AccountAccessView.vue') },
   { path: LOCAL_PIN_LOCK_PATH, name: 'BlokadaPIN', component: () => import('./views/LocalPinLockView.vue') },
   { path: '/', name: 'Home', component: HomeView },
+  { path: '/check-lista', name: 'CheckLista', component: () => import('./views/CheckListaView.vue') },
   { path: '/pomoc', name: 'Pomoc', component: () => import('./views/HelpView.vue') },
   { path: '/pomoc/:id', name: 'PomocArtykul', component: () => import('./views/HelpArticleView.vue') },
   { path: '/zamawiarka', name: 'Zamawiarka', component: ZamawiarkaView },
