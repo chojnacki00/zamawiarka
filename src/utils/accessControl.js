@@ -1,10 +1,7 @@
-import { canUseEmployeePermissionInSession } from './employeeIdentity.js'
-
 export const ACCESS_PRINCIPALS = Object.freeze({
   NONE: 'none',
   OWNER: 'owner',
-  EMPLOYEE: 'employee',
-  LEGACY_PIN: 'legacy_pin'
+  EMPLOYEE: 'employee'
 })
 
 const normalizePermissions = permissions => (
@@ -18,10 +15,7 @@ export const resolveAccessContext = ({
   hasActiveAccountContext = false,
   membership = null,
   employee = null,
-  permissions = {},
-  legacySessionMode = null,
-  legacyEmployee = null,
-  legacyRestaurantId = null
+  permissions = {}
 } = {}) => {
   const authUid = String(firebaseAuthUid || '').trim()
 
@@ -77,20 +71,6 @@ export const resolveAccessContext = ({
     }
   }
 
-  if (
-    legacySessionMode === ACCESS_PRINCIPALS.LEGACY_PIN &&
-    legacyEmployee?.aktywny !== false &&
-    String(legacyEmployee?.id || '').trim()
-  ) {
-    return {
-      principal: ACCESS_PRINCIPALS.LEGACY_PIN,
-      authUid: null,
-      restaurantId: String(legacyRestaurantId || '').trim() || null,
-      employeeId: String(legacyEmployee.id).trim(),
-      permissions: normalizePermissions(legacyEmployee.uprawnienia)
-    }
-  }
-
   return {
     principal: ACCESS_PRINCIPALS.NONE,
     authUid: null,
@@ -105,14 +85,6 @@ export const accessContextHasPermission = (context, permissionKey) => {
 
   if (context?.principal === ACCESS_PRINCIPALS.EMPLOYEE) {
     return context.permissions?.[permissionKey] === true
-  }
-
-  if (context?.principal === ACCESS_PRINCIPALS.LEGACY_PIN) {
-    return canUseEmployeePermissionInSession({
-      permissionKey,
-      permissionEnabled: context.permissions?.[permissionKey],
-      sessionMode: ACCESS_PRINCIPALS.LEGACY_PIN
-    })
   }
 
   return false
@@ -165,7 +137,6 @@ const EXACT_ROUTE_REQUIREMENTS = Object.freeze({
   '/profile-uprawnien': ['can_manage_roles'],
   '/stanowiska-grafik': ['can_manage_roles'],
   '/zespol': ['can_manage_employees'],
-  '/terminal': ['can_manage_employees'],
   '/grafik': ['can_view_schedule'],
   '/grafik/kalendarz': ['can_view_schedule'],
   '/grafik/dyspozycyjnosc': ['can_view_schedule'],

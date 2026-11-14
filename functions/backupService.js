@@ -7,6 +7,7 @@ const {
   Timestamp
 } = require('firebase-admin/firestore')
 const {
+  EMPLOYEE_ACCESS_FIELDS,
   MODULE_DEFINITIONS,
   ZAMAWIARKA_STATE_FIELDS,
   buildModulePreview,
@@ -32,6 +33,8 @@ const OPERATION_TTL_MS = 30 * 24 * 60 * 60 * 1000
 const OPERATION_RETENTION_MS = 30 * 24 * 60 * 60 * 1000
 const RECOVERY_LEASE_MS = 2 * 60 * 1000
 const WRITE_BATCH_SIZE = 300
+const ACCESS_RESET_BATCH_SIZE = 180
+const EMPLOYEE_ACCESS_RESET_CONFIRMATION_VERSION = 1
 const TERMINAL_OPERATION_STATUSES = Object.freeze(['completed', 'rolled_back'])
 
 const operationPurgeAfter = () => Timestamp.fromMillis(
@@ -75,6 +78,10 @@ const getRestaurantRefs = (db, restaurantId) => ({
   lockRef: db.collection('restaurants').doc(restaurantId)
     .collection('backupControl').doc('restore')
 })
+
+const backupIncludesEmployees = incomingModules => (
+  Boolean(incomingModules && Object.hasOwn(incomingModules, 'employees'))
+)
 
 const assertFreshOwner = async ({ request, db, HttpsError }) => {
   const auth = request.auth
@@ -241,7 +248,6 @@ const buildPreview = async ({ db, restaurantId, backup }) => {
   const moduleEntries = []
   const conflicts = []
   const currentForFingerprint = {}
-  const memberEmployeeIds = await loadMemberEmployeeIds({ db, restaurantId })
 
   for (const [moduleKey, incomingModule] of Object.entries(backup.modules)) {
     if (MODULE_DEFINITIONS[moduleKey].restorePolicy === 'manual') {
@@ -273,15 +279,11 @@ const buildPreview = async ({ db, restaurantId, backup }) => {
           incomingModule,
           currentRecords
         })
-    if (moduleKey === 'employees') {
-      preview.deleted.filter(id => memberEmployeeIds.has(id)).forEach(id => {
-        conflicts.push(
-          `Pracownik „${id}” ma konto dostępu w tej restauracji. ` +
-          'Import nie może usunąć jego profilu ani zmienić powiązania konta.'
-        )
-      })
-    }
-    if (MODULE_DEFINITIONS[moduleKey].strippedFields?.length && preview.deleted.length) {
+    if (
+      moduleKey !== 'employees' &&
+      MODULE_DEFINITIONS[moduleKey].strippedFields?.length &&
+      preview.deleted.length
+    ) {
       const rawDocuments = await loadRawDocumentsById({
         db, restaurantId, moduleKey
       })
@@ -320,6 +322,7 @@ const buildPreview = async ({ db, restaurantId, backup }) => {
     hasDeletions: moduleEntries.some(module => (
       module.restorePolicy === 'automatic' && module.deleted.length > 0
     )),
+    requiresEmployeeAccessReset: backupIncludesEmployees(backup.modules),
     canRestore: conflicts.length === 0
   }
 }
@@ -388,6 +391,7 @@ const acquireRestoreLock = async ({
   authUid,
   backupDigest,
   targetFingerprint,
+  requiresEmployeeAccessReset,
   HttpsError
 }) => {
   const token = randomUUID()
@@ -413,7 +417,8 @@ const acquireRestoreLock = async ({
     }
     const operation = operationSnapshot.data()
     if (operation.backupDigest !== backupDigest ||
-      operation.targetFingerprint !== targetFingerprint) {
+      operation.targetFingerprint !== targetFingerprint ||
+      operation.employeeAccessResetRequired !== requiresEmployeeAccessReset) {
       throw createBackupError(
         HttpsError,
         'aborted',
@@ -426,9 +431,17 @@ const acquireRestoreLock = async ({
       phase: 'restore',
       token,
       status: 'running',
+      employeeAccessResetInProgress: requiresEmployeeAccessReset,
+      employeeAccessResetStarted: false,
       createdAt: FieldValue.serverTimestamp(),
       expiresAt: Timestamp.fromMillis(Date.now() + LOCK_TTL_MS)
     }, { merge: false })
+    if (requiresEmployeeAccessReset) {
+      transaction.update(refs.memberRef.doc(authUid), {
+        employeeAccessResetInProgress: true,
+        employeeAccessResetOperationId: operationId
+      })
+    }
     transaction.update(operationRef, {
       status: 'snapshotting',
       executionToken: token,
@@ -437,6 +450,11 @@ const acquireRestoreLock = async ({
       rollbackVerifyCursor: FieldValue.delete(),
       rollbackProgress: 0,
       rollbackVerified: 0,
+      employeeAccessResetStarted: false,
+      employeeAccessResetInProgress: requiresEmployeeAccessReset,
+      employeeAccessResetStatus: requiresEmployeeAccessReset
+        ? 'pending'
+        : 'not-required',
       startedAt: FieldValue.serverTimestamp(),
       updatedAt: FieldValue.serverTimestamp()
     })
@@ -507,7 +525,7 @@ const persistBeforeState = async ({
 
   await guardedOperationTransaction({
     db, refs, operationRef, operationId, token, phase: 'restore',
-    callback: ({ transaction }) => {
+    callback: ({ transaction, operation }) => {
       transaction.update(operationRef, {
         status: 'snapshotting',
         snapshotProgress: 0,
@@ -642,20 +660,28 @@ const buildEmployeeRestoreWrite = ({
   desiredData,
   currentData,
   recordId,
-  hasMembership = false
+  hasMembership = false,
+  resetAccess = false
 }) => {
   const patch = buildScopedDocumentPatch({
     moduleKey: 'employees',
     desiredData,
     currentData,
     recordId,
-    hasMembership
+    hasMembership: resetAccess ? false : hasMembership
   })
-  const source = preserveEmployeeAccess({
-    incoming: { ...(desiredData || {}), id: recordId },
-    current: currentData || {},
-    hasMembership
-  })
+  if (resetAccess) {
+    EMPLOYEE_ACCESS_FIELDS.forEach(field => {
+      patch[field] = FieldValue.delete()
+    })
+  }
+  const source = resetAccess
+    ? { ...(desiredData || {}), id: recordId }
+    : preserveEmployeeAccess({
+        incoming: { ...(desiredData || {}), id: recordId },
+        current: currentData || {},
+        hasMembership
+      })
   const withDerivedFields = withScheduleEmployeeFields(source)
   const updatedAt = desiredData?.updatedAt ??
     currentData?.updatedAt ?? Timestamp.now()
@@ -664,6 +690,13 @@ const buildEmployeeRestoreWrite = ({
   patch.updatedAt = updatedAt
   return {
     patch,
+    replacement: {
+      ...(desiredData || {}),
+      id: recordId,
+      schedulePositionIds: withDerivedFields.schedulePositionIds,
+      scheduleCompetencyStars: withDerivedFields.scheduleCompetencyStars,
+      updatedAt
+    },
     projection: buildScheduleEmployeeProjection(
       { ...withDerivedFields, updatedAt },
       recordId,
@@ -829,6 +862,427 @@ const applyIncomingModules = async ({
   return { completedBatches, completedWrites }
 }
 
+const prepareEmployeeAccessReset = async ({
+  db,
+  restaurantId,
+  refs,
+  operationRef,
+  operationId,
+  token,
+  phase,
+  abruptAfterBatches = null
+}) => {
+  await guardedOperationTransaction({
+    db,
+    refs,
+    operationRef,
+    operationId,
+    token,
+    phase,
+    callback: ({ transaction }) => {
+      transaction.update(operationRef, {
+        status: 'preparing_access_reset',
+        employeeAccessResetStatus: 'preparing',
+        updatedAt: FieldValue.serverTimestamp()
+      })
+      transaction.update(refs.lockRef, {
+        status: 'preparing_access_reset',
+        employeeAccessResetInProgress: true,
+        expiresAt: Timestamp.fromMillis(Date.now() + LOCK_TTL_MS),
+        ...(phase === 'recovery'
+          ? { recoveryLeaseUntil: Timestamp.fromMillis(Date.now() + RECOVERY_LEASE_MS) }
+          : {}),
+        updatedAt: FieldValue.serverTimestamp()
+      })
+    }
+  })
+
+  const membersSnapshot = await db.collection('restaurants')
+    .doc(restaurantId).collection('members').get()
+  const operations = membersSnapshot.docs
+    .filter(snapshot => {
+      const member = snapshot.data()
+      return member?.role === 'employee' && member.status !== 'blocked'
+    })
+    .map(snapshot => ({
+      ref: snapshot.ref,
+      previousStatus: snapshot.data().status || 'active'
+    }))
+
+  let completedBatches = 0
+  for (let offset = 0; offset < operations.length; offset += ACCESS_RESET_BATCH_SIZE) {
+    const chunk = operations.slice(offset, offset + ACCESS_RESET_BATCH_SIZE)
+    await guardedOperationTransaction({
+      db,
+      refs,
+      operationRef,
+      operationId,
+      token,
+      phase,
+      callback: ({ transaction }) => {
+        chunk.forEach(operation => transaction.update(operation.ref, {
+          status: 'blocked',
+          accessResetPreparationOperationId: operationId,
+          accessResetPreviousStatus: operation.previousStatus,
+          accessResetPreparedAt: FieldValue.serverTimestamp()
+        }))
+        transaction.update(operationRef, {
+          status: 'preparing_access_reset',
+          employeeAccessResetStatus: 'preparing',
+          employeeAccessResetPreparationProgress:
+            FieldValue.increment(chunk.length),
+          updatedAt: FieldValue.serverTimestamp()
+        })
+        transaction.update(refs.lockRef, {
+          status: 'preparing_access_reset',
+          employeeAccessResetInProgress: true,
+          expiresAt: Timestamp.fromMillis(Date.now() + LOCK_TTL_MS),
+          ...(phase === 'recovery'
+            ? { recoveryLeaseUntil: Timestamp.fromMillis(Date.now() + RECOVERY_LEASE_MS) }
+            : {}),
+          updatedAt: FieldValue.serverTimestamp()
+        })
+      }
+    })
+    completedBatches += 1
+    if (abruptAfterBatches === completedBatches) {
+      const error = new Error(
+        'Symulowane nagłe zakończenie przygotowania resetu dostępu.'
+      )
+      error.code = 'backup/simulated-abrupt-termination'
+      throw error
+    }
+  }
+
+  const verification = await db.collection('restaurants')
+    .doc(restaurantId).collection('members').get()
+  const unblockedEmployee = verification.docs.find(snapshot => {
+    const member = snapshot.data()
+    return member?.role === 'employee' && member.status !== 'blocked'
+  })
+  if (unblockedEmployee) {
+    const error = new Error(
+      'Nie udało się przygotować pełnego unieważnienia dostępu pracowników.'
+    )
+    error.code = 'backup/employee-access-reset-preparation-incomplete'
+    throw error
+  }
+}
+
+const rollbackPreparedEmployeeAccess = async ({
+  db,
+  restaurantId,
+  refs,
+  operationRef,
+  operationId,
+  token,
+  phase
+}) => {
+  const snapshot = await db.collection('restaurants').doc(restaurantId)
+    .collection('members')
+    .where('accessResetPreparationOperationId', '==', operationId)
+    .get()
+  for (let offset = 0; offset < snapshot.docs.length; offset += ACCESS_RESET_BATCH_SIZE) {
+    const chunk = snapshot.docs.slice(offset, offset + ACCESS_RESET_BATCH_SIZE)
+    await guardedOperationTransaction({
+      db,
+      refs,
+      operationRef,
+      operationId,
+      token,
+      phase,
+      callback: ({ transaction }) => {
+        chunk.forEach(memberSnapshot => transaction.update(memberSnapshot.ref, {
+          status: memberSnapshot.data().accessResetPreviousStatus || 'active',
+          accessResetPreparationOperationId: FieldValue.delete(),
+          accessResetPreviousStatus: FieldValue.delete(),
+          accessResetPreparedAt: FieldValue.delete()
+        }))
+        transaction.update(operationRef, {
+          employeeAccessResetStatus: 'preparation-rolled-back',
+          updatedAt: FieldValue.serverTimestamp()
+        })
+        transaction.update(refs.lockRef, {
+          employeeAccessResetInProgress: false,
+          expiresAt: Timestamp.fromMillis(Date.now() + LOCK_TTL_MS),
+          ...(phase === 'recovery'
+            ? { recoveryLeaseUntil: Timestamp.fromMillis(Date.now() + RECOVERY_LEASE_MS) }
+            : {}),
+          updatedAt: FieldValue.serverTimestamp()
+        })
+      }
+    })
+  }
+}
+
+const collectEmployeeAccessResetOperations = async ({
+  db,
+  restaurantId,
+  operationId,
+  beforeCollectionQueries = null
+}) => {
+  if (beforeCollectionQueries) await beforeCollectionQueries()
+  const restaurantRef = db.collection('restaurants').doc(restaurantId)
+  const membersRef = restaurantRef.collection('members')
+  const [
+    membersSnapshot,
+    invitationsSnapshot,
+    slotsSnapshot,
+    legacyInvitationsSnapshot,
+    deviceSessionsSnapshot,
+    subscriptionsSnapshot
+  ] = await Promise.all([
+    membersRef.get(),
+    db.collection('identityInvitations')
+      .where('restaurantId', '==', restaurantId).get(),
+    restaurantRef.collection('identityInvitationSlots').get(),
+    restaurantRef.collection('invitations').get(),
+    db.collectionGroup('deviceSessions')
+      .where('restaurantId', '==', restaurantId).get(),
+    db.collectionGroup('notificationSubscriptions')
+      .where('restaurantId', '==', restaurantId).get()
+  ])
+  const ownerMemberIds = new Set(membersSnapshot.docs
+    .filter(snapshot => snapshot.data()?.role === 'owner')
+    .map(snapshot => snapshot.id))
+  const operationsByPath = new Map()
+  const addDelete = ref => operationsByPath.set(ref.path, {
+    type: 'delete',
+    ref
+  })
+
+  membersSnapshot.docs.forEach(snapshot => {
+    const member = snapshot.data()
+    if (member?.role !== 'employee') return
+    if (
+      member.accessResetOperationId !== operationId ||
+      Object.hasOwn(member, 'accessResetPreparationOperationId') ||
+      Object.hasOwn(member, 'accessResetPreviousStatus') ||
+      Object.hasOwn(member, 'accessResetPreparedAt')
+    ) {
+      operationsByPath.set(snapshot.ref.path, {
+        type: 'update-member',
+        ref: snapshot.ref,
+        data: {
+          status: 'blocked',
+          accessResetOperationId: operationId,
+          accessResetAt: FieldValue.serverTimestamp(),
+          accessResetPreparationOperationId: FieldValue.delete(),
+          accessResetPreviousStatus: FieldValue.delete(),
+          accessResetPreparedAt: FieldValue.delete()
+        }
+      })
+    }
+  })
+
+  const employeeMemberSnapshots = membersSnapshot.docs.filter(
+    snapshot => snapshot.data()?.role === 'employee'
+  )
+  const directAccessSnapshots = await Promise.all(employeeMemberSnapshots
+    .flatMap(snapshot => [
+      snapshot.ref.collection('deviceSessions').get(),
+      snapshot.ref.collection('notificationSubscriptions').get()
+    ]))
+  directAccessSnapshots.forEach(snapshot => {
+    snapshot.docs.forEach(document => addDelete(document.ref))
+  })
+
+  ;[deviceSessionsSnapshot, subscriptionsSnapshot].forEach(snapshot => {
+    snapshot.docs.forEach(document => {
+      const memberId = document.ref.parent.parent?.id || ''
+      if (!ownerMemberIds.has(memberId)) addDelete(document.ref)
+    })
+  })
+
+  invitationsSnapshot.docs.forEach(snapshot => {
+    const invitation = snapshot.data()
+    addDelete(snapshot.ref)
+    addDelete(db.collection('activationInvitations').doc(snapshot.id))
+    if (invitation?.slotId) {
+      addDelete(restaurantRef.collection('identityInvitationSlots')
+        .doc(invitation.slotId))
+    }
+  })
+  slotsSnapshot.docs.forEach(snapshot => {
+    addDelete(snapshot.ref)
+    const tokenHash = String(snapshot.data()?.tokenHash || '').trim()
+    if (tokenHash) {
+      addDelete(db.collection('identityInvitations').doc(tokenHash))
+      addDelete(db.collection('activationInvitations').doc(tokenHash))
+    }
+  })
+  legacyInvitationsSnapshot.docs.forEach(snapshot => addDelete(snapshot.ref))
+
+  return [...operationsByPath.values()]
+}
+
+const markEmployeeAccessResetStarted = async ({
+  db,
+  refs,
+  operationRef,
+  operationId,
+  token,
+  phase
+}) => guardedOperationTransaction({
+  db,
+  refs,
+  operationRef,
+  operationId,
+  token,
+  phase,
+  callback: ({ transaction, operation }) => {
+    const operationUpdate = {
+      status: 'resetting_access',
+      employeeAccessResetInProgress: true,
+      employeeAccessResetStarted: true,
+      employeeAccessResetStatus: 'running',
+      updatedAt: FieldValue.serverTimestamp()
+    }
+    if (operation?.employeeAccessResetStarted !== true) {
+      operationUpdate.employeeAccessResetStartedAt =
+        FieldValue.serverTimestamp()
+      operationUpdate.employeeAccessResetProgress = 0
+    }
+    transaction.update(operationRef, operationUpdate)
+    transaction.update(refs.lockRef, {
+      status: 'resetting_access',
+      employeeAccessResetInProgress: true,
+      employeeAccessResetStarted: true,
+      expiresAt: Timestamp.fromMillis(Date.now() + LOCK_TTL_MS),
+      ...(phase === 'recovery'
+        ? { recoveryLeaseUntil: Timestamp.fromMillis(Date.now() + RECOVERY_LEASE_MS) }
+        : {}),
+      updatedAt: FieldValue.serverTimestamp()
+    })
+  }
+})
+
+const resetEmployeeAccess = async ({
+  db,
+  restaurantId,
+  refs,
+  operationRef,
+  operationId,
+  token,
+  phase,
+  abruptDuringPreparationAfterBatches = null,
+  abruptAfterBatches = null,
+  beforeCollectionQueries = null
+}) => {
+  if (phase === 'restore') {
+    await prepareEmployeeAccessReset({
+      db,
+      restaurantId,
+      refs,
+      operationRef,
+      operationId,
+      token,
+      phase,
+      abruptAfterBatches: abruptDuringPreparationAfterBatches
+    })
+  }
+  await markEmployeeAccessResetStarted({
+    db,
+    refs,
+    operationRef,
+    operationId,
+    token,
+    phase
+  })
+  let completedBatches = 0
+  let completedWrites = 0
+  const operations = await collectEmployeeAccessResetOperations({
+    db,
+    restaurantId,
+    operationId,
+    beforeCollectionQueries
+  })
+
+  for (let offset = 0; offset < operations.length; offset += ACCESS_RESET_BATCH_SIZE) {
+    const chunk = operations.slice(offset, offset + ACCESS_RESET_BATCH_SIZE)
+    await guardedOperationTransaction({
+      db,
+      refs,
+      operationRef,
+      operationId,
+      token,
+      phase,
+      callback: ({ transaction }) => {
+        chunk.forEach(operation => {
+          if (operation.type === 'update-member') {
+            transaction.update(operation.ref, operation.data)
+          } else {
+            transaction.delete(operation.ref)
+          }
+        })
+        completedBatches += 1
+        completedWrites += chunk.length
+        transaction.update(operationRef, {
+          status: 'resetting_access',
+          employeeAccessResetStatus: 'running',
+          employeeAccessResetProgress: FieldValue.increment(chunk.length),
+          updatedAt: FieldValue.serverTimestamp()
+        })
+        transaction.update(refs.lockRef, {
+          status: 'resetting_access',
+          employeeAccessResetStarted: true,
+          expiresAt: Timestamp.fromMillis(Date.now() + LOCK_TTL_MS),
+          ...(phase === 'recovery'
+            ? { recoveryLeaseUntil: Timestamp.fromMillis(Date.now() + RECOVERY_LEASE_MS) }
+            : {}),
+          updatedAt: FieldValue.serverTimestamp()
+        })
+      }
+    })
+    if (abruptAfterBatches === completedBatches) {
+      const error = new Error('Symulowane nagłe zakończenie resetu dostępu.')
+      error.code = 'backup/simulated-abrupt-termination'
+      throw error
+    }
+  }
+
+  const remaining = await collectEmployeeAccessResetOperations({
+    db,
+    restaurantId,
+    operationId,
+    beforeCollectionQueries
+  })
+  if (remaining.length) {
+    const error = new Error(
+      'Nie udało się potwierdzić pełnego unieważnienia dostępu pracowników.'
+    )
+    error.code = 'backup/employee-access-reset-incomplete'
+    throw error
+  }
+
+  await guardedOperationTransaction({
+    db,
+    refs,
+    operationRef,
+    operationId,
+    token,
+    phase,
+    callback: ({ transaction }) => {
+      transaction.update(operationRef, {
+        status: phase === 'restore' ? 'access_reset_complete' : 'rolling_back',
+        employeeAccessResetStatus: 'completed',
+        employeeAccessResetCompletedAt: FieldValue.serverTimestamp(),
+        updatedAt: FieldValue.serverTimestamp()
+      })
+      transaction.update(refs.lockRef, {
+        status: phase === 'restore' ? 'access_reset_complete' : 'rolling_back',
+        employeeAccessResetStarted: true,
+        expiresAt: Timestamp.fromMillis(Date.now() + LOCK_TTL_MS),
+        ...(phase === 'recovery'
+          ? { recoveryLeaseUntil: Timestamp.fromMillis(Date.now() + RECOVERY_LEASE_MS) }
+          : {}),
+        updatedAt: FieldValue.serverTimestamp()
+      })
+    }
+  })
+  return { completedBatches, completedWrites }
+}
+
 const applyIncomingModulesV2 = async ({
   db,
   restaurantId,
@@ -840,7 +1294,7 @@ const applyIncomingModulesV2 = async ({
   failAfterBatches = null,
   abruptAfterBatches = null
 }) => {
-  const memberEmployeeIds = await loadMemberEmployeeIds({ db, restaurantId })
+  const resetsEmployeeAccess = backupIncludesEmployees(incomingModules)
   let completedBatches = 0
   let completedWrites = 0
 
@@ -902,12 +1356,10 @@ const applyIncomingModulesV2 = async ({
     const operations = []
     currentSnapshot.docs.forEach(document => {
       if (!incomingById.has(document.id)) {
-        if (moduleKey === 'employees' && memberEmployeeIds.has(document.id)) {
-          throw new Error(
-            `Nie można usunąć pracownika „${document.id}” powiązanego z kontem dostępu.`
-          )
-        }
-        if (moduleDocumentHasExcludedData(moduleKey, document.data())) {
+        if (
+          moduleDocumentHasExcludedData(moduleKey, document.data()) &&
+          !(moduleKey === 'employees' && resetsEmployeeAccess)
+        ) {
           throw new Error(
             `Rekord „${document.id}” zawiera dane wyłączone z kopii i nie może zostać usunięty.`
           )
@@ -929,7 +1381,7 @@ const applyIncomingModulesV2 = async ({
         moduleKey,
         recordId: record.id,
         data: decodeRecordData(db, record.data),
-        hasMembership: memberEmployeeIds.has(record.id)
+        hasMembership: false
       })
     })
 
@@ -966,12 +1418,15 @@ const applyIncomingModulesV2 = async ({
                   desiredData: operation.data,
                   currentData: current,
                   recordId: operation.recordId,
-                  hasMembership: operation.hasMembership
+                  hasMembership: false,
+                  resetAccess: resetsEmployeeAccess
                 })
                 transaction.set(
                   operation.ref,
-                  employeeWrite.patch,
-                  { merge: true }
+                  resetsEmployeeAccess
+                    ? employeeWrite.replacement
+                    : employeeWrite.patch,
+                  { merge: !resetsEmployeeAccess }
                 )
                 transaction.set(
                   scheduleEmployeeRef({
@@ -983,13 +1438,16 @@ const applyIncomingModulesV2 = async ({
                   { merge: false }
                 )
               } else {
+                const preservesExcludedFields =
+                  (MODULE_DEFINITIONS[operation.moduleKey].strippedFields || [])
+                    .length > 0
                 transaction.set(operation.ref, buildScopedDocumentPatch({
                   moduleKey: operation.moduleKey,
                   desiredData: operation.data,
                   currentData: current,
                   recordId: operation.recordId,
                   hasMembership: operation.hasMembership
-                }), { merge: true })
+                }), { merge: preservesExcludedFields })
               }
             }
           })
@@ -1062,6 +1520,12 @@ const acquireRecoveryLease = async ({
       if (lockSnapshot.exists &&
         lockSnapshot.data()?.operationId === operationId) {
         transaction.delete(refs.lockRef)
+        if (operation.employeeAccessResetInProgress === true) {
+          transaction.update(refs.memberRef.doc(operation.authUid), {
+            employeeAccessResetInProgress: FieldValue.delete(),
+            employeeAccessResetOperationId: FieldValue.delete()
+          })
+        }
       }
       return
     }
@@ -1104,6 +1568,10 @@ const acquireRecoveryLease = async ({
       phase: 'recovery',
       token,
       status: 'rolling_back',
+      employeeAccessResetInProgress:
+        operation.employeeAccessResetInProgress === true,
+      employeeAccessResetStarted:
+        operation.employeeAccessResetStarted === true,
       createdAt: lock?.createdAt || FieldValue.serverTimestamp(),
       updatedAt: FieldValue.serverTimestamp(),
       expiresAt: Timestamp.fromMillis(Date.now() + LOCK_TTL_MS),
@@ -1169,6 +1637,8 @@ const rollbackOperationV2 = async ({
     .map(document => ({ snapshotId: document.id, ...document.data() }))
     .sort((first, second) => first.snapshotId.localeCompare(second.snapshotId))
   const operationSnapshot = await operationRef.get()
+  const employeeAccessResetStarted =
+    operationSnapshot.data()?.employeeAccessResetStarted === true
   let cursor = String(operationSnapshot.data()?.rollbackCursor || '')
   let completed = Number(operationSnapshot.data()?.rollbackProgress || 0)
   const remaining = records.filter(record => record.snapshotId > cursor)
@@ -1203,7 +1673,8 @@ const rollbackOperationV2 = async ({
             })
           } else if (!record.existed) {
             if (currentSnapshot.exists &&
-              moduleDocumentHasExcludedData(record.moduleKey, current)) {
+              moduleDocumentHasExcludedData(record.moduleKey, current) &&
+              !(record.moduleKey === 'employees' && employeeAccessResetStarted)) {
               const error = new Error(
                 `Nie można usunąć rekordu „${record.recordId}”, ponieważ otrzymał dane wyłączone z kopii.`
               )
@@ -1223,21 +1694,31 @@ const rollbackOperationV2 = async ({
               const employeeWrite = buildEmployeeRestoreWrite({
                 desiredData: record.data || {},
                 currentData: current,
-                recordId: record.recordId
+                recordId: record.recordId,
+                resetAccess: employeeAccessResetStarted
               })
-              transaction.set(target, employeeWrite.patch, { merge: true })
+              transaction.set(
+                target,
+                employeeAccessResetStarted
+                  ? employeeWrite.replacement
+                  : employeeWrite.patch,
+                { merge: !employeeAccessResetStarted }
+              )
               transaction.set(scheduleEmployeeRef({
                 db,
                 restaurantId,
                 employeeId: record.recordId
               }), employeeWrite.projection, { merge: false })
             } else {
+              const preservesExcludedFields =
+                (MODULE_DEFINITIONS[record.moduleKey].strippedFields || [])
+                  .length > 0
               transaction.set(target, buildScopedDocumentPatch({
                 moduleKey: record.moduleKey,
                 desiredData: record.data || {},
                 currentData: current,
                 recordId: record.recordId
-              }), { merge: true })
+              }), { merge: preservesExcludedFields })
             }
           }
         })
@@ -1274,7 +1755,7 @@ const rollbackOperationV2 = async ({
   )
   await guardedOperationTransaction({
     db, refs, operationRef, operationId, token, phase: 'recovery',
-    callback: ({ transaction }) => {
+    callback: ({ transaction, operation }) => {
       transaction.update(operationRef, {
         status: 'verifying_rollback',
         rollbackVerified: verified,
@@ -1387,7 +1868,7 @@ const rollbackOperationV2 = async ({
 
   await guardedOperationTransaction({
     db, refs, operationRef, operationId, token, phase: 'recovery',
-    callback: ({ transaction }) => {
+    callback: ({ transaction, operation }) => {
       transaction.update(operationRef, {
         status: 'rolled_back',
         rolledBackAt: FieldValue.serverTimestamp(),
@@ -1396,9 +1877,19 @@ const rollbackOperationV2 = async ({
         updatedAt: FieldValue.serverTimestamp()
       })
       transaction.delete(refs.lockRef)
+      if (operation.employeeAccessResetInProgress === true) {
+        transaction.update(refs.memberRef.doc(operation.authUid), {
+          employeeAccessResetInProgress: FieldValue.delete(),
+          employeeAccessResetOperationId: FieldValue.delete()
+        })
+      }
     }
   })
-  return { status: 'rolled_back', rollbackProgress: completed }
+  return {
+    status: 'rolled_back',
+    rollbackProgress: completed,
+    employeeAccessResetStarted
+  }
 }
 
 const markRollbackFailure = async ({
@@ -1508,7 +1999,7 @@ const markRestoreStatus = ({
   data
 }) => guardedOperationTransaction({
   db, refs, operationRef, operationId, token, phase: 'restore',
-  callback: ({ transaction }) => {
+  callback: ({ transaction, operation }) => {
     transaction.update(operationRef, {
       ...data,
       updatedAt: FieldValue.serverTimestamp()
@@ -1525,7 +2016,7 @@ const completeRestore = ({
   applyResult
 }) => guardedOperationTransaction({
   db, refs, operationRef, operationId, token, phase: 'restore',
-  callback: ({ transaction }) => {
+  callback: ({ transaction, operation }) => {
     transaction.update(operationRef, {
       status: 'completed',
       completedAt: FieldValue.serverTimestamp(),
@@ -1534,6 +2025,12 @@ const completeRestore = ({
       updatedAt: FieldValue.serverTimestamp()
     })
     transaction.delete(refs.lockRef)
+    if (operation.employeeAccessResetInProgress === true) {
+      transaction.update(refs.memberRef.doc(operation.authUid), {
+        employeeAccessResetInProgress: FieldValue.delete(),
+        employeeAccessResetOperationId: FieldValue.delete()
+      })
+    }
   }
 })
 
@@ -1568,15 +2065,46 @@ const recoverOperationInternal = async ({
   restaurantId,
   authUid,
   HttpsError,
-  failAfterBatches = null
+  failAfterBatches = null,
+  beforeAccessCollectionQueries = null
 }) => {
   const acquired = await acquireRecoveryLease({
     db, refs, operationRef, operationId, authUid, HttpsError
   })
   if (acquired.terminalStatus) {
-    return { operationId, status: acquired.terminalStatus }
+    const terminalSnapshot = await operationRef.get()
+    return {
+      operationId,
+      status: acquired.terminalStatus,
+      employeeAccessResetStarted:
+        terminalSnapshot.data()?.employeeAccessResetStarted === true
+    }
   }
   try {
+    const recoveryOperationSnapshot = await operationRef.get()
+    const recoveryOperation = recoveryOperationSnapshot.data() || {}
+    if (recoveryOperation.employeeAccessResetStarted === true) {
+      await resetEmployeeAccess({
+        db,
+        restaurantId,
+        refs,
+        operationRef,
+        operationId,
+        token: acquired.token,
+        phase: 'recovery',
+        beforeCollectionQueries: beforeAccessCollectionQueries
+      })
+    } else if (recoveryOperation.employeeAccessResetInProgress === true) {
+      await rollbackPreparedEmployeeAccess({
+        db,
+        restaurantId,
+        refs,
+        operationRef,
+        operationId,
+        token: acquired.token,
+        phase: 'recovery'
+      })
+    }
     const result = await rollbackOperationV2({
       db,
       restaurantId,
@@ -1641,6 +2169,21 @@ const cleanupCompletedBackupOperations = async ({ db, now = Timestamp.now() }) =
 }
 
 const createBackupHandlers = ({ db, HttpsError, projectId, testHooks = {} }) => {
+  let simulatedAccessCollectionQueryFailures = Number(
+    testHooks.failAccessResetCollectionQueries || 0
+  )
+  const beforeAccessCollectionQueries = simulatedAccessCollectionQueryFailures > 0
+    ? async () => {
+        if (simulatedAccessCollectionQueryFailures <= 0) return
+        simulatedAccessCollectionQueryFailures -= 1
+        const error = new Error(
+          'FAILED_PRECONDITION: wymagany indeks grupy kolekcji nie jest gotowy.'
+        )
+        error.code = 9
+        throw error
+      }
+    : null
+
   const createRestaurantBackup = async request => {
     const { restaurantId } = await assertFreshOwner({ request, db, HttpsError })
     const moduleKeys = Object.keys(MODULE_DEFINITIONS)
@@ -1680,8 +2223,12 @@ const createBackupHandlers = ({ db, HttpsError, projectId, testHooks = {} }) => 
       moduleKeys: validation.modules,
       preview: {
         hasDeletions: preview.hasDeletions,
-        conflictsCount: preview.conflicts.length
+        conflictsCount: preview.conflicts.length,
+        requiresEmployeeAccessReset: preview.requiresEmployeeAccessReset
       },
+      employeeAccessResetRequired: preview.requiresEmployeeAccessReset,
+      employeeAccessResetConfirmationVersion:
+        EMPLOYEE_ACCESS_RESET_CONFIRMATION_VERSION,
       createdAt: FieldValue.serverTimestamp(),
       updatedAt: FieldValue.serverTimestamp(),
       expiresAt: Timestamp.fromMillis(Date.now() + OPERATION_TTL_MS)
@@ -1694,6 +2241,7 @@ const createBackupHandlers = ({ db, HttpsError, projectId, testHooks = {} }) => 
         untouched: preview.untouched,
         conflicts: preview.conflicts,
         hasDeletions: preview.hasDeletions,
+        requiresEmployeeAccessReset: preview.requiresEmployeeAccessReset,
         canRestore: preview.canRestore
       }
     }
@@ -1706,6 +2254,8 @@ const createBackupHandlers = ({ db, HttpsError, projectId, testHooks = {} }) => 
     const backup = request.data?.backup
     const operationId = String(request.data?.operationId || '').trim()
     const confirmDeletions = request.data?.confirmDeletions === true
+    const confirmEmployeeAccessReset =
+      request.data?.confirmEmployeeAccessReset === true
     const validation = validateBackupForRequest({ backup, HttpsError })
     if (!operationId) {
       throw createBackupError(
@@ -1718,7 +2268,13 @@ const createBackupHandlers = ({ db, HttpsError, projectId, testHooks = {} }) => 
     const operationRef = refs.operationRef(operationId)
     const operationSnapshot = await operationRef.get()
     if (operationSnapshot.exists && operationSnapshot.data()?.status === 'completed') {
-      return { operationId, status: 'completed', repeated: true }
+      return {
+        operationId,
+        status: 'completed',
+        repeated: true,
+        employeeAccessResetStarted:
+          operationSnapshot.data()?.employeeAccessResetStarted === true
+      }
     }
     const preview = await buildPreview({ db, restaurantId, backup })
     if (preview.conflicts.length) {
@@ -1737,6 +2293,20 @@ const createBackupHandlers = ({ db, HttpsError, projectId, testHooks = {} }) => 
         { reason: 'backup/deletions-not-confirmed' }
       )
     }
+    if (
+      preview.requiresEmployeeAccessReset &&
+      !confirmEmployeeAccessReset
+    ) {
+      throw createBackupError(
+        HttpsError,
+        'failed-precondition',
+        'Ta wersja aplikacji nie potwierdziła unieważnienia dostępu pracowników. Zaktualizuj aplikację i ponownie sprawdź plik kopii.',
+        {
+          reason: 'backup/employee-access-reset-confirmation-required',
+          confirmationVersion: EMPLOYEE_ACCESS_RESET_CONFIRMATION_VERSION
+        }
+      )
+    }
     const restoreToken = await acquireRestoreLock({
       db,
       refs,
@@ -1745,6 +2315,7 @@ const createBackupHandlers = ({ db, HttpsError, projectId, testHooks = {} }) => 
       authUid,
       backupDigest: validation.digest,
       targetFingerprint: preview.targetFingerprint,
+      requiresEmployeeAccessReset: preview.requiresEmployeeAccessReset,
       HttpsError
     })
     try {
@@ -1757,6 +2328,27 @@ const createBackupHandlers = ({ db, HttpsError, projectId, testHooks = {} }) => 
         token: restoreToken,
         incomingModules: backup.modules
       })
+      if (testHooks.abruptBeforeAccessReset === true) {
+        const error = new Error('Symulowane zakończenie przed resetem dostępu.')
+        error.code = 'backup/simulated-abrupt-termination'
+        throw error
+      }
+      if (preview.requiresEmployeeAccessReset) {
+        await resetEmployeeAccess({
+          db,
+          restaurantId,
+          refs,
+          operationRef,
+          operationId,
+          token: restoreToken,
+          phase: 'restore',
+          abruptDuringPreparationAfterBatches:
+            testHooks.abruptDuringAccessPreparationAfterBatches ?? null,
+          abruptAfterBatches:
+            testHooks.abruptDuringAccessResetAfterBatches ?? null,
+          beforeCollectionQueries: beforeAccessCollectionQueries
+        })
+      }
       const applyResult = await applyIncomingModulesV2({
         db,
         restaurantId,
@@ -1785,13 +2377,29 @@ const createBackupHandlers = ({ db, HttpsError, projectId, testHooks = {} }) => 
         token: restoreToken,
         applyResult
       })
-      return { operationId, status: 'completed', ...applyResult }
+      return {
+        operationId,
+        status: 'completed',
+        employeeAccessResetStarted: preview.requiresEmployeeAccessReset,
+        ...applyResult
+      }
     } catch (error) {
       if (error?.code === 'backup/simulated-abrupt-termination') throw error
+      let failedStage = 'unknown'
+      let accessResetStage = null
+      try {
+        const failedOperationSnapshot = await operationRef.get()
+        failedStage = failedOperationSnapshot.data()?.status || 'unknown'
+        accessResetStage =
+          failedOperationSnapshot.data()?.employeeAccessResetStatus || null
+      } catch {
+        // Diagnostyka nie może zmienić sposobu obsługi pierwotnego błędu.
+      }
       console.error('Backup restore failed.', {
         operationId,
         code: String(error?.code || 'backup/restore-failed'),
-        message: String(error?.message || 'Unknown restore error.')
+        stage: failedStage,
+        employeeAccessResetStage: accessResetStage
       })
       const stillOwnsRestore = await markRestoreFailure({
         db,
@@ -1812,20 +2420,27 @@ const createBackupHandlers = ({ db, HttpsError, projectId, testHooks = {} }) => 
             restaurantId,
             authUid,
             HttpsError,
-            failAfterBatches: testHooks.failRollbackAfterBatches ?? null
+            failAfterBatches: testHooks.failRollbackAfterBatches ?? null,
+            beforeAccessCollectionQueries
           })
           rolledBack = recovered.status === 'rolled_back'
         } catch {
           rolledBack = false
         }
       }
+      const finalOperationSnapshot = await operationRef.get()
       throw createBackupError(
         HttpsError,
         'internal',
         rolledBack
           ? 'Przywracanie nie powiodło się. Dane zostały cofnięte do stanu sprzed operacji.'
           : 'Przywracanie zostało przerwane i wymaga ręcznego odzyskania stanu sprzed operacji.',
-        { operationId, rolledBack }
+        {
+          operationId,
+          rolledBack,
+          employeeAccessResetStarted:
+            finalOperationSnapshot.data()?.employeeAccessResetStarted === true
+        }
       )
     }
   }
@@ -1851,11 +2466,28 @@ const createBackupHandlers = ({ db, HttpsError, projectId, testHooks = {} }) => 
         restaurantId,
         authUid,
         HttpsError,
-        failAfterBatches: testHooks.failRecoveryAfterBatches ?? null
+        failAfterBatches: testHooks.failRecoveryAfterBatches ?? null,
+        beforeAccessCollectionQueries
       })
     } catch (error) {
       const reason = error?.details?.reason ||
         error?.code || 'backup/recovery-failed'
+      let failedStage = 'unknown'
+      let accessResetStage = null
+      try {
+        const failedOperationSnapshot = await operationRef.get()
+        failedStage = failedOperationSnapshot.data()?.status || 'unknown'
+        accessResetStage =
+          failedOperationSnapshot.data()?.employeeAccessResetStatus || null
+      } catch {
+        // Diagnostyka nie może zastąpić ani zamaskować błędu odzyskiwania.
+      }
+      console.error('Backup recovery failed.', {
+        operationId,
+        code: String(reason),
+        stage: failedStage,
+        employeeAccessResetStage: accessResetStage
+      })
       if (['backup/restore-in-progress', 'backup/recovery-in-progress'].includes(reason)) {
         throw createBackupError(
           HttpsError,
@@ -1910,6 +2542,12 @@ const createBackupHandlers = ({ db, HttpsError, projectId, testHooks = {} }) => 
         currentModule: operation.currentModule || null,
         failureMessage: operation.failureMessage || null,
         rollbackFailureMessage: operation.rollbackFailureMessage || null,
+        employeeAccessResetRequired:
+          operation.employeeAccessResetRequired === true,
+        employeeAccessResetStarted:
+          operation.employeeAccessResetStarted === true,
+        employeeAccessResetStatus:
+          operation.employeeAccessResetStatus || null,
         ...recovery
       }
     }
@@ -1947,6 +2585,11 @@ const createBackupHandlers = ({ db, HttpsError, projectId, testHooks = {} }) => 
       currentModule: data.currentModule || null,
       failureMessage: data.failureMessage || null,
       rollbackFailureMessage: data.rollbackFailureMessage || null,
+      employeeAccessResetRequired:
+        data.employeeAccessResetRequired === true,
+      employeeAccessResetStarted:
+        data.employeeAccessResetStarted === true,
+      employeeAccessResetStatus: data.employeeAccessResetStatus || null,
       ...recovery
     }
   }

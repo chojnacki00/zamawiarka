@@ -13,6 +13,7 @@ import {
 } from '@firebase/rules-unit-testing'
 import {
   collection,
+  deleteField,
   deleteDoc,
   doc,
   getDoc,
@@ -29,10 +30,8 @@ import {
 import emulatorConfig from '../firebase-emulators.json' with { type: 'json' }
 import {
   cleanupDisconnectedDeviceSessions,
-  cleanupExpiredInvitations,
-  cleanupExpiredPairingCodes
+  cleanupExpiredInvitations
 } from '../src/services/temporaryDataCleanup.js'
-import { getCleanupFailureDetails } from '../src/utils/temporaryDataCleanup.js'
 
 let testEnv
 const AUTH_TIME = 1700000000
@@ -414,11 +413,18 @@ const replaceIdentityInvitation = async ({
         `restaurants/${options.restaurantId || 'restaurant-a'}/members/${restoreMembershipAuthUid}`
       )
     : null
+  const employeeRef = restoreMembershipAuthUid
+    ? doc(
+        db,
+        `users/${options.restaurantId || 'restaurant-a'}/employees/${options.employeeId || 'employee-1'}`
+      )
+    : null
 
   await runTransaction(db, async transaction => {
-    const [slotSnapshot, memberSnapshot] = await Promise.all([
+    const [slotSnapshot, memberSnapshot, employeeSnapshot] = await Promise.all([
       transaction.get(slotRef),
-      memberRef ? transaction.get(memberRef) : Promise.resolve(null)
+      memberRef ? transaction.get(memberRef) : Promise.resolve(null),
+      employeeRef ? transaction.get(employeeRef) : Promise.resolve(null)
     ])
     let oldPrivate = null
     let oldPublic = null
@@ -434,7 +440,12 @@ const replaceIdentityInvitation = async ({
     if (oldPublic?.exists()) transaction.delete(oldPublic.ref)
     if (memberRef) {
       assert.equal(memberSnapshot?.exists(), true)
-      transaction.update(memberRef, { status: 'active' })
+      assert.equal(employeeSnapshot?.exists(), true)
+      transaction.update(memberRef, {
+        status: 'active',
+        permissionProfileId:
+          employeeSnapshot.data().permissionProfileId || null
+      })
     }
     transaction.set(doc(db, privateEntry[0]), privateEntry[1])
     transaction.set(doc(db, publicEntry[0]), publicEntry[1])
@@ -1817,7 +1828,7 @@ test('odłączenie jednej sesji blokuje ją, ale druga sesja i druga restauracja
 })
 
 // Testy starego modelu zastąpiono aktywnymi testami tokenów jednorazowych.
-test('kod parowania usuwa wyłącznie manager właściwej restauracji', async () => {
+test('stare kody parowania są całkowicie zablokowane przez reguły', async () => {
   await seedEmployeeAccess({
     uid: 'manager-auth',
     employeeId: 'manager-employee',
@@ -1839,12 +1850,100 @@ test('kod parowania usuwa wyłącznie manager właściwej restauracji', async ()
     email: 'manager@example.com'
   }).firestore()
 
-  await assertSucceeds(deleteDoc(doc(managerDb, 'pairing_codes/code-a')))
+  await assertFails(getDoc(doc(managerDb, 'pairing_codes/code-a')))
+  await assertFails(setDoc(doc(managerDb, 'pairing_codes/code-new'), {
+    companyUid: 'restaurant-a',
+    expiresAt: future()
+  }))
+  await assertFails(updateDoc(doc(managerDb, 'pairing_codes/code-a'), {
+    expiresAt: future()
+  }))
+  await assertFails(deleteDoc(doc(managerDb, 'pairing_codes/code-a')))
   await assertFails(deleteDoc(doc(managerDb, 'pairing_codes/code-b')))
   await assertFails(getDoc(doc(
     testEnv.unauthenticatedContext().firestore(),
     'pairing_codes/code-b'
   )))
+})
+
+test('stare pola PIN nie mogą być tworzone ani zmieniane, ale nie blokują zwykłej edycji i usunięcia', async () => {
+  await seedOwner()
+  await seed([['users/restaurant-a/employees/legacy-employee', {
+    id: 'legacy-employee',
+    imie: 'Stary',
+    nazwisko: 'Rekord',
+    telefon: '',
+    aktywny: true,
+    permissionProfileId: null,
+    pin: '1234'
+  }]])
+  const ownerDb = context({
+    uid: 'owner-auth',
+    email: 'owner@example.com'
+  }).firestore()
+  const legacyRef = doc(
+    ownerDb,
+    'users/restaurant-a/employees/legacy-employee'
+  )
+
+  await assertSucceeds(updateDoc(legacyRef, { telefon: 'zmiana-dozwolona' }))
+  await assertFails(updateDoc(legacyRef, { pin: '9999' }))
+  await assertFails(updateDoc(legacyRef, { pinHash: 'nowe-pole' }))
+  await assertSucceeds(updateDoc(legacyRef, {
+    pin: deleteField(),
+    telefon: 'po-oczyszczeniu'
+  }))
+
+  const employee = {
+    id: 'new-employee',
+    imie: 'Nowy',
+    nazwisko: 'Pracownik',
+    aktywny: true,
+    archived: false,
+    deletionPending: false,
+    permissionProfileId: null,
+    schedulePositionIds: [],
+    scheduleCompetencyStars: [],
+    employeeGroupIds: [],
+    employmentProfileId: null,
+    employmentPercentage: null,
+    updatedAt: now()
+  }
+  const projection = {
+    id: employee.id,
+    employeeId: employee.id,
+    imie: employee.imie,
+    nazwisko: employee.nazwisko,
+    aktywny: true,
+    archived: false,
+    deletionPending: false,
+    positionIds: [],
+    competencyStars: [],
+    employeeGroupIds: [],
+    employmentProfileId: null,
+    employmentPercentage: null,
+    schemaVersion: 1,
+    updatedAt: employee.updatedAt
+  }
+  const createPair = extraEmployeeData => {
+    const batch = writeBatch(ownerDb)
+    batch.set(doc(
+      ownerDb,
+      `users/restaurant-a/employees/${extraEmployeeData.id}`
+    ), extraEmployeeData)
+    batch.set(doc(
+      ownerDb,
+      `users/restaurant-a/scheduleEmployees/${extraEmployeeData.id}`
+    ), { ...projection, id: extraEmployeeData.id, employeeId: extraEmployeeData.id })
+    return batch.commit()
+  }
+
+  await assertSucceeds(createPair(employee))
+  await assertFails(createPair({
+    ...employee,
+    id: 'new-employee-with-pin',
+    pin: '1234'
+  }))
 })
 
 test('sprzątanie usuwa wygasłe zaproszenie wraz z publicznym dokumentem i slotem', async () => {
@@ -1918,89 +2017,6 @@ test('sprzątanie wielu zaproszeń kończy bezpieczne pojedyncze partie', async 
   assert.equal(result.batchCount, 2)
 })
 
-test('brak uprawnienia daje kontrolowany błąd i nie usuwa danych', async () => {
-  await seedEmployeeAccess({
-    uid: 'worker-auth',
-    employeeId: 'worker-employee',
-    profileId: 'worker-profile',
-    permissions: {}
-  })
-  await seed([['pairing_codes/expired-a', {
-    companyUid: 'restaurant-a',
-    expiresAt: past()
-  }]])
-  const db = context({
-    uid: 'worker-auth',
-    email: 'worker@example.com'
-  }).firestore()
-
-  const result = await cleanupExpiredPairingCodes({
-    db,
-    restaurantId: 'restaurant-a'
-  })
-
-  assert.equal(result.completed, false)
-  assert.match(String(result.error?.code), /permission-denied/)
-  assert.deepEqual(getCleanupFailureDetails({ pairingCodes: result }), [{
-    operation: 'pairingCodes',
-    collection: 'pairing_codes',
-    code: result.error.code
-  }])
-  await testEnv.withSecurityRulesDisabled(async adminContext => {
-    assert.equal((await getDoc(doc(
-      adminContext.firestore(),
-      'pairing_codes/expired-a'
-    ))).exists(), true)
-  })
-})
-
-test('częściowy błąd jednej restauracji nie cofa poprawnego sprzątania drugiej', async () => {
-  await seedEmployeeAccess({
-    uid: 'manager-auth',
-    employeeId: 'manager-employee',
-    profileId: 'manager-profile',
-    permissions: { can_manage_employees: true }
-  })
-  await seed([
-    ['pairing_codes/expired-a', {
-      companyUid: 'restaurant-a',
-      expiresAt: past()
-    }],
-    ['pairing_codes/expired-b', {
-      companyUid: 'restaurant-b',
-      expiresAt: past()
-    }]
-  ])
-  const db = context({
-    uid: 'manager-auth',
-    email: 'manager@example.com'
-  }).firestore()
-
-  const ownResult = await cleanupExpiredPairingCodes({
-    db,
-    restaurantId: 'restaurant-a'
-  })
-  const foreignResult = await cleanupExpiredPairingCodes({
-    db,
-    restaurantId: 'restaurant-b'
-  })
-
-  assert.equal(ownResult.completed, true)
-  assert.equal(ownResult.deletedCount, 1)
-  assert.equal(foreignResult.completed, false)
-  await testEnv.withSecurityRulesDisabled(async adminContext => {
-    const adminDb = adminContext.firestore()
-    assert.equal((await getDoc(doc(
-      adminDb,
-      'pairing_codes/expired-a'
-    ))).exists(), false)
-    assert.equal((await getDoc(doc(
-      adminDb,
-      'pairing_codes/expired-b'
-    ))).exists(), true)
-  })
-})
-
 test('sprzątanie usuwa odłączone sesje dopiero po 90 dniach', async () => {
   await seedEmployeeAccess({
     uid: 'manager-auth',
@@ -2040,56 +2056,6 @@ test('sprzątanie usuwa odłączone sesje dopiero po 90 dniach', async () => {
     assert.equal((await getDoc(doc(
       adminDb,
       'restaurants/restaurant-a/members/worker-auth/deviceSessions/recent-session'
-    ))).exists(), true)
-  })
-})
-
-test('serwis kodów usuwa tylko wygasłe kody wskazanej restauracji', async () => {
-  await seedEmployeeAccess({
-    uid: 'manager-auth',
-    employeeId: 'manager-employee',
-    profileId: 'manager-profile',
-    permissions: { can_manage_employees: true }
-  })
-  await seed([
-    ['pairing_codes/expired-a', {
-      companyUid: 'restaurant-a',
-      expiresAt: past()
-    }],
-    ['pairing_codes/active-a', {
-      companyUid: 'restaurant-a',
-      expiresAt: future()
-    }],
-    ['pairing_codes/expired-b', {
-      companyUid: 'restaurant-b',
-      expiresAt: past()
-    }]
-  ])
-  const db = context({
-    uid: 'manager-auth',
-    email: 'manager@example.com'
-  }).firestore()
-
-  const result = await cleanupExpiredPairingCodes({
-    db,
-    restaurantId: 'restaurant-a'
-  })
-
-  assert.equal(result.completed, true)
-  assert.equal(result.deletedCount, 1)
-  await testEnv.withSecurityRulesDisabled(async adminContext => {
-    const adminDb = adminContext.firestore()
-    assert.equal((await getDoc(doc(
-      adminDb,
-      'pairing_codes/expired-a'
-    ))).exists(), false)
-    assert.equal((await getDoc(doc(
-      adminDb,
-      'pairing_codes/active-a'
-    ))).exists(), true)
-    assert.equal((await getDoc(doc(
-      adminDb,
-      'pairing_codes/expired-b'
     ))).exists(), true)
   })
 })
@@ -4497,4 +4463,156 @@ test('archiwizacja zachowuje dokument pracownika i historię, ale usuwa dostęp'
       'users/restaurant-a/orders/order-history'
     ))).exists(), true)
   })
+})
+
+test('niespójny aktywny i archiwalny pracownik nie uzyskuje dostępu', async () => {
+  await seedOwner()
+  await seedEmployeeAccess()
+  await testEnv.withSecurityRulesDisabled(async adminContext => {
+    await updateDoc(doc(
+      adminContext.firestore(),
+      'users/restaurant-a/employees/employee-1'
+    ), { aktywny: true, archived: true })
+  })
+  const employeeDb = context({
+    uid: 'employee-auth',
+    email: 'employee@example.com'
+  }).firestore()
+
+  await assertFails(getDoc(doc(employeeDb, 'users/restaurant-a/app/state')))
+  await assertFails(setDoc(doc(
+    employeeDb,
+    'users/restaurant-a/cartItems/archived-employee-item'
+  ), { quantity: 1 }))
+})
+
+test('reset dostępu blokuje wyścig aktywacji, a nowe zaproszenie działa po zakończeniu', async () => {
+  const tokenHash = '9'.repeat(64)
+  await seedOwner()
+  await seedEmployeeAccess({ status: 'blocked' })
+  await seed(identityInvitationDocuments({
+    tokenHash,
+    purpose: 'DEVICE_ENROLLMENT',
+    targetAuthUid: 'employee-auth'
+  }))
+  await seed([['restaurants/restaurant-a/backupControl/restore', {
+    operationId: 'restore-with-employees',
+    employeeAccessResetInProgress: true,
+    employeeAccessResetStarted: true,
+    status: 'resetting_access'
+  }]])
+  const employeeDb = context({
+    uid: 'employee-auth',
+    email: 'employee@example.com'
+  }).firestore()
+
+  await assertFails(acceptIdentityInvitation({
+    db: employeeDb,
+    tokenHash,
+    purpose: 'DEVICE_ENROLLMENT'
+  }))
+
+  await testEnv.withSecurityRulesDisabled(async adminContext => {
+    const adminDb = adminContext.firestore()
+    // Przywrócenie odtwarza profil zapisany przy pracowniku, ale pozostawia
+    // członkostwo zablokowane i bez urządzeń do czasu nowego zaproszenia.
+    await updateDoc(doc(
+      adminDb,
+      'users/restaurant-a/employees/employee-1'
+    ), { permissionProfileId: 'restored-profile' })
+    await setDoc(doc(
+      adminDb,
+      'users/restaurant-a/permissionProfiles/restored-profile'
+    ), {
+      nazwa: 'Profil odtworzony',
+      uprawnienia: { can_view_schedule: true }
+    })
+    await deleteDoc(doc(
+      adminDb,
+      'restaurants/restaurant-a/backupControl/restore'
+    ))
+    await deleteDoc(doc(
+      adminDb,
+      `restaurants/restaurant-a/members/employee-auth/deviceSessions/${AUTH_TIME}`
+    ))
+    await deleteDoc(doc(adminDb, `identityInvitations/${tokenHash}`))
+    await deleteDoc(doc(adminDb, `activationInvitations/${tokenHash}`))
+    await deleteDoc(doc(
+      adminDb,
+      'restaurants/restaurant-a/identityInvitationSlots/restaurant-a__employee-1'
+    ))
+  })
+
+  const ownerDb = context({
+    uid: 'owner-auth',
+    email: 'owner@example.com'
+  }).firestore()
+  const rejectedTokenHash = '7'.repeat(64)
+  await assertFails(replaceIdentityInvitation({
+    db: ownerDb,
+    options: {
+      tokenHash: rejectedTokenHash,
+      purpose: 'DEVICE_ENROLLMENT',
+      targetAuthUid: 'employee-auth',
+      profileId: null
+    },
+    restoreMembershipAuthUid: 'employee-auth'
+  }))
+  await testEnv.withSecurityRulesDisabled(async adminContext => {
+    const adminDb = adminContext.firestore()
+    assert.equal((await getDoc(doc(
+      adminDb,
+      'restaurants/restaurant-a/members/employee-auth'
+    ))).data().status, 'blocked')
+    assert.equal((await getDoc(doc(
+      adminDb,
+      'users/restaurant-a/employees/employee-1'
+    ))).data().permissionProfileId, 'restored-profile')
+    assert.equal((await getDoc(doc(
+      adminDb,
+      `identityInvitations/${rejectedTokenHash}`
+    ))).exists(), false)
+  })
+
+  const newTokenHash = '8'.repeat(64)
+  await assertSucceeds(replaceIdentityInvitation({
+    db: ownerDb,
+    options: {
+      tokenHash: newTokenHash,
+      purpose: 'DEVICE_ENROLLMENT',
+      targetAuthUid: 'employee-auth',
+      profileId: 'restored-profile'
+    },
+    restoreMembershipAuthUid: 'employee-auth'
+  }))
+  assert.equal((await getDoc(doc(
+    ownerDb,
+    'restaurants/restaurant-a/members/employee-auth'
+  ))).data().status, 'active')
+  assert.equal((await getDoc(doc(
+    ownerDb,
+    'users/restaurant-a/employees/employee-1'
+  ))).data().permissionProfileId, 'restored-profile')
+  assert.equal((await getDoc(doc(
+    ownerDb,
+    'restaurants/restaurant-a/members/employee-auth'
+  ))).data().permissionProfileId, 'restored-profile')
+
+  // Samo świadome odblokowanie i wystawienie zaproszenia nie przywraca
+  // starego urządzenia. Istniejące konto Auth odzyskuje dostęp dopiero po
+  // przyjęciu nowego zaproszenia i utworzeniu nowej sesji urządzenia.
+  await assertFails(getDoc(doc(employeeDb, 'users/restaurant-a/app/state')))
+  await testEnv.withSecurityRulesDisabled(async adminContext => {
+    assert.equal((await getDoc(doc(
+      adminContext.firestore(),
+      `restaurants/restaurant-a/members/employee-auth/deviceSessions/${AUTH_TIME}`
+    ))).exists(), false)
+  })
+
+  await assertSucceeds(acceptIdentityInvitation({
+    db: employeeDb,
+    tokenHash: newTokenHash,
+    purpose: 'DEVICE_ENROLLMENT'
+  }))
+  await assertSucceeds(getDoc(doc(employeeDb, 'users/restaurant-a/app/state')))
 })

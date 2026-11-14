@@ -6,7 +6,6 @@ import {
   createRouter
 } from 'vue-router'
 import {
-  hasStoredLegacyPinSession,
   EMAIL_ACTION_PATH,
   EMAIL_VERIFICATION_ALIAS_PATH,
   LOCAL_PIN_LOCK_PATH,
@@ -21,7 +20,6 @@ import { shouldUseFirebaseEmulators } from '../src/utils/firebaseEmulatorMode.js
 const redirectFor = (path, options = {}) => resolveAuthenticationRedirect({
   path,
   hasFirebaseSession: false,
-  hasLegacyPinSession: false,
   ...options
 })
 
@@ -39,7 +37,6 @@ test('lokalna blokada Firebase korzysta z osobnej trasy PIN', () => {
   assert.equal(resolveAccountActionPath({ isPinLocked: false }), '/konto')
   assert.equal(redirectFor('/pin'), '/login')
   assert.equal(redirectFor('/pin', { hasFirebaseSession: true }), null)
-  assert.equal(redirectFor('/pin', { hasLegacyPinSession: true }), '/login')
 })
 
 test('aktywacja z tokenem pozostaje publiczna', () => {
@@ -143,8 +140,8 @@ test('ogólna aktywacja bez tokenu nie zawiera formularza tworzenia konta', asyn
   assert.doesNotMatch(source, /autocomplete="new-password"/)
 })
 
-test('stare logowanie PIN pozostaje dostępną ścieżką przejściową', () => {
-  assert.equal(redirectFor('/logowanie'), null)
+test('stare logowanie PIN nie jest publiczną ścieżką uwierzytelniania', () => {
+  assert.equal(redirectFor('/logowanie'), '/login')
 })
 
 test('chroniona trasa biznesowa blokuje brak sesji', () => {
@@ -152,30 +149,9 @@ test('chroniona trasa biznesowa blokuje brak sesji', () => {
   assert.equal(redirectFor('/ustawienia'), '/login')
 })
 
-test('świeży storage nie uruchamia odtwarzania legacy PIN', () => {
-  const storage = {
-    getItem: () => null
-  }
-  assert.equal(hasStoredLegacyPinSession(storage), false)
-  assert.equal(redirectFor('/login'), null)
-})
-
-test('kompletna sesja legacy zachowuje dostęp do dozwolonych tras', () => {
-  const values = new Map([
-    ['gm_emp_id', 'employee-1'],
-    ['gm_rest_id', 'restaurant-1']
-  ])
-  const storage = {
-    getItem: key => values.get(key) || null
-  }
-
-  assert.equal(hasStoredLegacyPinSession(storage), true)
-  assert.equal(redirectFor('/grafik', {
-    hasLegacyPinSession: true
-  }), null)
-  assert.equal(redirectFor('/konto', {
-    hasLegacyPinSession: true
-  }), '/login')
+test('stare identyfikatory localStorage nie zastępują sesji Firebase', () => {
+  assert.equal(redirectFor('/grafik'), '/login')
+  assert.equal(redirectFor('/konto'), '/login')
 })
 
 test('tryb emulatorowy nie zmienia zasad ochrony tras', () => {

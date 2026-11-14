@@ -31,23 +31,10 @@ export const removeEmployeeCurrentData = async ({
     restaurantId,
     name
   )
-  const [availabilitySnapshot, pairingByEmployeeId, pairingByEmpId] =
-    await Promise.all([
-      getDocs(query(
-        collectionRef('grafik_dyspozycyjnosc'),
-        where('employeeId', '==', employeeId)
-      )),
-      getDocs(query(
-        collection(firestore, 'pairing_codes'),
-        where('companyUid', '==', restaurantId),
-        where('employeeId', '==', employeeId)
-      )),
-      getDocs(query(
-        collection(firestore, 'pairing_codes'),
-        where('companyUid', '==', restaurantId),
-        where('empId', '==', employeeId)
-      ))
-    ])
+  const availabilitySnapshot = await getDocs(query(
+    collectionRef('grafik_dyspozycyjnosc'),
+    where('employeeId', '==', employeeId)
+  ))
   const operationsByPath = new Map()
 
   availabilitySnapshot.docs.forEach(snapshot => {
@@ -56,17 +43,8 @@ export const removeEmployeeCurrentData = async ({
       ref: snapshot.ref
     })
   })
-  ;[...pairingByEmployeeId.docs, ...pairingByEmpId.docs]
-    .forEach(snapshot => {
-      operationsByPath.set(snapshot.ref.path, {
-        type: 'delete',
-        ref: snapshot.ref
-      })
-    })
-
   await commitOperations(firestore, [...operationsByPath.values()])
   return {
-    availability: availabilitySnapshot.size,
-    pairingCodes: operationsByPath.size - availabilitySnapshot.size
+    availability: availabilitySnapshot.size
   }
 }

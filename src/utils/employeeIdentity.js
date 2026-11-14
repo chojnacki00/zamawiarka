@@ -223,24 +223,11 @@ export const canUsePrivilegedEmployeeActions = ({
   hasActiveContext === true
 )
 
-const LEGACY_PIN_READ_PERMISSIONS = new Set([
-  'can_view_foodcost',
-  'can_view_schedule',
-  'can_view_zamawiarka'
-])
-
 export const canUseEmployeePermissionInSession = ({
-  permissionKey,
   permissionEnabled,
   sessionMode
 } = {}) => (
-  permissionEnabled === true && (
-    sessionMode === 'firebase_account' ||
-    (
-      sessionMode === 'legacy_pin' &&
-      LEGACY_PIN_READ_PERMISSIONS.has(permissionKey)
-    )
-  )
+  permissionEnabled === true && sessionMode === 'firebase_account'
 )
 
 export const canViewScheduleWithMembership = ({

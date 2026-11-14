@@ -44,10 +44,9 @@ test('ręczne Wyloguj i bezczynność korzystają z jednej funkcji centralnej bl
 })
 
 test('nowy ekran PIN ma oddzielną trasę i żądaną klawiaturę ekranową', async () => {
-  const [routerSource, viewSource, legacySource] = await Promise.all([
+  const [routerSource, viewSource] = await Promise.all([
     readSource('src/router.js'),
-    readSource('src/views/LocalPinLockView.vue'),
-    readSource('src/views/PinLoginView.vue')
+    readSource('src/views/LocalPinLockView.vue')
   ])
 
   assert.match(routerSource, /path: LOCAL_PIN_LOCK_PATH/)
@@ -56,7 +55,7 @@ test('nowy ekran PIN ma oddzielną trasę i żądaną klawiaturę ekranową', as
   assert.match(viewSource, /aria-label="Usuń ostatnią cyfrę"/)
   assert.match(viewSource, /aria-label="Cyfra 0"/)
   assert.match(viewSource, /aria-label="Odblokuj aplikację"/)
-  assert.match(legacySource, /kod parowania/i)
+  assert.match(routerSource, /path: '\/logowanie', redirect: '\/login'/)
 })
 
 test('odblokowanie ponownie odczytuje członkostwo i dokładną sesję urządzenia', async () => {

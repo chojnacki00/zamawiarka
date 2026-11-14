@@ -30,12 +30,32 @@ const moduleOf = (key, records) => createModule({
   records
 })
 
-const makeBackup = modules => createBackupFile({
-  restaurantId: 'restaurant-source',
-  projectId: 'demo-gastromanager',
-  exportedAt: '2026-10-20T10:00:00.000Z',
-  modules
-})
+const makeBackup = modules => {
+  const completeModules = { ...modules }
+  if (
+    Object.hasOwn(completeModules, 'employees') &&
+    !Object.hasOwn(completeModules, 'accessProfileDefinitions')
+  ) {
+    const profileIds = new Set(
+      completeModules.employees.records
+        .map(record => record.data.permissionProfileId)
+        .filter(value => typeof value === 'string' && value.trim())
+    )
+    completeModules.accessProfileDefinitions = moduleOf(
+      'accessProfileDefinitions',
+      [...profileIds].map(id => ({
+        id,
+        data: { nazwa: `Profil ${id}`, uprawnienia: {} }
+      }))
+    )
+  }
+  return createBackupFile({
+    restaurantId: 'restaurant-source',
+    projectId: 'demo-gastromanager',
+    exportedAt: '2026-10-20T10:00:00.000Z',
+    modules: completeModules
+  })
+}
 
 const refreshDigest = backup => {
   backup.integrity.digest = calculateBackupDigest(backup)
@@ -145,6 +165,14 @@ test('uszkodzenie pliku, wersja, duplikaty i błędne odwołania są odrzucane',
   refreshDigest(unsupported)
   assert.throws(() => validateBackupFile(unsupported), /Nieobsługiwana wersja/u)
 
+  const previousVersion = structuredClone(base)
+  previousVersion.formatVersion = 2
+  refreshDigest(previousVersion)
+  assert.throws(
+    () => validateBackupFile(previousVersion),
+    /Nieobsługiwana wersja kopii: 2/u
+  )
+
   const duplicate = structuredClone(base)
   duplicate.modules.positions.records.push(
     structuredClone(duplicate.modules.positions.records[0])
@@ -229,11 +257,13 @@ test('puste opcjonalne powiązania i historyczne snapshoty nie wymagają bieżą
   assert.doesNotThrow(() => validateBackupFile(backup))
 })
 
-test('dane pracownika i grafiku nie eksportują pól dostępu ani UID audytu', () => {
+test('dane pracownika zachowują przypisanie profilu, ale nie eksportują danych dostępu ani UID audytu', () => {
   const employee = sanitizeModuleDocument('employees', {
     imie: 'Pracownik',
     pin: '1234',
     pinHash: 'hash',
+    pinSalt: 'salt',
+    localPin: 'legacy-local-pin',
     permissionProfileId: 'manager',
     authUid: 'secret-auth-link',
     schedulePositionIds: ['position-1'],
@@ -246,6 +276,7 @@ test('dane pracownika i grafiku nie eksportują pól dostępu ani UID audytu', (
   })
   assert.deepEqual(employee, {
     imie: 'Pracownik',
+    permissionProfileId: 'manager',
     legacyAccess: { profileLabel: 'Informacja biznesowa' },
     employmentProfileId: 'employment-1'
   })
@@ -360,23 +391,68 @@ test('plik nie może przemycić pól dostępu ani UID audytu', () => {
   )
 })
 
-test('moduł profili dostępu jest wyłącznie informacyjny', () => {
+test('moduł profili dostępu jest przywracany razem z pełną definicją', () => {
   const backup = makeBackup({
+    employees: moduleOf('employees', []),
     accessProfileDefinitions: moduleOf('accessProfileDefinitions', [{
       id: 'profile-1',
       data: {
-        name: 'Manager',
+        nazwa: 'Manager',
         description: '',
         active: true,
-        uprawnienia: { can_manage_schedule: true }
+        uprawnienia: { can_manage_schedule: true },
+        customField: { preserved: true }
       }
     }])
   })
   validateBackupFile(backup)
   assert.equal(
     backup.modules.accessProfileDefinitions.restorePolicy,
-    'manual'
+    'automatic'
   )
+  assert.deepEqual(
+    backup.modules.accessProfileDefinitions.records[0].data.customField,
+    { preserved: true }
+  )
+})
+
+test('pracownicy i profile uprawnień muszą występować razem, a przypisania muszą być poprawne', () => {
+  const employeeOnly = createBackupFile({
+    restaurantId: 'restaurant-source',
+    projectId: 'demo-gastromanager',
+    modules: {
+      employees: moduleOf('employees', [{
+        id: 'employee-1',
+        data: { imie: 'Ala', permissionProfileId: null }
+      }])
+    }
+  })
+  assert.throws(
+    () => validateBackupFile(employeeOnly),
+    /musi zawierać razem pracowników i profile uprawnień/u
+  )
+
+  const missingProfile = makeBackup({
+    employees: moduleOf('employees', [{
+      id: 'employee-1',
+      data: { imie: 'Ala', permissionProfileId: 'missing-profile' }
+    }]),
+    accessProfileDefinitions: moduleOf('accessProfileDefinitions', [])
+  })
+  assert.throws(
+    () => validateBackupFile(missingProfile),
+    error => error.code === 'backup/invalid-references' &&
+      error.details.some(detail => detail.includes('missing-profile'))
+  )
+
+  const withoutAssignment = makeBackup({
+    employees: moduleOf('employees', [{
+      id: 'employee-1',
+      data: { imie: 'Ala', permissionProfileId: null }
+    }]),
+    accessProfileDefinitions: moduleOf('accessProfileDefinitions', [])
+  })
+  assert.doesNotThrow(() => validateBackupFile(withoutAssignment))
 })
 
 const runConverter = (source, destination) => new Promise((resolvePromise, reject) => {

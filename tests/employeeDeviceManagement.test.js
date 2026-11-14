@@ -75,6 +75,33 @@ test('ponowne włączenie nie przywraca urządzeń ani zaproszeń', async () => 
   assert.doesNotMatch(activeBranch, /createInvitation|deviceSessions|status:\s*'active'/)
 })
 
+test('przywrócenie dostępu atomowo uzgadnia zablokowane członkostwo z odtworzonym profilem pracownika', async () => {
+  const source = await readSource('src/stores/accountSessionStore.js')
+  const invitationFlow = source.slice(
+    source.indexOf('const createInvitation ='),
+    source.indexOf('const createEmployeeAccessInvitation')
+  )
+
+  assert.match(
+    invitationFlow,
+    /const permissionProfileId =[\s\S]*employeeSnapshot\.data\(\)\.permissionProfileId/
+  )
+  assert.match(
+    invitationFlow,
+    /currentEmployeeProfileId !== permissionProfileId/
+  )
+  assert.match(
+    invitationFlow,
+    /transaction\.update\(targetMembershipRef, \{[\s\S]*status: 'active',[\s\S]*permissionProfileId: currentEmployeeProfileId/
+  )
+  assert.doesNotMatch(invitationFlow, /transaction\.update\(employeeRef/)
+  assert.ok(
+    invitationFlow.indexOf('transaction.update(targetMembershipRef') <
+      invitationFlow.indexOf('transaction.set(privateRef'),
+    'Uzgodnienie członkostwa i zaproszenie muszą należeć do jednej transakcji.'
+  )
+})
+
 test('usunięcie pracownika uruchamia fizyczne usunięcie profilu', async () => {
   const [accountSource, employeeSource] = await Promise.all([
     readSource('src/stores/accountSessionStore.js'),
@@ -135,15 +162,17 @@ test('nieaktywny pracownik nie trafia do nowych grafików', async () => {
   assert.match(draftSource, /\.filter\(e => e\.aktywny !== false\)/)
 })
 
-test('legacy logowania i lokalna blokada PIN pozostają dostępne', async () => {
-  const [routerSource, pinSource, legacySource] = await Promise.all([
+test('stara trasa logowania kieruje do Firebase, a lokalny PIN pozostaje dostępny', async () => {
+  const [routerSource, pinSource] = await Promise.all([
     readSource('src/router.js'),
-    readSource('src/views/LocalPinLockView.vue'),
-    readSource('src/views/PinLoginView.vue')
+    readSource('src/views/LocalPinLockView.vue')
   ])
 
-  assert.match(routerSource, /path:\s*'\/logowanie'/)
+  assert.match(routerSource, /path:\s*'\/logowanie', redirect:\s*'\/login'/)
   assert.match(routerSource, /path:\s*LOCAL_PIN_LOCK_PATH/)
   assert.match(pinSource, /Wpisz 4-cyfrowy PIN/)
-  assert.match(legacySource, /kod parowania/i)
+  await assert.rejects(
+    readSource('src/views/PinLoginView.vue'),
+    error => error?.code === 'ENOENT'
+  )
 })

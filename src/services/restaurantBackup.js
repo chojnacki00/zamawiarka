@@ -81,6 +81,9 @@ export const getBackupErrorMessage = error => {
     code.includes('failed-precondition') &&
       String(error?.message || '').includes('hasło')
   ) return 'Potwierdź ponownie hasło właściciela.'
+  if (details?.reason === 'backup/employee-access-reset-confirmation-required') {
+    return 'Zaktualizuj aplikację, ponownie wczytaj plik i potwierdź unieważnienie dostępu pracowników.'
+  }
   if (code.includes('permission-denied')) {
     return 'Tę operację może wykonać wyłącznie właściciel restauracji.'
   }
@@ -133,14 +136,16 @@ export const restoreRestaurantBackup = async ({
   restaurantId,
   backup,
   operationId,
-  confirmDeletions
+  confirmDeletions,
+  confirmEmployeeAccessReset
 }) => {
   assertBackupFileSize(backup)
   const result = await callable('restoreRestaurantBackup')({
     restaurantId,
     backup,
     operationId,
-    confirmDeletions: confirmDeletions === true
+    confirmDeletions: confirmDeletions === true,
+    confirmEmployeeAccessReset: confirmEmployeeAccessReset === true
   })
   return result.data
 }

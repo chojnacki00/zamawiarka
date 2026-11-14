@@ -18,8 +18,10 @@
 
     <div v-if="expanded" class="backup-manager-panel">
       <p class="backup-manager-intro">
-        Kopia obejmuje Zamawiarkę, rejestr zamówień oraz dane Grafiku.
-        Nie obejmuje koszyka, Rentowności menu, kont logowania, urządzeń ani powiadomień.
+        Kopia obejmuje dane Zamawiarki, rejestr zamówień oraz dane Grafiku:
+        pracowników, profile uprawnień i ich przypisania, ustawienia, dyspozycje,
+        grafiki robocze i opublikowane. Nie obejmuje koszyka, Rentowności menu,
+        kont logowania, PIN-ów, urządzeń, sesji, zaproszeń ani powiadomień.
       </p>
 
       <div class="backup-manager-actions">
@@ -140,6 +142,28 @@
           </span>
         </label>
 
+        <label
+          v-if="preview.requiresEmployeeAccessReset"
+          class="backup-deletion-confirmation backup-access-reset-confirmation"
+        >
+          <input v-model="employeeAccessResetConfirmed" type="checkbox">
+          <span>
+            Kopia przywraca dane pracowników, profile uprawnień i ich przypisania.
+            Dostęp pracowników zostaje unieważniony. Po sprawdzeniu ich uprawnień
+            wyślij nowe zaproszenia. Dostęp właściciela pozostanie zachowany.
+          </span>
+        </label>
+
+        <p class="backup-safety-note">
+          Przywrócenie odtworzy pokazane dane Zamawiarki i Grafiku, w tym profile
+          uprawnień i przypisania pracowników. Nie odtworzy koszyka, Rentowności
+          menu, kont logowania, PIN-ów, urządzeń, sesji, zaproszeń ani powiadomień.
+          Konta Firebase Authentication i hasła pozostaną bez zmian. Jeżeli plik
+          zawiera pracowników, ich dotychczasowe członkostwa, urządzenia, sesje,
+          zaproszenia i możliwość otrzymywania push zostaną unieważnione.
+          Po sprawdzeniu odtworzonych uprawnień wyślij pracownikom nowe zaproszenia.
+        </p>
+
         <p class="backup-safety-note">
           Przed przywróceniem pobierzemy kopię obecnych danych, aby można było do nich wrócić.
         </p>
@@ -151,7 +175,7 @@
           <button
             type="button"
             class="backup-action backup-action-danger"
-            :disabled="busy || !preview.canRestore || (preview.hasDeletions && !deletionsConfirmed)"
+            :disabled="busy || !preview.canRestore || (preview.hasDeletions && !deletionsConfirmed) || (preview.requiresEmployeeAccessReset && !employeeAccessResetConfirmed)"
             @click="beginRestore"
           >
             {{ operationStage === 'restore' ? 'Przywracanie danych…' : 'Przywróć pokazane zmiany' }}
@@ -250,6 +274,7 @@ const preview = ref(null)
 const validation = ref({ formatVersion: null, totalRecords: 0 })
 const operationId = ref('')
 const deletionsConfirmed = ref(false)
+const employeeAccessResetConfirmed = ref(false)
 const statusMessage = ref('')
 const statusType = ref('info')
 const trackedOperationId = ref('')
@@ -428,6 +453,7 @@ const preparePreview = async () => {
   validation.value = result.validation
   operationId.value = result.operationId
   deletionsConfirmed.value = false
+  employeeAccessResetConfirmed.value = false
   setStatus(
     result.preview.canRestore
       ? 'Plik został sprawdzony. Przejrzyj zmiany przed przywróceniem.'
@@ -463,11 +489,21 @@ const reloadAfterStoredResult = stored => {
   setTimeout(() => window.location.reload(), 250)
 }
 
-const showRestoreSuccess = (message = 'Przywracanie danych zakończyło się poprawnie.') => {
+const restoredAccessMessage = accessResetStarted => (
+  accessResetStarted
+    ? ' Dotychczasowy dostęp pracowników został unieważniony. Pracownicy potrzebują nowych zaproszeń i ponownej aktywacji urządzeń.'
+    : ''
+)
+
+const showRestoreSuccess = (
+  message = 'Przywracanie danych zakończyło się poprawnie.',
+  { accessResetStarted = false } = {}
+) => {
+  const visibleMessage = `${message}${restoredAccessMessage(accessResetStarted)}`
   const stored = persistRestoreResult({
     type: 'success',
     title: 'Dane zostały przywrócone',
-    message
+    message: visibleMessage
   })
   setStatus('Przywracanie danych zakończyło się poprawnie.', 'success')
   reloadAfterStoredResult(stored)
@@ -491,7 +527,9 @@ const resolveRestoreAfterError = async ({ error, restaurantId, operationId: fail
     showRestoreProblem({
       type: 'error',
       title: 'Nie przywrócono danych',
-      message: 'Operacja nie została zakończona. Przywrócono stan sprzed jej rozpoczęcia.'
+      message: details?.employeeAccessResetStarted === true
+        ? 'Operacja nie została zakończona. Przywrócono dane sprzed jej rozpoczęcia, ale dostęp pracowników pozostał unieważniony. Pracownicy potrzebują nowych zaproszeń i ponownej aktywacji urządzeń.'
+        : 'Operacja nie została zakończona. Przywrócono stan sprzed jej rozpoczęcia.'
     })
     return
   }
@@ -504,7 +542,9 @@ const resolveRestoreAfterError = async ({ error, restaurantId, operationId: fail
     const statusKind = classifyBackupOperation(current)
     if (statusKind === 'completed') {
       clearTrackedOperation()
-      showRestoreSuccess()
+      showRestoreSuccess(undefined, {
+        accessResetStarted: current.employeeAccessResetStarted === true
+      })
       return
     }
     if (statusKind === 'rolled-back') {
@@ -512,7 +552,9 @@ const resolveRestoreAfterError = async ({ error, restaurantId, operationId: fail
       showRestoreProblem({
         type: 'error',
         title: 'Nie przywrócono danych',
-        message: 'Operacja nie została zakończona. Stan sprzed jej rozpoczęcia został odzyskany.'
+        message: current.employeeAccessResetStarted === true
+          ? 'Operacja nie została zakończona. Stan danych sprzed operacji został odzyskany, ale dostęp pracowników pozostał unieważniony. Pracownicy potrzebują nowych zaproszeń i ponownej aktywacji urządzeń.'
+          : 'Operacja nie została zakończona. Stan sprzed jej rozpoczęcia został odzyskany.'
       })
       return
     }
@@ -575,7 +617,8 @@ const applyRestore = async () => {
       restaurantId,
       backup: selectedBackup.value,
       operationId: currentOperationId,
-      confirmDeletions: deletionsConfirmed.value
+      confirmDeletions: deletionsConfirmed.value,
+      confirmEmployeeAccessReset: employeeAccessResetConfirmed.value
     })
     if (result.status !== 'completed') {
       await resolveRestoreAfterError({
@@ -586,7 +629,9 @@ const applyRestore = async () => {
       return
     }
     clearTrackedOperation()
-    showRestoreSuccess()
+    showRestoreSuccess(undefined, {
+      accessResetStarted: result.employeeAccessResetStarted === true
+    })
   } catch (error) {
     if (isBackupReauthenticationRequired(error)) {
       clearTrackedOperation()
@@ -611,7 +656,10 @@ const recoverOperation = async () => {
     const statusKind = classifyBackupOperation(current)
     if (statusKind === 'completed') {
       clearTrackedOperation()
-      showRestoreSuccess('Przywracanie danych zostało już zakończone poprawnie.')
+      showRestoreSuccess(
+        'Przywracanie danych zostało już zakończone poprawnie.',
+        { accessResetStarted: current.employeeAccessResetStarted === true }
+      )
       return
     }
     if (statusKind === 'rolled-back') {
@@ -619,7 +667,9 @@ const recoverOperation = async () => {
       const stored = persistRestoreResult({
         type: 'success',
         title: 'Dane zostały odzyskane',
-        message: 'Stan sprzed przerwanej operacji został przywrócony i sprawdzony.'
+        message: current.employeeAccessResetStarted === true
+          ? 'Stan danych sprzed przerwanej operacji został przywrócony i sprawdzony. Dostęp pracowników pozostał unieważniony; potrzebne są nowe zaproszenia i ponowna aktywacja urządzeń.'
+          : 'Stan sprzed przerwanej operacji został przywrócony i sprawdzony.'
       })
       reloadAfterStoredResult(stored)
       return
@@ -662,7 +712,9 @@ const recoverOperation = async () => {
     const stored = persistRestoreResult({
       type: 'success',
       title: 'Dane zostały odzyskane',
-      message: 'Przywrócono i sprawdzono stan sprzed przerwanej operacji.'
+      message: result.employeeAccessResetStarted === true
+        ? 'Przywrócono i sprawdzono dane sprzed przerwanej operacji. Dostęp pracowników pozostał unieważniony; potrzebne są nowe zaproszenia i ponowna aktywacja urządzeń.'
+        : 'Przywrócono i sprawdzono stan sprzed przerwanej operacji.'
     })
     reloadAfterStoredResult(stored)
   } catch (error) {
@@ -688,7 +740,9 @@ const inspectRecovery = async () => {
     const statusKind = classifyBackupOperation(current)
     if (statusKind === 'completed') {
       clearTrackedOperation()
-      showRestoreSuccess()
+      showRestoreSuccess(undefined, {
+        accessResetStarted: current.employeeAccessResetStarted === true
+      })
       return
     }
     if (statusKind === 'rolled-back') {
@@ -696,7 +750,9 @@ const inspectRecovery = async () => {
       const stored = persistRestoreResult({
         type: 'success',
         title: 'Dane zostały odzyskane',
-        message: 'Stan sprzed przerwanej operacji został przywrócony i sprawdzony.'
+        message: current.employeeAccessResetStarted === true
+          ? 'Stan danych sprzed przerwanej operacji został przywrócony i sprawdzony. Dostęp pracowników pozostał unieważniony; potrzebne są nowe zaproszenia i ponowna aktywacja urządzeń.'
+          : 'Stan sprzed przerwanej operacji został przywrócony i sprawdzony.'
       })
       reloadAfterStoredResult(stored)
       return
@@ -784,6 +840,7 @@ const clearPreview = ({ keepInput = false } = {}) => {
   changeDetailsExpanded.value = false
   operationId.value = ''
   deletionsConfirmed.value = false
+  employeeAccessResetConfirmed.value = false
   pendingAction.value = ''
   reauthenticationError.value = ''
   restoreAuthorizationExpiresAt.value = 0

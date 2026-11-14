@@ -2,7 +2,11 @@ import assert from 'node:assert/strict'
 import { readFile } from 'node:fs/promises'
 import { createRequire } from 'node:module'
 import { after, before, beforeEach, test } from 'node:test'
-import { initializeTestEnvironment } from '@firebase/rules-unit-testing'
+import {
+  assertFails,
+  assertSucceeds,
+  initializeTestEnvironment
+} from '@firebase/rules-unit-testing'
 import { deleteApp as deleteClientApp, initializeApp } from 'firebase/app'
 import {
   applyActionCode,
@@ -67,6 +71,10 @@ const {
   createModule,
   validateBackupFile
 } = requireFromFunctions('./backupDomain.js')
+const {
+  NOTIFICATION_TYPES,
+  selectRecipientMembers
+} = requireFromFunctions('./notificationDomain.js')
 
 let rulesEnv
 let appCounter = 0
@@ -77,6 +85,10 @@ const restaurantId = 'backup-restaurant'
 const createDirectBackend = ({
   failAfterBatches = null,
   abruptAfterBatches = null,
+  abruptBeforeAccessReset = false,
+  abruptDuringAccessPreparationAfterBatches = null,
+  abruptDuringAccessResetAfterBatches = null,
+  failAccessResetCollectionQueries = 0,
   failRollbackAfterBatches = null,
   failRecoveryAfterBatches = null
 } = {}) => {
@@ -96,6 +108,10 @@ const createDirectBackend = ({
       testHooks: {
         failAfterBatches,
         abruptAfterBatches,
+        abruptBeforeAccessReset,
+        abruptDuringAccessPreparationAfterBatches,
+        abruptDuringAccessResetAfterBatches,
+        failAccessResetCollectionQueries,
         failRollbackAfterBatches,
         failRecoveryAfterBatches
       }
@@ -115,7 +131,10 @@ const createDirectRequest = ({
       email_verified: true
     }
   },
-  data
+  data: {
+    confirmEmployeeAccessReset: true,
+    ...data
+  }
 })
 
 const createOversizedBackup = () => {
@@ -147,14 +166,54 @@ const createOversizedBackup = () => {
 
 const selectBackupModules = (backup, moduleKeys) => {
   const selected = structuredClone(backup)
-  selected.modules = Object.fromEntries(moduleKeys.map(moduleKey => [
+  const selectedKeys = [...moduleKeys]
+  if (
+    selectedKeys.includes('employees') &&
+    !selectedKeys.includes('accessProfileDefinitions')
+  ) selectedKeys.push('accessProfileDefinitions')
+  selected.modules = Object.fromEntries(selectedKeys.map(moduleKey => [
     moduleKey,
     selected.modules[moduleKey]
   ]))
-  selected.scope.includedModules = [...moduleKeys]
+  selected.scope.includedModules = [...selectedKeys]
   selected.integrity.digest = calculateBackupDigest(selected)
   return selected
 }
+
+const createEmployeeOnlyBackup = (records, profiles = null) => {
+  const profileRecords = profiles || [...new Set(
+    records
+      .map(record => record.data.permissionProfileId)
+      .filter(value => typeof value === 'string' && value.trim())
+  )].map(id => ({
+    id,
+    data: { nazwa: `Profil ${id}`, uprawnienia: {} }
+  }))
+  return createBackupFile({
+    restaurantId,
+    projectId: emulatorConfig.projectId,
+    modules: {
+      accessProfileDefinitions: createModule({
+        key: 'accessProfileDefinitions',
+        sourceCollection: 'permissionProfiles',
+        records: profileRecords
+      }),
+      employees: createModule({
+        key: 'employees',
+        sourceCollection: 'employees',
+        records
+      })
+    }
+  })
+}
+
+const createRulesEmployeeDb = ({ uid, authTime }) => (
+  rulesEnv.authenticatedContext(uid, {
+    email: `${uid}@example.test`,
+    email_verified: true,
+    auth_time: authTime
+  }).firestore()
+)
 
 const backupRefs = (db, operationId) => ({
   lockRef: db.collection('restaurants').doc(restaurantId)
@@ -170,6 +229,29 @@ const clearAuthEmulator = async () => {
     { method: 'DELETE' }
   )
   assert.equal(response.ok, true)
+}
+
+const waitForBackupCallableRegistration = async () => {
+  const callableUrl =
+    `http://${emulatorConfig.host}:${emulatorConfig.functionsPort}/` +
+    `${emulatorConfig.projectId}/europe-west1/createRestaurantBackup`
+  // Pierwsze uruchomienie Functions na pobranym przez npx Node 22 jest na
+  // Windows wyraźnie wolniejsze niż ponowne uruchomienia z globalnego Node.
+  // Czekamy na faktyczną rejestrację callable, a nie tylko otwarcie portu.
+  for (let attempt = 0; attempt < 240; attempt += 1) {
+    try {
+      const response = await fetch(callableUrl, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ data: {} })
+      })
+      if (response.status !== 404) return
+    } catch {
+      // Emulator Functions może jeszcze otwierać port lub rejestrować funkcje.
+    }
+    await new Promise(resolve => setTimeout(resolve, 250))
+  }
+  throw new Error('Emulator Functions nie zarejestrował funkcji kopii na czas.')
 }
 
 const createVerifiedClient = async ({ role = 'owner', suffix = 'owner' } = {}) => {
@@ -565,6 +647,7 @@ before(async () => {
     projectId: emulatorConfig.projectId,
     firestore: { rules: await readFile('firestore.rules', 'utf8') }
   })
+  await waitForBackupCallableRegistration()
 })
 
 beforeEach(async () => {
@@ -591,7 +674,11 @@ test('eksport i import odtwarza Zamawiarkę i Grafik bez koszyka, menu i dostęp
   assert.equal(Object.hasOwn(backup.modules, 'menuItems'), false)
   const exportedEmployee = backup.modules.employees.records[0].data
   assert.equal(Object.hasOwn(exportedEmployee, 'pin'), false)
-  assert.equal(Object.hasOwn(exportedEmployee, 'permissionProfileId'), false)
+  assert.equal(exportedEmployee.permissionProfileId, 'schedule-profile')
+  assert.equal(
+    backup.modules.accessProfileDefinitions.records[0].data.name,
+    'Grafik'
+  )
   assert.equal(Object.hasOwn(exportedEmployee, 'schedulePositionIds'), false)
   assert.equal(
     Object.hasOwn(exportedEmployee, 'scheduleCompetencyStars'),
@@ -629,12 +716,28 @@ test('eksport i import odtwarza Zamawiarkę i Grafik bez koszyka, menu i dostęp
   assert.equal(preview.hasDeletions, true)
   assert.ok(preview.modules.find(module => module.moduleKey === 'products').deleted.includes('extra'))
 
-  const restoreResult = await owner.restoreBackup({
-    restaurantId,
-    backup,
-    operationId,
-    confirmDeletions: true
-  })
+  let restoreResult
+  try {
+    restoreResult = await owner.restoreBackup({
+      restaurantId,
+      backup,
+      operationId,
+      confirmDeletions: true,
+      confirmEmployeeAccessReset: true
+    })
+  } catch (error) {
+    const operation = (await readAdmin(
+      `restaurants/${restaurantId}/backupOperations/${operationId}`
+    )).data() || {}
+    assert.fail(
+      `Restore failed: status=${operation.status || 'unknown'}, ` +
+      `errorCode=${operation.failureCode || 'none'}, ` +
+      `errorMessage=${operation.failureMessage || 'none'}, ` +
+      `rollbackErrorCode=${operation.rollbackFailureCode || 'none'}, ` +
+      `rollbackErrorMessage=${operation.rollbackFailureMessage || 'none'}, ` +
+      `phase=${operation.phase || 'none'}; callable=${error?.code || 'unknown'}`
+    )
+  }
   assert.equal(restoreResult.data.status, 'completed')
 
   const [
@@ -644,6 +747,7 @@ test('eksport i import odtwarza Zamawiarkę i Grafik bez koszyka, menu i dostęp
     menu,
     employee,
     scheduleEmployee,
+    employeeMember,
     accessProfile,
     publicDay,
     version,
@@ -660,6 +764,7 @@ test('eksport i import odtwarza Zamawiarkę i Grafik bez koszyka, menu i dostęp
       readAdmin(`users/${restaurantId}/menuItems/dish-1`),
       readAdmin(`users/${restaurantId}/employees/employee-1`),
       readAdmin(`users/${restaurantId}/scheduleEmployees/employee-1`),
+      readAdmin(`restaurants/${restaurantId}/members/linked-employee-auth`),
       readAdmin(`users/${restaurantId}/permissionProfiles/schedule-profile`),
       readAdmin(`users/${restaurantId}/grafik_opublikowane_dni/2026-10-05`),
       readAdmin(`users/${restaurantId}/grafik_dyspozycyjnosc_wersje/2026-10-05`),
@@ -680,26 +785,27 @@ test('eksport i import odtwarza Zamawiarkę i Grafik bez koszyka, menu i dostęp
   assert.equal(state.data().suppliers[0].name, 'Hurtownia')
   assert.equal(employee.data().imie, 'Ala')
   assert.equal(employee.data().id, 'employee-1')
-  assert.equal(employee.data().aktywny, false)
+  assert.equal(employee.data().aktywny, true)
   assert.equal(employee.data().permissionProfileId, 'schedule-profile')
-  assert.equal(employee.data().pinHash, 'target-only')
+  assert.equal(Object.hasOwn(employee.data(), 'pinHash'), false)
   assert.equal(scheduleEmployee.data().employeeId, 'employee-1')
   assert.equal(scheduleEmployee.data().imie, 'Ala')
-  assert.equal(scheduleEmployee.data().aktywny, false)
+  assert.equal(scheduleEmployee.data().aktywny, true)
   assert.deepEqual(scheduleEmployee.data().positionIds, ['cook'])
   assert.equal(Object.hasOwn(scheduleEmployee.data(), 'pinHash'), false)
   assert.equal(
     Object.hasOwn(scheduleEmployee.data(), 'permissionProfileId'),
     false
   )
-  assert.equal(accessProfile.data().name, 'Bieżący profil dostępu')
+  assert.equal(accessProfile.data().name, 'Grafik')
+  assert.equal(employeeMember.data().status, 'blocked')
   assert.equal(publicDay.data().shifts[0].employeeNameSnapshot, 'Ala Testowa')
   assert.equal(publicDay.data().id, '2026-10-05')
   assert.ok(version.data().updatedAt instanceof Timestamp)
-  assert.equal(deviceSession.data().status, 'active')
-  assert.equal(notificationSubscription.data().endpointHash, 'local-test-only')
+  assert.equal(deviceSession.exists(), false)
+  assert.equal(notificationSubscription.exists(), false)
   assert.equal(notificationHistory.data().type, 'schedule_published')
-  assert.equal(invitation.data().status, 'active')
+  assert.equal(invitation.exists(), false)
   assert.equal(notificationEvent.data().status, 'processed')
   assert.equal((await readAdmin(`users/${restaurantId}/towary/extra`)).exists(), false)
 
@@ -740,6 +846,135 @@ test('eksport i import odtwarza Zamawiarkę i Grafik bez koszyka, menu i dostęp
   const proposal = generateScheduleProposal(generatorInput)
   assert.equal(proposal.assignments.length, 1)
   assert.equal(proposal.assignments[0].employeeId, 'employee-1')
+})
+
+test('pełna kopia odtwarza pracowników, profile i przypisania do pustej restauracji', async () => {
+  const owner = await createVerifiedClient({ suffix: 'empty-restaurant-owner' })
+  const backup = createEmployeeOnlyBackup([
+    {
+      id: 'employee-with-profile',
+      data: {
+        imie: 'Pierwszy',
+        aktywny: true,
+        permissionProfileId: 'restored-profile'
+      }
+    },
+    {
+      id: 'employee-without-profile',
+      data: {
+        imie: 'Drugi',
+        aktywny: true,
+        permissionProfileId: null
+      }
+    }
+  ], [{
+    id: 'restored-profile',
+    data: {
+      nazwa: 'Odtworzony profil',
+      opis: 'Pełna definicja',
+      uprawnienia: {
+        can_view_schedule: true,
+        can_manage_schedule: true
+      }
+    }
+  }])
+
+  const preview = (await owner.previewBackup({ restaurantId, backup })).data
+  assert.equal(preview.preview.canRestore, true)
+  assert.equal(
+    preview.preview.modules.find(
+      module => module.moduleKey === 'accessProfileDefinitions'
+    ).added.length,
+    1
+  )
+  await owner.restoreBackup({
+    restaurantId,
+    backup,
+    operationId: preview.operationId,
+    confirmDeletions: false,
+    confirmEmployeeAccessReset: true
+  })
+
+  const profile = (await readAdmin(
+    `users/${restaurantId}/permissionProfiles/restored-profile`
+  )).data()
+  const withProfile = (await readAdmin(
+    `users/${restaurantId}/employees/employee-with-profile`
+  )).data()
+  const withoutProfile = (await readAdmin(
+    `users/${restaurantId}/employees/employee-without-profile`
+  )).data()
+  assert.equal(profile.nazwa, 'Odtworzony profil')
+  assert.equal(profile.opis, 'Pełna definicja')
+  assert.equal(withProfile.permissionProfileId, 'restored-profile')
+  assert.equal(withoutProfile.permissionProfileId, null)
+  assert.equal((await readAdmin(
+    `restaurants/${restaurantId}/members/${owner.user.uid}`
+  )).data().status, 'active')
+})
+
+test('restore zastępuje obecne profile i nie pozwala staremu członkostwu zmienić przypisania', async () => {
+  const owner = await createVerifiedClient({ suffix: 'replace-profiles-owner' })
+  const employeeId = 'stable-profile-employee'
+  const employeeUid = 'stable-profile-auth'
+  await seed([
+    [`users/${restaurantId}/permissionProfiles/old-profile`, {
+      nazwa: 'Stary profil',
+      uprawnienia: { can_manage_roles: true }
+    }],
+    [`users/${restaurantId}/employees/${employeeId}`, {
+      id: employeeId,
+      imie: 'Pracownik',
+      aktywny: true,
+      permissionProfileId: 'old-profile'
+    }],
+    [`restaurants/${restaurantId}/members/${employeeUid}`, {
+      authUid: employeeUid,
+      restaurantId,
+      role: 'employee',
+      status: 'active',
+      employeeId,
+      permissionProfileId: 'old-profile'
+    }]
+  ])
+  const backup = createEmployeeOnlyBackup([{
+    id: employeeId,
+    data: {
+      imie: 'Pracownik z kopii',
+      aktywny: true,
+      permissionProfileId: 'backup-profile'
+    }
+  }], [{
+    id: 'backup-profile',
+    data: {
+      nazwa: 'Profil z kopii',
+      uprawnienia: { can_view_schedule: true }
+    }
+  }])
+  const preview = (await owner.previewBackup({ restaurantId, backup })).data
+  assert.equal(preview.preview.hasDeletions, true)
+  await owner.restoreBackup({
+    restaurantId,
+    backup,
+    operationId: preview.operationId,
+    confirmDeletions: true,
+    confirmEmployeeAccessReset: true
+  })
+
+  assert.equal((await readAdmin(
+    `users/${restaurantId}/permissionProfiles/old-profile`
+  )).exists(), false)
+  assert.equal((await readAdmin(
+    `users/${restaurantId}/permissionProfiles/backup-profile`
+  )).data().nazwa, 'Profil z kopii')
+  assert.equal((await readAdmin(
+    `users/${restaurantId}/employees/${employeeId}`
+  )).data().permissionProfileId, 'backup-profile')
+  const staleMember = (await readAdmin(
+    `restaurants/${restaurantId}/members/${employeeUid}`
+  )).data()
+  assert.equal(staleMember.status, 'blocked')
+  assert.equal(staleMember.permissionProfileId, 'old-profile')
 })
 
 test('eksport i ponowna walidacja akceptują stare przypisania usuniętego pracownika', async () => {
@@ -818,6 +1053,12 @@ test('brak modułu nie zmienia danych, a pusty moduł wymaga potwierdzenia', asy
     projectionAfterPartialRestore,
     projectionBeforePartialRestore
   )
+  assert.equal((await readAdmin(
+    `restaurants/${restaurantId}/members/linked-employee-auth`
+  )).data().status, 'active')
+  assert.equal((await readAdmin(
+    `restaurants/${restaurantId}/members/linked-employee-auth/deviceSessions/session-1`
+  )).exists(), true)
 
   const empty = structuredClone(partial)
   empty.modules.products.records = []
@@ -836,23 +1077,519 @@ test('brak modułu nie zmienia danych, a pusty moduł wymaga potwierdzenia', asy
   assert.equal((await readAdmin(`users/${restaurantId}/towary/product-1`)).exists(), true)
 })
 
-test('kopia nie usuwa profilu pracownika połączonego z bieżącym członkostwem', async () => {
+test('moduł pracowników usuwa brakujący profil i unieważnia powiązany dostęp', async () => {
   const owner = await createVerifiedClient({ suffix: 'linked-owner' })
-  await seedCompleteApplication(owner.user.uid)
-  const backup = (await owner.createBackup({ restaurantId })).data.backup
-  backup.modules.employees.records = []
-  backup.modules.employees.recordCount = 0
-  backup.integrity.digest = calculateBackupDigest(backup)
+  await seed([
+    [`restaurants/${restaurantId}/members/linked-employee-auth`, {
+      authUid: 'linked-employee-auth',
+      restaurantId,
+      role: 'employee',
+      status: 'active',
+      employeeId: 'employee-1',
+      permissionProfileId: 'schedule-profile'
+    }],
+    [`restaurants/${restaurantId}/members/linked-employee-auth/deviceSessions/session-1`, {
+      authUid: 'linked-employee-auth',
+      restaurantId,
+      employeeId: 'employee-1',
+      deviceId: 'device-1',
+      status: 'active'
+    }],
+    [`users/${restaurantId}/employees/employee-1`, {
+      id: 'employee-1',
+      imie: 'Pracownik',
+      aktywny: true,
+      permissionProfileId: 'schedule-profile'
+    }],
+    [`users/${restaurantId}/scheduleEmployees/employee-1`, {
+      id: 'employee-1',
+      employeeId: 'employee-1',
+      imie: 'Pracownik',
+      aktywny: true,
+      archived: false,
+      deletionPending: false,
+      positionIds: [],
+      competencyStars: [],
+      employeeGroupIds: [],
+      employmentProfileId: null,
+      employmentPercentage: 100,
+      schemaVersion: 1
+    }]
+  ])
+  const backup = createEmployeeOnlyBackup([])
 
   const result = (await owner.previewBackup({ restaurantId, backup })).data
-  assert.equal(result.preview.canRestore, false)
-  assert.ok(result.preview.conflicts.some(message => (
-    message.includes('employee-1') && message.includes('konto dostępu')
-  )), JSON.stringify(result.preview.conflicts))
+  assert.equal(result.preview.canRestore, true)
+  assert.equal(result.preview.requiresEmployeeAccessReset, true)
+  await owner.restoreBackup({
+    restaurantId,
+    backup,
+    operationId: result.operationId,
+    confirmDeletions: true,
+    confirmEmployeeAccessReset: true
+  })
   assert.equal(
     (await readAdmin(`users/${restaurantId}/employees/employee-1`)).exists(),
-    true
+    false
   )
+  assert.equal((await readAdmin(
+    `restaurants/${restaurantId}/members/linked-employee-auth`
+  )).data().status, 'blocked')
+  assert.equal((await readAdmin(
+    `restaurants/${restaurantId}/members/linked-employee-auth/deviceSessions/session-1`
+  )).exists(), false)
+})
+
+test('stary klient bez jawnego potwierdzenia nie rozpoczyna resetu dostępu', async () => {
+  const owner = await createVerifiedClient({ suffix: 'old-restore-client' })
+  await seedCompleteApplication(owner.user.uid)
+  const backup = (await owner.createBackup({ restaurantId })).data.backup
+  const preview = (await owner.previewBackup({ restaurantId, backup })).data
+
+  await assert.rejects(
+    owner.restoreBackup({
+      restaurantId,
+      backup,
+      operationId: preview.operationId,
+      confirmDeletions: false,
+      confirmEmployeeAccessReset: false
+    }),
+    error => (
+      error?.code === 'functions/failed-precondition' &&
+      error?.details?.reason ===
+        'backup/employee-access-reset-confirmation-required'
+    )
+  )
+  assert.equal((await readAdmin(
+    `restaurants/${restaurantId}/members/linked-employee-auth`
+  )).data().status, 'active')
+  assert.equal((await readAdmin(
+    `restaurants/${restaurantId}/members/linked-employee-auth/deviceSessions/session-1`
+  )).exists(), true)
+  assert.equal(Object.hasOwn((await readAdmin(
+    `restaurants/${restaurantId}/members/${owner.user.uid}`
+  )).data(), 'employeeAccessResetInProgress'), false)
+})
+
+test('restore resetuje dostęp także dla tego samego employeeId', async () => {
+  const ownerUid = 'access-audit-owner'
+  const employeeUid = 'access-audit-employee'
+  const employeeId = 'stable-employee-id'
+  const authTime = 1_900_000_001
+  await seed([
+    [`restaurants/${restaurantId}/members/${ownerUid}`, {
+      authUid: ownerUid,
+      restaurantId,
+      role: 'owner',
+      status: 'active',
+      employeeId: null,
+      permissionProfileId: null
+    }],
+    [`restaurants/${restaurantId}/members/${employeeUid}`, {
+      authUid: employeeUid,
+      restaurantId,
+      role: 'employee',
+      status: 'active',
+      employeeId,
+      permissionProfileId: 'current-profile'
+    }],
+    [`restaurants/${restaurantId}/members/${employeeUid}/deviceSessions/${authTime}`, {
+      authUid: employeeUid,
+      restaurantId,
+      employeeId,
+      authTime,
+      deviceId: 'current-device',
+      status: 'active'
+    }],
+    [`users/${restaurantId}/permissionProfiles/current-profile`, {
+      name: 'Bieżący profil',
+      uprawnienia: { can_view_schedule: true }
+    }],
+    [`users/${restaurantId}/employees/${employeeId}`, {
+      id: employeeId,
+      imie: 'Bieżące',
+      nazwisko: 'Dane',
+      aktywny: true,
+      archived: false,
+      permissionProfileId: 'current-profile'
+    }],
+    [`users/${restaurantId}/scheduleEmployees/${employeeId}`, {
+      id: employeeId,
+      employeeId,
+      imie: 'Bieżące',
+      nazwisko: 'Dane',
+      aktywny: true,
+      archived: false,
+      deletionPending: false,
+      positionIds: [],
+      competencyStars: [],
+      employeeGroupIds: [],
+      employmentProfileId: null,
+      employmentPercentage: 100,
+      schemaVersion: 1
+    }],
+    [`users/${restaurantId}/app/state`, { suppliers: [] }]
+  ])
+  const backend = createDirectBackend()
+  const request = data => createDirectRequest({
+    uid: ownerUid,
+    data: { restaurantId, ...data }
+  })
+  const backup = createEmployeeOnlyBackup([{
+    id: employeeId,
+    data: {
+      imie: 'Dane z kopii',
+      nazwisko: 'Dane',
+      aktywny: false,
+      archived: true
+    }
+  }])
+  const preview = await backend.handlers.previewRestaurantBackup(
+    request({ backup })
+  )
+  const restored = await backend.handlers.restoreRestaurantBackup(request({
+    backup,
+    operationId: preview.operationId,
+    confirmDeletions: true
+  }))
+  assert.equal(restored.status, 'completed')
+
+  const employee = (await readAdmin(
+    `users/${restaurantId}/employees/${employeeId}`
+  )).data()
+  const member = (await readAdmin(
+    `restaurants/${restaurantId}/members/${employeeUid}`
+  )).data()
+  const session = await readAdmin(
+    `restaurants/${restaurantId}/members/${employeeUid}/deviceSessions/${authTime}`
+  )
+  const projection = (await readAdmin(
+    `users/${restaurantId}/scheduleEmployees/${employeeId}`
+  )).data()
+  assert.equal(employee.imie, 'Dane z kopii')
+  assert.equal(Object.hasOwn(employee, 'permissionProfileId'), false)
+  assert.equal(employee.aktywny, false)
+  assert.equal(employee.archived, true)
+  assert.equal(member.status, 'blocked')
+  assert.equal(member.permissionProfileId, 'current-profile')
+  assert.equal(session.exists(), false)
+  assert.equal(projection.aktywny, false)
+  assert.equal(projection.archived, true)
+
+  const existingSessionDb = createRulesEmployeeDb({
+    uid: employeeUid,
+    authTime
+  })
+  await assertFails(getDoc(doc(
+    existingSessionDb,
+    `users/${restaurantId}/app/state`
+  )))
+  const newLoginDb = createRulesEmployeeDb({
+    uid: employeeUid,
+    authTime: authTime + 1
+  })
+  await assertFails(getDoc(doc(
+    newLoginDb,
+    `users/${restaurantId}/app/state`
+  )))
+  await seed([
+    [`restaurants/${restaurantId}/members/${employeeUid}`, {
+      ...member,
+      status: 'active'
+    }],
+    [`users/${restaurantId}/employees/${employeeId}`, {
+      ...employee,
+      aktywny: true,
+      archived: false,
+      permissionProfileId: 'current-profile'
+    }]
+  ])
+  await assertFails(getDoc(doc(
+    existingSessionDb,
+    `users/${restaurantId}/app/state`
+  )))
+  await assertFails(getDoc(doc(
+    newLoginDb,
+    `users/${restaurantId}/app/state`
+  )))
+})
+
+test('usunięcie pracownika z kopii usuwa dane i blokuje jego członkostwo', async () => {
+  const ownerUid = 'delete-audit-owner'
+  const employeeUid = 'delete-audit-employee'
+  const employeeId = 'linked-delete-id'
+  await seed([
+    [`restaurants/${restaurantId}/members/${ownerUid}`, {
+      authUid: ownerUid,
+      restaurantId,
+      role: 'owner',
+      status: 'active'
+    }],
+    [`restaurants/${restaurantId}/members/${employeeUid}`, {
+      authUid: employeeUid,
+      restaurantId,
+      role: 'employee',
+      status: 'active',
+      employeeId,
+      permissionProfileId: null
+    }],
+    [`users/${restaurantId}/employees/${employeeId}`, {
+      id: employeeId,
+      imie: 'Ta sama',
+      nazwisko: 'Osoba',
+      aktywny: true,
+      permissionProfileId: null
+    }],
+    [`users/${restaurantId}/scheduleEmployees/${employeeId}`, {
+      id: employeeId,
+      employeeId,
+      imie: 'Ta sama',
+      nazwisko: 'Osoba',
+      aktywny: true,
+      archived: false,
+      deletionPending: false,
+      positionIds: [],
+      competencyStars: [],
+      employeeGroupIds: [],
+      employmentProfileId: null,
+      employmentPercentage: 100,
+      schemaVersion: 1
+    }]
+  ])
+  const backend = createDirectBackend()
+  const request = data => createDirectRequest({
+    uid: ownerUid,
+    data: { restaurantId, ...data }
+  })
+  const backup = createEmployeeOnlyBackup([{
+    id: 'different-employee-id',
+    data: {
+      imie: 'Ta sama',
+      nazwisko: 'Osoba',
+      aktywny: true
+    }
+  }])
+  const preview = await backend.handlers.previewRestaurantBackup(
+    request({ backup })
+  )
+  assert.equal(preview.preview.canRestore, true)
+  await backend.handlers.restoreRestaurantBackup(request({
+    backup,
+    operationId: preview.operationId,
+    confirmDeletions: true
+  }))
+  assert.equal((await readAdmin(
+    `users/${restaurantId}/employees/${employeeId}`
+  )).exists(), false)
+  assert.equal((await readAdmin(
+    `users/${restaurantId}/employees/different-employee-id`
+  )).exists(), true)
+  assert.equal((await readAdmin(
+    `restaurants/${restaurantId}/members/${employeeUid}`
+  )).data().status, 'blocked')
+})
+
+test('odtworzenie employeeId usuwa stare artefakty dostępu i nie reaktywuje konta', async () => {
+  const ownerUid = 'restore-audit-owner'
+  const employeeUid = 'restore-audit-employee'
+  const employeeId = 'restored-employee-id'
+  const authTime = 1_900_000_101
+  const invitationId = 'stale-invitation'
+  await seed([
+    [`restaurants/${restaurantId}/members/${ownerUid}`, {
+      authUid: ownerUid,
+      restaurantId,
+      role: 'owner',
+      status: 'active'
+    }],
+    [`restaurants/${restaurantId}/members/${employeeUid}`, {
+      authUid: employeeUid,
+      restaurantId,
+      role: 'employee',
+      status: 'active',
+      employeeId,
+      permissionProfileId: 'stale-profile'
+    }],
+    [`restaurants/${restaurantId}/members/${employeeUid}/deviceSessions/${authTime}`, {
+      authUid: employeeUid,
+      restaurantId,
+      employeeId,
+      authTime,
+      deviceId: 'stale-device',
+      status: 'active'
+    }],
+    [`restaurants/${restaurantId}/members/${employeeUid}/notificationSubscriptions/stale-installation`, {
+      authUid: employeeUid,
+      restaurantId,
+      employeeId,
+      installationId: 'stale-installation',
+      deviceId: 'stale-installation',
+      sessionId: String(authTime),
+      status: 'active',
+      preferences: {
+        schedulePublished: true,
+        availabilityPeriodOpened: true
+      }
+    }],
+    [`identityInvitations/${invitationId}`, {
+      restaurantId,
+      employeeId,
+      permissionProfileId: 'stale-profile',
+      status: 'active'
+    }],
+    [`users/${restaurantId}/permissionProfiles/stale-profile`, {
+      name: 'Stary profil',
+      uprawnienia: { can_view_schedule: true }
+    }],
+    [`users/${restaurantId}/app/state`, { suppliers: [] }]
+  ])
+  const employeeDb = createRulesEmployeeDb({ uid: employeeUid, authTime })
+  await assertFails(getDoc(doc(
+    employeeDb,
+    `users/${restaurantId}/app/state`
+  )))
+
+  const backend = createDirectBackend()
+  const request = data => createDirectRequest({
+    uid: ownerUid,
+    data: { restaurantId, ...data }
+  })
+  const backup = createEmployeeOnlyBackup([{
+    id: employeeId,
+    data: {
+      imie: 'Odtworzony',
+      nazwisko: 'Pracownik',
+      aktywny: true,
+      archived: false
+    }
+  }])
+  const preview = await backend.handlers.previewRestaurantBackup(
+    request({ backup })
+  )
+  assert.equal(preview.preview.canRestore, true)
+  await backend.handlers.restoreRestaurantBackup(request({
+    backup,
+    operationId: preview.operationId,
+    confirmDeletions: true
+  }))
+
+  const restoredEmployee = (await readAdmin(
+    `users/${restaurantId}/employees/${employeeId}`
+  )).data()
+  const restoredProjection = (await readAdmin(
+    `users/${restaurantId}/scheduleEmployees/${employeeId}`
+  )).data()
+  const staleMember = (await readAdmin(
+    `restaurants/${restaurantId}/members/${employeeUid}`
+  )).data()
+  assert.equal(restoredEmployee.aktywny, true)
+  assert.equal(restoredProjection.aktywny, true)
+  assert.equal(staleMember.status, 'blocked')
+  assert.equal((await readAdmin(
+    `restaurants/${restaurantId}/members/${employeeUid}/deviceSessions/${authTime}`
+  )).exists(), false)
+  assert.equal((await readAdmin(
+    `restaurants/${restaurantId}/members/${employeeUid}/notificationSubscriptions/stale-installation`
+  )).exists(), false)
+  assert.equal((await readAdmin(`identityInvitations/${invitationId}`)).exists(), false)
+  await assertFails(getDoc(doc(
+    employeeDb,
+    `users/${restaurantId}/app/state`
+  )))
+
+  const notificationRecipients = selectRecipientMembers({
+    eventType: NOTIFICATION_TYPES.AVAILABILITY_PERIOD_OPENED,
+    members: [{ id: employeeUid, ...staleMember }],
+    employeesById: new Map([[employeeId, restoredProjection]])
+  })
+  assert.equal(notificationRecipients.length, 0)
+
+  await seed([[`users/${restaurantId}/employees/${employeeId}`, {
+    ...restoredEmployee,
+    permissionProfileId: 'stale-profile'
+  }]])
+  await assertFails(getDoc(doc(
+    employeeDb,
+    `users/${restaurantId}/app/state`
+  )))
+
+  await seed([[`users/${restaurantId}/employees/${employeeId}`, {
+    ...restoredEmployee,
+    permissionProfileId: 'stale-profile',
+    aktywny: true,
+    archived: true
+  }]])
+  await assertFails(getDoc(doc(
+    employeeDb,
+    `users/${restaurantId}/app/state`
+  )))
+})
+
+test('to samo imię i nazwisko z innym employeeId nie łączy pracowników', async () => {
+  const ownerUid = 'identity-audit-owner'
+  await seed([
+    [`restaurants/${restaurantId}/members/${ownerUid}`, {
+      authUid: ownerUid,
+      restaurantId,
+      role: 'owner',
+      status: 'active'
+    }],
+    [`users/${restaurantId}/employees/old-id`, {
+      id: 'old-id',
+      imie: 'Takie samo',
+      nazwisko: 'Nazwisko',
+      aktywny: true
+    }],
+    [`users/${restaurantId}/scheduleEmployees/old-id`, {
+      id: 'old-id',
+      employeeId: 'old-id',
+      imie: 'Takie samo',
+      nazwisko: 'Nazwisko',
+      aktywny: true,
+      archived: false,
+      deletionPending: false,
+      positionIds: [],
+      competencyStars: [],
+      employeeGroupIds: [],
+      employmentProfileId: null,
+      employmentPercentage: 100,
+      schemaVersion: 1
+    }]
+  ])
+  const backend = createDirectBackend()
+  const request = data => createDirectRequest({
+    uid: ownerUid,
+    data: { restaurantId, ...data }
+  })
+  const backup = createEmployeeOnlyBackup([{
+    id: 'new-id',
+    data: {
+      imie: 'Takie samo',
+      nazwisko: 'Nazwisko',
+      aktywny: true
+    }
+  }])
+  const preview = await backend.handlers.previewRestaurantBackup(
+    request({ backup })
+  )
+  assert.equal(preview.preview.canRestore, true)
+  await backend.handlers.restoreRestaurantBackup(request({
+    backup,
+    operationId: preview.operationId,
+    confirmDeletions: true
+  }))
+  assert.equal((await readAdmin(
+    `users/${restaurantId}/employees/old-id`
+  )).exists(), false)
+  assert.equal((await readAdmin(
+    `users/${restaurantId}/scheduleEmployees/old-id`
+  )).exists(), false)
+  assert.equal((await readAdmin(
+    `users/${restaurantId}/employees/new-id`
+  )).exists(), true)
+  assert.equal((await readAdmin(
+    `users/${restaurantId}/scheduleEmployees/new-id`
+  )).exists(), true)
 })
 
 test('pracownik, właściciel innej restauracji i nieświeża sesja nie mają dostępu', async () => {
@@ -965,6 +1702,75 @@ test('przerwana operacja cofa zapisane partie i pozwala bezpiecznie ponowić imp
     })
   )
   assert.equal(repeated.repeated, true)
+})
+
+test('rollback po zapisaniu profili odtwarza ich pełne definicje i przypisania', async () => {
+  const owner = await createVerifiedClient({ suffix: 'profile-rollback-owner' })
+  const failingBackend = createDirectBackend({ failAfterBatches: 1 })
+  const request = data => createDirectRequest({
+    uid: owner.user.uid,
+    data: { restaurantId, ...data }
+  })
+  const backup = createEmployeeOnlyBackup(
+    [{
+      id: 'employee-1',
+      data: {
+        imie: 'Stan z kopii',
+        nazwisko: 'Pracownik',
+        aktywny: true,
+        permissionProfileId: 'backup-profile'
+      }
+    }],
+    [{
+      id: 'backup-profile',
+      data: {
+        nazwa: 'Profil z kopii',
+        uprawnienia: { can_view_schedule: true }
+      }
+    }]
+  )
+  await seed([
+    [`users/${restaurantId}/permissionProfiles/current-profile`, {
+      nazwa: 'Profil przed importem',
+      uprawnienia: { can_manage_employees: true }
+    }],
+    [`users/${restaurantId}/employees/employee-1`, {
+      id: 'employee-1',
+      imie: 'Stan przed importem',
+      nazwisko: 'Pracownik',
+      aktywny: true,
+      permissionProfileId: 'current-profile'
+    }]
+  ])
+  const preview = await failingBackend.handlers.previewRestaurantBackup(
+    request({ backup })
+  )
+
+  await assert.rejects(
+    failingBackend.handlers.restoreRestaurantBackup(request({
+      backup,
+      operationId: preview.operationId,
+      confirmDeletions: true
+    })),
+    error => error?.code === 'internal' && error?.details?.rolledBack === true
+  )
+
+  assert.equal((await readAdmin(
+    `restaurants/${restaurantId}/backupOperations/${preview.operationId}`
+  )).data().status, 'rolled_back')
+  const currentProfile = (await readAdmin(
+    `users/${restaurantId}/permissionProfiles/current-profile`
+  )).data()
+  assert.deepEqual(currentProfile, {
+    nazwa: 'Profil przed importem',
+    uprawnienia: { can_manage_employees: true }
+  })
+  assert.equal((await readAdmin(
+    `users/${restaurantId}/permissionProfiles/backup-profile`
+  )).exists(), false)
+  assert.equal((await readAdmin(
+    `users/${restaurantId}/employees/employee-1`
+  )).data().permissionProfileId, 'current-profile')
 })
 
 test('przywracanie ponad 500 dokumentów dzieli zapis na bezpieczne partie', async () => {
@@ -1116,6 +1922,299 @@ test('backend nie tworzy eksportu większego niż wspólny limit', async () => {
   )
 })
 
+test('przerwanie przygotowania przed trwałym resetem przywraca wcześniejszy dostęp', async () => {
+  const owner = await createVerifiedClient({ suffix: 'before-reset-owner' })
+  await seedCompleteApplication(owner.user.uid)
+  const backend = createDirectBackend({
+    abruptDuringAccessPreparationAfterBatches: 1
+  })
+  const request = data => createDirectRequest({
+    uid: owner.user.uid,
+    data: { restaurantId, ...data }
+  })
+  const backup = selectBackupModules(
+    (await backend.handlers.createRestaurantBackup(request({}))).backup,
+    ['employees']
+  )
+  const preview = await backend.handlers.previewRestaurantBackup(
+    request({ backup })
+  )
+
+  await assert.rejects(
+    backend.handlers.restoreRestaurantBackup(request({
+      backup,
+      operationId: preview.operationId,
+      confirmDeletions: false
+    })),
+    error => error?.code === 'backup/simulated-abrupt-termination'
+  )
+  const operation = (await readAdmin(
+    `restaurants/${restaurantId}/backupOperations/${preview.operationId}`
+  )).data()
+  assert.equal(operation.employeeAccessResetStarted, false)
+  assert.equal((await readAdmin(
+    `restaurants/${restaurantId}/members/linked-employee-auth`
+  )).data().status, 'blocked')
+  assert.equal((await readAdmin(
+    `restaurants/${restaurantId}/members/linked-employee-auth/deviceSessions/session-1`
+  )).exists(), true)
+
+  const lockPath = `restaurants/${restaurantId}/backupControl/restore`
+  const lock = (await readAdmin(lockPath)).data()
+  await seed([[lockPath, {
+    ...lock,
+    expiresAt: Timestamp.fromMillis(Date.now() - 60_000)
+  }]])
+  const recovered = await createDirectBackend().handlers
+    .recoverRestaurantBackup(request({ operationId: preview.operationId }))
+  assert.equal(recovered.status, 'rolled_back')
+  assert.equal(recovered.employeeAccessResetStarted, false)
+  assert.equal((await readAdmin(
+    `restaurants/${restaurantId}/members/linked-employee-auth`
+  )).data().status, 'active')
+  assert.equal((await readAdmin(
+    `restaurants/${restaurantId}/members/linked-employee-auth/deviceSessions/session-1`
+  )).exists(), true)
+  assert.equal(Object.hasOwn((await readAdmin(
+    `restaurants/${restaurantId}/members/${owner.user.uid}`
+  )).data(), 'employeeAccessResetInProgress'), false)
+})
+
+test('odzyskiwanie przygotowania nie cofa nowszej blokady dostępu ani odłączenia urządzenia', async () => {
+  const owner = await createVerifiedClient({ suffix: 'independent-access-block-owner' })
+  await seedCompleteApplication(owner.user.uid)
+  const backend = createDirectBackend({
+    abruptDuringAccessPreparationAfterBatches: 1
+  })
+  const request = data => createDirectRequest({
+    uid: owner.user.uid,
+    data: { restaurantId, ...data }
+  })
+  const backup = selectBackupModules(
+    (await backend.handlers.createRestaurantBackup(request({}))).backup,
+    ['employees']
+  )
+  const preview = await backend.handlers.previewRestaurantBackup(
+    request({ backup })
+  )
+
+  await assert.rejects(
+    backend.handlers.restoreRestaurantBackup(request({
+      backup,
+      operationId: preview.operationId,
+      confirmDeletions: false
+    })),
+    error => error?.code === 'backup/simulated-abrupt-termination'
+  )
+
+  const memberPath =
+    `restaurants/${restaurantId}/members/linked-employee-auth`
+  const sessionPath = `${memberPath}/deviceSessions/session-1`
+
+  // Podczas aktywnej operacji zwykły klient nie może sam zmienić
+  // członkostwa ani odłączyć urządzenia pomiędzy partiami backendu.
+  await assertFails(setDoc(doc(owner.db, memberPath), {
+    independentBlockReason: 'security-review'
+  }, { merge: true }))
+  await assertFails(deleteDoc(doc(owner.db, sessionPath)))
+
+  // Zaufana interwencja przejmuje dokument: usuwa znacznik przygotowania,
+  // zapisuje nowszą blokadę i odłącza urządzenie. Odzyskiwanie ma
+  // cofnąć wyłącznie nadal oznaczone zmiany własnej operacji.
+  const preparedMember = (await readAdmin(memberPath)).data()
+  const {
+    accessResetPreparationOperationId,
+    accessResetPreviousStatus,
+    accessResetPreparedAt,
+    ...memberWithoutPreparationMarker
+  } = preparedMember
+  assert.equal(accessResetPreparationOperationId, preview.operationId)
+  assert.equal(accessResetPreviousStatus, 'active')
+  assert.ok(accessResetPreparedAt)
+  await seed([[memberPath, {
+    ...memberWithoutPreparationMarker,
+    status: 'blocked',
+    independentBlockReason: 'security-review'
+  }]])
+  await deleteAdmin(sessionPath)
+
+  const lockPath = `restaurants/${restaurantId}/backupControl/restore`
+  const lock = (await readAdmin(lockPath)).data()
+  await seed([[lockPath, {
+    ...lock,
+    expiresAt: Timestamp.fromMillis(Date.now() - 60_000)
+  }]])
+  const recovered = await createDirectBackend().handlers
+    .recoverRestaurantBackup(request({ operationId: preview.operationId }))
+
+  assert.equal(recovered.status, 'rolled_back')
+  assert.equal(recovered.employeeAccessResetStarted, false)
+  const recoveredMember = (await readAdmin(memberPath)).data()
+  assert.equal(recoveredMember.status, 'blocked')
+  assert.equal(recoveredMember.independentBlockReason, 'security-review')
+  assert.equal(
+    Object.hasOwn(recoveredMember, 'accessResetPreparationOperationId'),
+    false
+  )
+  assert.equal((await readAdmin(sessionPath)).exists(), false)
+})
+
+test('operacja po braku indeksu resetu dostępu pozostaje możliwa do odzyskania', async () => {
+  const owner = await createVerifiedClient({ suffix: 'missing-index-owner' })
+  await seedCompleteApplication(owner.user.uid)
+  const failingBackend = createDirectBackend({
+    // Pierwszy błąd zatrzymuje restore, drugi jego automatyczne cofanie.
+    failAccessResetCollectionQueries: 2
+  })
+  const request = data => createDirectRequest({
+    uid: owner.user.uid,
+    data: { restaurantId, ...data }
+  })
+  const backup = selectBackupModules(
+    (await failingBackend.handlers.createRestaurantBackup(request({}))).backup,
+    ['employees']
+  )
+  const preview = await failingBackend.handlers.previewRestaurantBackup(
+    request({ backup })
+  )
+
+  await assert.rejects(
+    failingBackend.handlers.restoreRestaurantBackup(request({
+      backup,
+      operationId: preview.operationId,
+      confirmDeletions: false
+    })),
+    error => error?.code === 'internal' && error?.details?.rolledBack === false
+  )
+
+  const operationPath =
+    `restaurants/${restaurantId}/backupOperations/${preview.operationId}`
+  const lockPath = `restaurants/${restaurantId}/backupControl/restore`
+  const failedOperation = (await readAdmin(operationPath)).data()
+  assert.equal(failedOperation.status, 'rollback_failed')
+  assert.equal(String(failedOperation.failureCode), '9')
+  assert.equal(String(failedOperation.rollbackFailureCode), '9')
+  assert.equal(failedOperation.employeeAccessResetStarted, true)
+  assert.equal(failedOperation.employeeAccessResetProgress, 0)
+  assert.equal((await readAdmin(lockPath)).data().status, 'rollback_failed')
+
+  // Po udostępnieniu brakującego indeksu nowa rewizja backendu może
+  // przejąć i dokończyć tę samą, istniejącą operację.
+  const recovered = await createDirectBackend().handlers
+    .recoverRestaurantBackup(request({ operationId: preview.operationId }))
+  assert.equal(recovered.status, 'rolled_back')
+  assert.equal(recovered.employeeAccessResetStarted, true)
+  assert.equal((await readAdmin(lockPath)).exists(), false)
+  assert.equal((await readAdmin(
+    `restaurants/${restaurantId}/members/linked-employee-auth`
+  )).data().status, 'blocked')
+  assert.equal((await readAdmin(
+    `users/${restaurantId}/employees/employee-1`
+  )).data().aktywny, true)
+  assert.equal((await readAdmin(
+    `restaurants/${restaurantId}/members/linked-employee-auth/deviceSessions/session-1`
+  )).exists(), false)
+  assert.equal((await readAdmin(
+    `restaurants/${restaurantId}/members/linked-employee-auth/notificationSubscriptions/install-1`
+  )).exists(), false)
+})
+
+test('przerwanie w trakcie resetu jest wznawiane bez reaktywacji dostępu', async () => {
+  const owner = await createVerifiedClient({ suffix: 'during-reset-owner' })
+  await seedCompleteApplication(owner.user.uid)
+  await seed(Array.from({ length: 190 }, (_, index) => [
+    `identityInvitations/reset-invitation-${String(index).padStart(3, '0')}`,
+    {
+      restaurantId,
+      employeeId: 'employee-1',
+      status: 'active'
+    }
+  ]))
+  await seed([
+    ['restaurants/other-restaurant/members/other-employee', {
+      authUid: 'other-employee',
+      restaurantId: 'other-restaurant',
+      role: 'employee',
+      status: 'active',
+      employeeId: 'other-employee-id'
+    }],
+    ['restaurants/other-restaurant/members/other-employee/deviceSessions/other-session', {
+      authUid: 'other-employee',
+      restaurantId: 'other-restaurant',
+      status: 'active'
+    }],
+    ['identityInvitations/other-restaurant-invitation', {
+      restaurantId: 'other-restaurant',
+      employeeId: 'other-employee-id',
+      status: 'active'
+    }]
+  ])
+  const backend = createDirectBackend({
+    abruptDuringAccessResetAfterBatches: 1
+  })
+  const request = data => createDirectRequest({
+    uid: owner.user.uid,
+    data: { restaurantId, ...data }
+  })
+  const backup = selectBackupModules(
+    (await backend.handlers.createRestaurantBackup(request({}))).backup,
+    ['employees']
+  )
+  const preview = await backend.handlers.previewRestaurantBackup(
+    request({ backup })
+  )
+
+  await assert.rejects(
+    backend.handlers.restoreRestaurantBackup(request({
+      backup,
+      operationId: preview.operationId,
+      confirmDeletions: false
+    })),
+    error => error?.code === 'backup/simulated-abrupt-termination'
+  )
+  const operation = (await readAdmin(
+    `restaurants/${restaurantId}/backupOperations/${preview.operationId}`
+  )).data()
+  assert.equal(operation.employeeAccessResetStarted, true)
+  const remainingBeforeRecovery = await readAdminCollection(
+    'identityInvitations'
+  )
+  assert.ok(remainingBeforeRecovery.some(item => item.restaurantId === restaurantId))
+
+  const lockPath = `restaurants/${restaurantId}/backupControl/restore`
+  const lock = (await readAdmin(lockPath)).data()
+  await seed([[lockPath, {
+    ...lock,
+    expiresAt: Timestamp.fromMillis(Date.now() - 60_000)
+  }]])
+  const recovered = await createDirectBackend().handlers
+    .recoverRestaurantBackup(request({ operationId: preview.operationId }))
+  assert.equal(recovered.status, 'rolled_back')
+  assert.equal(recovered.employeeAccessResetStarted, true)
+  assert.equal((await readAdmin(
+    `restaurants/${restaurantId}/members/linked-employee-auth`
+  )).data().status, 'blocked')
+  assert.equal((await readAdmin(
+    `restaurants/${restaurantId}/members/linked-employee-auth/deviceSessions/session-1`
+  )).exists(), false)
+  assert.equal((await readAdmin(
+    `restaurants/${restaurantId}/members/${owner.user.uid}`
+  )).data().status, 'active')
+  assert.equal((await readAdmin(
+    'restaurants/other-restaurant/members/other-employee/deviceSessions/other-session'
+  )).exists(), true)
+  assert.equal((await readAdmin(
+    'identityInvitations/other-restaurant-invitation'
+  )).exists(), true)
+  const remainingAfterRecovery = await readAdminCollection(
+    'identityInvitations'
+  )
+  assert.equal(
+    remainingAfterRecovery.some(item => item.restaurantId === restaurantId),
+    false
+  )
+})
+
 test('nagłe zakończenie po zapisanej partii pozostawia blokadę i pozwala wznowić cofanie', async () => {
   const owner = await createVerifiedClient({ suffix: 'abrupt-owner' })
   await seedCompleteApplication(owner.user.uid)
@@ -1144,6 +2243,10 @@ test('nagłe zakończenie po zapisanej partii pozostawia blokadę i pozwala wzno
       aktywny: true,
       permissionProfileId: 'target-profile',
       pinHash: 'before-pin'
+    }],
+    [`users/${restaurantId}/permissionProfiles/target-profile`, {
+      nazwa: 'Profil przed importem',
+      uprawnienia: { can_view_schedule: true }
     }]
   ])
   const preview = await abruptBackend.handlers.previewRestaurantBackup(
@@ -1167,9 +2270,15 @@ test('nagłe zakończenie po zapisanej partii pozostawia blokadę i pozwala wzno
   assert.equal(
     (await readAdmin(
       `restaurants/${restaurantId}/backupOperations/${preview.operationId}`
-    )).data().status,
-    'applying'
+    )).data().employeeAccessResetStarted,
+    true
   )
+  assert.equal((await readAdmin(
+    `restaurants/${restaurantId}/members/linked-employee-auth`
+  )).data().status, 'blocked')
+  assert.equal((await readAdmin(
+    `restaurants/${restaurantId}/members/linked-employee-auth/deviceSessions/session-1`
+  )).exists(), false)
 
   const recoveryBackend = createDirectBackend()
   const activeBeforeExpiry = await recoveryBackend.handlers
@@ -1207,9 +2316,22 @@ test('nagłe zakończenie po zapisanej partii pozostawia blokadę i pozwala wzno
       id: 'employee-1',
       imie: 'Stan docelowy',
       nazwisko: 'Pracownik',
-      aktywny: true,
+      aktywny: false,
       permissionProfileId: 'concurrent-profile',
       pinHash: 'concurrent-pin'
+    }],
+    [`restaurants/${restaurantId}/members/linked-employee-auth`, {
+      authUid: 'linked-employee-auth',
+      restaurantId,
+      role: 'employee',
+      status: 'blocked',
+      employeeId: 'employee-1',
+      permissionProfileId: 'schedule-profile'
+    }],
+    [`restaurants/${restaurantId}/members/linked-employee-auth/deviceSessions/session-1`, {
+      status: 'disconnected',
+      employeeId: 'employee-1',
+      authUid: 'linked-employee-auth'
     }]
   ])
 
@@ -1231,8 +2353,18 @@ test('nagłe zakończenie po zapisanej partii pozostawia blokadę i pozwala wzno
     `users/${restaurantId}/employees/employee-1`
   )).data()
   assert.equal(employee.imie, 'Stan docelowy')
-  assert.equal(employee.permissionProfileId, 'concurrent-profile')
-  assert.equal(employee.pinHash, 'concurrent-pin')
+  // Migawka cofania zawierała wcześniejszy stan aktywności pracownika, więc
+  // sam profil wraca do aktywnego. Niezależne blokady dostępu pozostają jednak
+  // poza zakresem backupu i nie są cofane.
+  assert.equal(employee.aktywny, true)
+  assert.equal(employee.permissionProfileId, 'target-profile')
+  assert.equal(Object.hasOwn(employee, 'pinHash'), false)
+  assert.equal((await readAdmin(
+    `restaurants/${restaurantId}/members/linked-employee-auth`
+  )).data().status, 'blocked')
+  assert.equal((await readAdmin(
+    `restaurants/${restaurantId}/members/linked-employee-auth/deviceSessions/session-1`
+  )).exists(), false)
   const scheduleEmployee = (await readAdmin(
     `users/${restaurantId}/scheduleEmployees/employee-1`
   )).data()
@@ -1249,8 +2381,11 @@ test('nagłe zakończenie po zapisanej partii pozostawia blokadę i pozwala wzno
   const beforeEmployee = snapshots.find(item => item.moduleKey === 'employees')
   assert.equal(Object.hasOwn(beforeSettings.data, 'fcSettings'), false)
   assert.equal(Object.hasOwn(beforeSettings.data, 'dishCategories'), false)
-  assert.equal(Object.hasOwn(beforeEmployee.data, 'permissionProfileId'), false)
+  assert.equal(beforeEmployee.data.permissionProfileId, 'target-profile')
   assert.equal(Object.hasOwn(beforeEmployee.data, 'pinHash'), false)
+  assert.equal((await readAdmin(
+    `users/${restaurantId}/permissionProfiles/target-profile`
+  )).data().nazwa, 'Profil przed importem')
 })
 
 test('awaria rollbacku zachowuje blokadę, postęp i pozwala ponowić odzyskiwanie', async () => {
@@ -1269,6 +2404,7 @@ test('awaria rollbacku zachowuje blokadę, postęp i pozwala ponowić odzyskiwan
   )).backup
   const backup = selectBackupModules(completeBackup, [
     'zamawiarkaSettings',
+    'employees',
     'products'
   ])
   await seed([[`users/${restaurantId}/app/state`, {
@@ -1291,6 +2427,7 @@ test('awaria rollbacku zachowuje blokadę, postęp i pozwala ponowić odzyskiwan
     `restaurants/${restaurantId}/backupOperations/${preview.operationId}`
   )
   assert.equal(failedOperation.data().status, 'rollback_failed')
+  assert.equal(failedOperation.data().employeeAccessResetStarted, true)
   assert.ok(failedOperation.data().rollbackProgress > 0)
   assert.equal(
     (await readAdmin(
@@ -1314,6 +2451,12 @@ test('awaria rollbacku zachowuje blokadę, postęp i pozwala ponowić odzyskiwan
     (await readAdmin(`users/${restaurantId}/app/state`)).data().suppliers[0].name,
     'Przed importem'
   )
+  assert.equal((await readAdmin(
+    `restaurants/${restaurantId}/members/linked-employee-auth`
+  )).data().status, 'blocked')
+  assert.equal((await readAdmin(
+    `restaurants/${restaurantId}/members/linked-employee-auth/deviceSessions/session-1`
+  )).exists(), false)
 })
 
 test('wygasłe expiresAt nie pozwala nadpisać blokady nowym importem', async () => {

@@ -71,6 +71,12 @@ const BACKUP_RUNTIME_OPTIONS = Object.freeze({
   timeoutSeconds: 540,
   retry: false
 })
+const BACKUP_OPERATION_READ_RUNTIME_OPTIONS = Object.freeze({
+  ...BACKUP_RUNTIME_OPTIONS,
+  // Skrót z końcowym "@" jest rozwijany przez Firebase CLI do konta o tej
+  // samej nazwie w projekcie, do którego wykonywane jest wdrożenie.
+  serviceAccount: 'gm-backup-runtime@'
+})
 const BACKUP_CLEANUP_RUNTIME_OPTIONS = Object.freeze({
   region: REGION,
   minInstances: 0,
@@ -110,7 +116,7 @@ exports.recoverRestaurantBackup = onCall(
 )
 
 exports.getRestaurantBackupOperation = onCall(
-  BACKUP_RUNTIME_OPTIONS,
+  BACKUP_OPERATION_READ_RUNTIME_OPTIONS,
   backupHandlers.getRestaurantBackupOperation
 )
 
@@ -214,9 +220,14 @@ const isSubscriptionStillActive = async ({
     subscription.employeeId !== member.employeeId ||
     !subscription.sessionId
   ) return false
-  const session = await db.collection('restaurants').doc(restaurantId)
-    .collection('members').doc(member.authUid)
-    .collection('deviceSessions').doc(subscription.sessionId).get()
+  const [restoreLock, session] = await Promise.all([
+    db.collection('restaurants').doc(restaurantId)
+      .collection('backupControl').doc('restore').get(),
+    db.collection('restaurants').doc(restaurantId)
+      .collection('members').doc(member.authUid)
+      .collection('deviceSessions').doc(subscription.sessionId).get()
+  ])
+  if (restoreLock.data()?.employeeAccessResetInProgress === true) return false
   return session.exists &&
     session.data().status === 'active' &&
     session.data().deviceId === subscription.deviceId

@@ -59,8 +59,7 @@ import {
 } from '../utils/localPinAccess.js'
 import {
   cleanupDisconnectedDeviceSessions,
-  cleanupExpiredInvitations,
-  cleanupExpiredPairingCodes
+  cleanupExpiredInvitations
 } from '../services/temporaryDataCleanup.js'
 import { getCleanupFailureDetails } from '../utils/temporaryDataCleanup.js'
 import {
@@ -1229,13 +1228,14 @@ export const useAccountSessionStore = defineStore(
         }
       }
 
-      const employeeSnapshot = await getDoc(doc(
+      const employeeRef = doc(
         db,
         'users',
         restaurantId,
         'employees',
         employee.id
-      ))
+      )
+      const employeeSnapshot = await getDoc(employeeRef)
 
       if (
         !employeeSnapshot.exists() ||
@@ -1262,21 +1262,8 @@ export const useAccountSessionStore = defineStore(
         throw new Error('Brak konta pracownika dla nowego urządzenia.')
       }
 
-      const bundle = await createIdentityInvitationBundle({
-        restaurantId,
-        restaurantName: currentRestaurant.value?.name,
-        employeeId: employee.id,
-        permissionProfileId:
-          employeeSnapshot.data().permissionProfileId || null,
-        email: employeeEmail,
-        purpose,
-        targetAuthUid,
-        createdByAuthUid: user.uid,
-        createdAt,
-        expiresAt
-      })
-
       let targetMembershipRef = null
+      let targetMembership = null
       if (purpose === INVITATION_PURPOSES.DEVICE_ENROLLMENT) {
         targetMembershipRef = doc(
           db,
@@ -1286,10 +1273,11 @@ export const useAccountSessionStore = defineStore(
           String(targetAuthUid).trim()
         )
         const targetMembershipSnapshot = await getDoc(targetMembershipRef)
+        targetMembership = targetMembershipSnapshot.exists()
+          ? targetMembershipSnapshot.data()
+          : null
         assertDeviceEnrollmentTargetMembership({
-          membership: targetMembershipSnapshot.exists()
-            ? targetMembershipSnapshot.data()
-            : null,
+          membership: targetMembership,
           restaurantId,
           employeeId: employee.id,
           targetAuthUid,
@@ -1306,6 +1294,26 @@ export const useAccountSessionStore = defineStore(
           )
         }
       }
+
+      // Dokument pracownika jest źródłem przypisania profilu. Przywrócenie
+      // kopii odtwarza to przypisanie, ale celowo blokuje członkostwo i usuwa
+      // urządzenia. Nowe zaproszenie uzgadnia z nim stare członkostwo dopiero
+      // po świadomej decyzji operatora.
+      const permissionProfileId =
+        employeeSnapshot.data().permissionProfileId || null
+
+      const bundle = await createIdentityInvitationBundle({
+        restaurantId,
+        restaurantName: currentRestaurant.value?.name,
+        employeeId: employee.id,
+        permissionProfileId,
+        email: employeeEmail,
+        purpose,
+        targetAuthUid,
+        createdByAuthUid: user.uid,
+        createdAt,
+        expiresAt
+      })
 
       const privateRef = doc(db, 'identityInvitations', bundle.tokenHash)
       const publicRef = doc(db, 'activationInvitations', bundle.tokenHash)
@@ -1324,11 +1332,12 @@ export const useAccountSessionStore = defineStore(
       ))
 
       await runTransaction(db, async transaction => {
-        const [slotSnapshot, membershipSnapshot] = await Promise.all([
+        const [slotSnapshot, membershipSnapshot, currentEmployeeSnapshot] = await Promise.all([
           transaction.get(slotRef),
           targetMembershipRef
             ? transaction.get(targetMembershipRef)
-            : Promise.resolve(null)
+            : Promise.resolve(null),
+          transaction.get(employeeRef)
         ])
         const invitationRefs = new Map()
         existingInvitationsSnapshot.docs.forEach(snapshot => {
@@ -1422,7 +1431,22 @@ export const useAccountSessionStore = defineStore(
             reactivateMembership &&
             membershipSnapshot.data().status === 'blocked'
           ) {
-            transaction.update(targetMembershipRef, { status: 'active' })
+            if (!currentEmployeeSnapshot.exists()) {
+              throw new Error('Nie znaleziono danych pracownika.')
+            }
+            const currentEmployeeProfileId =
+              currentEmployeeSnapshot.data().permissionProfileId || null
+            if (
+              currentEmployeeProfileId !== permissionProfileId
+            ) {
+              throw new Error(
+                'Profil uprawnień pracownika zmienił się. Otwórz formularz ponownie.'
+              )
+            }
+            transaction.update(targetMembershipRef, {
+              status: 'active',
+              permissionProfileId: currentEmployeeProfileId
+            })
           }
         }
 
@@ -1688,13 +1712,12 @@ export const useAccountSessionStore = defineStore(
         !hasPermission('can_manage_employees')
       ) return null
 
-      const [invitations, pairingCodes, deviceSessions] = await Promise.all([
+      const [invitations, deviceSessions] = await Promise.all([
         cleanupExpiredInvitations({ db, restaurantId }),
-        cleanupExpiredPairingCodes({ db, restaurantId }),
         cleanupDisconnectedDeviceSessions({ db, restaurantId })
       ])
 
-      return { invitations, pairingCodes, deviceSessions }
+      return { invitations, deviceSessions }
     }
 
     const syncEmployeeMembershipProfile = async ({

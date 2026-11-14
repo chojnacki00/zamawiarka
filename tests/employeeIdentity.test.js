@@ -266,32 +266,19 @@ test('uprzywilejowane operacje pracownika wymagają konta Firebase i kontekstu',
   }), true)
 })
 
-test('legacy PIN zachowuje odczyt, ale nie daje uprawnień do zapisów', () => {
+test('uprawnienia pracownika działają wyłącznie w sesji konta Firebase', () => {
   assert.equal(canUseEmployeePermissionInSession({
-    permissionKey: 'can_view_schedule',
-    permissionEnabled: true,
-    sessionMode: 'legacy_pin'
-  }), true)
-  assert.equal(canUseEmployeePermissionInSession({
-    permissionKey: 'can_manage_schedule',
     permissionEnabled: true,
     sessionMode: 'legacy_pin'
   }), false)
   assert.equal(canUseEmployeePermissionInSession({
-    permissionKey: 'can_edit_products',
-    permissionEnabled: true,
-    sessionMode: 'legacy_pin'
-  }), false)
-  assert.equal(canUseEmployeePermissionInSession({
-    permissionKey: 'can_future_privileged_action',
-    permissionEnabled: true,
-    sessionMode: 'legacy_pin'
-  }), false)
-  assert.equal(canUseEmployeePermissionInSession({
-    permissionKey: 'can_manage_schedule',
     permissionEnabled: true,
     sessionMode: 'firebase_account'
   }), true)
+  assert.equal(canUseEmployeePermissionInSession({
+    permissionEnabled: false,
+    sessionMode: 'firebase_account'
+  }), false)
 })
 
 test('reguły wiążą akceptację zaproszenia z kontem i atomowym członkostwem', () => {

@@ -15,7 +15,7 @@ import {
 const routes = [
   { path: '/', name: 'Home', component: { template: '<div />' } },
   { path: '/login', name: 'Login', component: { template: '<div />' } },
-  { path: '/logowanie', name: 'LogowaniePIN', component: { template: '<div />' } },
+  { path: '/logowanie', redirect: '/login' },
   { path: '/pin', name: 'BlokadaPIN', component: { template: '<div />' } },
   { path: '/konto', name: 'Konto', component: { template: '<div />' } },
   { path: '/aktywacja', name: 'Aktywacja', component: { template: '<div />' } }
@@ -23,7 +23,6 @@ const routes = [
 
 const createTestRouter = ({
   hasFirebaseSession = true,
-  hasLegacyPinSession = false,
   isPinLocked = false,
   requiresAccountAction = isPinLocked
 } = {}) => {
@@ -55,8 +54,7 @@ const createTestRouter = ({
 
     return resolveRouteAuthenticationRedirect({
       route: to,
-      hasFirebaseSession,
-      hasLegacyPinSession
+      hasFirebaseSession
     }) || true
   })
 
@@ -143,17 +141,16 @@ test('właściciel bez lokalnego PIN-u pozostaje na ekranie głównym', async ()
   assert.equal(context.router.currentRoute.value.path, '/')
 })
 
-test('sesja legacy zachowuje osobne logowanie /logowanie', async () => {
+test('stary adres /logowanie prowadzi do aktualnego logowania Firebase', async () => {
   const context = createTestRouter({
     hasFirebaseSession: false,
-    hasLegacyPinSession: true,
     isPinLocked: false,
     requiresAccountAction: false
   })
 
   await context.router.push('/logowanie')
 
-  assert.equal(context.router.currentRoute.value.path, '/logowanie')
+  assert.equal(context.router.currentRoute.value.path, '/login')
 })
 
 test('publiczna aktywacja zachowuje token bez sesji', async () => {

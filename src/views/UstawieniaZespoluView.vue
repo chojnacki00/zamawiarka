@@ -119,9 +119,16 @@
               <strong>Dostęp pracownika</strong>
               <p v-if="!canUseAccountAccess" class="field-note">Zarządzanie dostępem wymaga zalogowanego konta z uprawnieniem do zespołu. Starsza sesja PIN nie może tworzyć zaproszeń.</p>
               <template v-else>
-                <button class="invite-button" type="button" :disabled="isAccountActionPending || !form.aktywny" @click="inviteEmployee">{{ isAccountActionPending ? 'Zapisywanie…' : 'Dodaj urządzenie' }}</button>
-                <small v-if="form.aktywny">Nowe zaproszenie unieważni poprzedni niewykorzystany link. Dodane urządzenia pozostaną bez zmian.</small>
-                <small v-else>Włącz „Konto aktywne”, aby dodać urządzenie.</small>
+                <p v-if="isAccountAccessLoading" class="field-note">Sprawdzanie dostępu…</p>
+                <template v-else-if="isEmployeeAccessBlocked">
+                  <button class="restore-access-button" type="button" :disabled="isAccountActionPending || !form.aktywny" @click="requestRestoreEmployeeAccess">Przywróć dostęp</button>
+                  <small>Przywrócenie dostępu utworzy nowe zaproszenie. Poprzednie urządzenia, sesje i zaproszenia pozostaną unieważnione.</small>
+                </template>
+                <template v-else>
+                  <button class="invite-button" type="button" :disabled="isAccountActionPending || !form.aktywny" @click="inviteEmployee">{{ isAccountActionPending ? 'Zapisywanie…' : 'Dodaj urządzenie' }}</button>
+                  <small v-if="form.aktywny">Nowe zaproszenie unieważni poprzedni niewykorzystany link. Dodane urządzenia pozostaną bez zmian.</small>
+                  <small v-else>Włącz „Konto aktywne”, aby dodać urządzenie.</small>
+                </template>
                 <section v-if="accountAccess?.accessType === 'membership'" class="devices-section">
                   <button class="devices-toggle" type="button" :aria-expanded="isDevicesOpen" @click="isDevicesOpen = !isDevicesOpen">
                     <span>Urządzenia ({{ employeeDevices.length }})</span>
@@ -178,6 +185,17 @@
         </div>
       </div>
     </div>
+    <div v-if="isAccountRestoreConfirmationOpen" class="app-dialog-overlay" @click.self="closeAccountRestoreConfirmation">
+      <div class="app-dialog-card dialog-card" role="dialog" aria-modal="true" aria-labelledby="restore-account-title">
+        <div id="restore-account-title" class="app-dialog-title">Czy przywrócić dostęp pracownika?</div>
+        <p>Utworzymy nowe zaproszenie do istniejącego konta. Poprzednie urządzenia, sesje i zaproszenia nie zostaną przywrócone.</p>
+        <p v-if="accountRestoreError" class="form-error" role="alert">{{ accountRestoreError }}</p>
+        <div class="form-actions">
+          <button class="cancel-button" type="button" :disabled="isAccountActionPending" @click="closeAccountRestoreConfirmation">Anuluj</button>
+          <button class="save-button" type="button" :disabled="isAccountActionPending" @click="restoreEmployeeAccess">{{ isAccountActionPending ? 'Przywracanie…' : 'Przywróć dostęp' }}</button>
+        </div>
+      </div>
+    </div>
     <div v-if="deviceToRemove" class="app-dialog-overlay" @click.self="closeRemoveDeviceConfirmation">
       <div class="app-dialog-card dialog-card" role="dialog" aria-modal="true" aria-labelledby="remove-device-title">
         <div id="remove-device-title" class="app-dialog-title">Czy usunąć urządzenie „{{ deviceToRemove.name }}”?</div>
@@ -208,8 +226,6 @@
 <script setup>
 import { computed, nextTick, onMounted, onUnmounted, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { doc, serverTimestamp, setDoc } from 'firebase/firestore'
-import { db } from '../firebase.js'
 import { useAccountSessionStore } from '../stores/accountSessionStore.js'
 import { useEmployeeAuthStore } from '../stores/employeeAuthStore.js'
 import { useAuthorizationStore } from '../stores/authorizationStore.js'
@@ -218,7 +234,6 @@ import { useEmployeesStore } from '../stores/employeesStore.js'
 import { usePermissionProfilesStore } from '../stores/permissionProfilesStore.js'
 import { useScheduleEmploymentProfilesStore } from '../stores/scheduleEmploymentProfilesStore.js'
 import { useSchedulePositionsStore } from '../stores/schedulePositionsStore.js'
-import { cleanupExpiredPairingCodes } from '../services/temporaryDataCleanup.js'
 import { getCleanupFailureDetails } from '../utils/temporaryDataCleanup.js'
 import { buildEmployeeDeviceSummary } from '../utils/accountAccessUx.js'
 import { buildIdentityInvitationPresentation } from '../utils/identityInvitationPresentation.js'
@@ -261,7 +276,6 @@ const searchQuery = ref('')
 const isPositionPickerOpen = ref(false)
 const positionPickerSelection = ref([])
 const employeeToDelete = ref(null)
-const pairingCode = ref('')
 const formError = ref('')
 const originalPermissionProfileId = ref(null)
 const closedSections = () => ({ basic: false, employment: false, groups: false, positions: false, permissions: false })
@@ -271,8 +285,11 @@ const assignmentRateInputs = ref({})
 const accountAccess = ref(null)
 const identityInvitation = ref(null)
 const accountAccessMessage = ref('')
+const accountRestoreError = ref('')
+const isAccountAccessLoading = ref(false)
 const isAccountActionPending = ref(false)
 const isAccountDisableConfirmationOpen = ref(false)
+const isAccountRestoreConfirmationOpen = ref(false)
 const isDevicesOpen = ref(false)
 const employeeDevices = ref([])
 const deviceToRemove = ref(null)
@@ -286,7 +303,6 @@ const createEmptyForm = () => ({
   nazwisko: '',
   telefon: '',
   email: '',
-  pin: '',
   aktywny: true,
   employmentProfileId: null,
   employmentPercentage: 100,
@@ -362,6 +378,10 @@ const isHourlyCompensation = computed(() => (
 const canUseAccountAccess = computed(() => Boolean(
   accountSessionStore.authUser &&
   accountSessionStore.currentRestaurantId
+))
+const isEmployeeAccessBlocked = computed(() => (
+  accountAccess.value?.accessType === 'membership' &&
+  accountAccess.value?.status === 'blocked'
 ))
 const formatSettlementPeriodUnit = period => {
   const amount = Number(period?.amount) || 1
@@ -564,13 +584,15 @@ const openForm = (employee = null) => {
     : createEmptyForm()
   assignmentRateInputs.value = {}
   syncAssignmentRateInputs()
-  if (!employee) generateRandomPin()
   openSections.value = closedSections()
   formError.value = ''
   accountAccess.value = null
+  isAccountAccessLoading.value = false
   employeeDevices.value = []
   isDevicesOpen.value = false
   isAccountDisableConfirmationOpen.value = false
+  isAccountRestoreConfirmationOpen.value = false
+  accountRestoreError.value = ''
   deviceToRemove.value = null
   identityInvitation.value = null
   accountAccessMessage.value = ''
@@ -590,9 +612,12 @@ const cancelForm = () => {
   originalPermissionProfileId.value = null
   formError.value = ''
   accountAccess.value = null
+  isAccountAccessLoading.value = false
   employeeDevices.value = []
   isDevicesOpen.value = false
   isAccountDisableConfirmationOpen.value = false
+  isAccountRestoreConfirmationOpen.value = false
+  accountRestoreError.value = ''
   deviceToRemove.value = null
   identityInvitation.value = null
   accountAccessMessage.value = ''
@@ -600,7 +625,6 @@ const cancelForm = () => {
     if (scrollAreaRef.value) scrollAreaRef.value.scrollTop = 0
   })
 }
-const generateRandomPin = () => { form.value.pin = String(Math.floor(1000 + Math.random() * 9000)) }
 const openPositionPicker = () => {
   positionPickerSelection.value = form.value.positionAssignments.map(assignment => assignment.positionId)
   isPositionPickerOpen.value = true
@@ -668,7 +692,7 @@ const blurFinancialInputOnWheel = event => {
 
 const validateForm = () => {
   form.value.positionAssignments.forEach(commitAssignmentRate)
-  if (!form.value.imie.trim() || !form.value.nazwisko.trim() || form.value.pin.trim().length !== 4) { openOnlySection('basic'); return 'Uzupełnij imię, nazwisko i czterocyfrowy PIN.' }
+  if (!form.value.imie.trim() || !form.value.nazwisko.trim()) { openOnlySection('basic'); return 'Uzupełnij imię i nazwisko.' }
   if (form.value.positionAssignments.length > SCHEDULE_EMPLOYEE_LIST_LIMIT) {
     openOnlySection('positions')
     return `Pracownik może mieć najwyżej ${SCHEDULE_EMPLOYEE_LIST_LIMIT} przypisanych stanowisk.`
@@ -758,6 +782,7 @@ const loadEmployeeAccountAccess = async employeeId => {
   if (!employeeId) return
 
   stopEmployeeDevicesSubscription()
+  isAccountAccessLoading.value = true
   try {
     const access = await accountSessionStore.getEmployeeAccountAccess(employeeId)
     if (!isFormOpen.value || editingEmployeeId.value !== employeeId) return
@@ -787,6 +812,10 @@ const loadEmployeeAccountAccess = async employeeId => {
     accountAccessMessage.value =
       'Nie udało się sprawdzić dostępu do konta.'
     employeeDevices.value = []
+  } finally {
+    if (isFormOpen.value && editingEmployeeId.value === employeeId) {
+      isAccountAccessLoading.value = false
+    }
   }
 }
 
@@ -898,6 +927,50 @@ const closeAccountDisableConfirmation = () => {
   isAccountDisableConfirmationOpen.value = false
 }
 
+const requestRestoreEmployeeAccess = () => {
+  if (isAccountActionPending.value || !isEmployeeAccessBlocked.value) return
+  accountRestoreError.value = ''
+  isAccountRestoreConfirmationOpen.value = true
+}
+
+const closeAccountRestoreConfirmation = () => {
+  if (isAccountActionPending.value) return
+  isAccountRestoreConfirmationOpen.value = false
+  accountRestoreError.value = ''
+}
+
+const restoreEmployeeAccess = async () => {
+  if (
+    !editingEmployeeId.value ||
+    !isEmployeeAccessBlocked.value ||
+    isAccountActionPending.value
+  ) return
+
+  isAccountActionPending.value = true
+  accountAccessMessage.value = ''
+  accountRestoreError.value = ''
+  try {
+    const invitation = await accountSessionStore.createEmployeeAccessInvitation({
+      employee: { id: editingEmployeeId.value },
+      restoreBlocked: true
+    })
+    isAccountRestoreConfirmationOpen.value = false
+    accountRestoreError.value = ''
+    await showIdentityInvitation(invitation)
+    await loadEmployeeAccountAccess(editingEmployeeId.value)
+    accountAccessMessage.value =
+      'Dostęp przywrócono. Przekaż pracownikowi nowe zaproszenie.'
+    showActionFeedback('Dostęp przywrócono i utworzono nowe zaproszenie.')
+  } catch (error) {
+    accountRestoreError.value = getAccountActionError(
+      error,
+      'Nie udało się przywrócić dostępu i utworzyć zaproszenia.'
+    )
+  } finally {
+    isAccountActionPending.value = false
+  }
+}
+
 const updateEmployeeAccountActive = async active => {
   if (!editingEmployeeId.value || isAccountActionPending.value) return
   isAccountActionPending.value = true
@@ -986,45 +1059,6 @@ const executeDelete = async () => {
   }
 }
 
-// Kod starszego parowania pozostaje na czas zgodności z używaną wersją
-// produkcyjną, ale nie jest już udostępniany w nowym formularzu pracownika.
-const generatePairingCode = async () => {
-  if (!editingEmployeeId.value) return
-  let restaurantId
-  try {
-    restaurantId = authorizationStore.requireRestaurantId()
-  } catch (error) {
-    alert(error.message)
-    return
-  }
-  try {
-    const cleanupResult = await cleanupExpiredPairingCodes({
-      db,
-      restaurantId
-    })
-    if (!cleanupResult.completed) {
-      console.warn('Nie udało się wyczyścić wygasłych kodów parowania.')
-      if (import.meta.env.DEV) {
-        console.warn(
-          'Szczegóły czyszczenia kodów parowania:',
-          getCleanupFailureDetails({ pairingCodes: cleanupResult })
-        )
-      }
-    }
-    const code = String(Math.floor(100000 + Math.random() * 900000))
-    await setDoc(doc(db, 'pairing_codes', code), {
-      companyUid: restaurantId,
-      employeeId: editingEmployeeId.value,
-      employeeName: form.value.imie,
-      createdAt: serverTimestamp(),
-      expiresAt: new Date(Date.now() + 3 * 60 * 1000)
-    })
-    pairingCode.value = code
-  } catch (error) {
-    alert('Nie udało się utworzyć kodu parowania.')
-  }
-}
-
 </script>
 
 <style scoped>
@@ -1049,11 +1083,12 @@ const generatePairingCode = async () => {
 .account-access-status.active { color: #047857; background: #d1fae5; }
 .account-access-status.pending { color: #92400e; background: #fef3c7; }
 .account-access-status.blocked { color: #b91c1c; background: #fee2e2; }
-.invite-button, .block-access-button { min-height: 44px; padding: 10px 13px; border-radius: 10px; font-weight: 750; cursor: pointer; touch-action: manipulation; transition: transform .08s ease, filter .08s ease, box-shadow .08s ease; }
+.invite-button, .restore-access-button, .block-access-button { min-height: 44px; padding: 10px 13px; border-radius: 10px; font-weight: 750; cursor: pointer; touch-action: manipulation; transition: transform .08s ease, filter .08s ease, box-shadow .08s ease; }
 .invite-button { border: 1px solid #bae6fd; background: #e0f2fe; color: #0369a1; }
+.restore-access-button { border: 1px solid #86efac; background: #dcfce7; color: #166534; }
 .block-access-button { border: 1px solid #fecaca; background: #fef2f2; color: #b91c1c; }
-.invite-button:active:not(:disabled), .block-access-button:active:not(:disabled) { transform: scale(.97); filter: brightness(.94); box-shadow: inset 0 0 0 1px rgba(15, 23, 42, .12); }
-.invite-button:disabled, .block-access-button:disabled { opacity: .55; }
+.invite-button:active:not(:disabled), .restore-access-button:active:not(:disabled), .block-access-button:active:not(:disabled) { transform: scale(.97); filter: brightness(.94); box-shadow: inset 0 0 0 1px rgba(15, 23, 42, .12); }
+.invite-button:disabled, .restore-access-button:disabled, .block-access-button:disabled { opacity: .55; }
 .account-access-message { margin: 0; color: #475569; font-size: 13px; line-height: 1.45; }
 .access-actions { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
 .devices-section { overflow: hidden; border: 1px solid #e2e8f0; border-radius: 11px; background: #fff; }

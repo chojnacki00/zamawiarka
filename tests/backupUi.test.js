@@ -33,6 +33,13 @@ test('panel pokazuje podgląd zmian, konflikty i jawne potwierdzenie usunięć',
   assert.match(source, /<details class="backup-change-details"/)
   assert.doesNotMatch(source, /<details class="backup-change-details"[^>]*open/u)
   assert.match(source, /Przed przywróceniem pobierzemy kopię obecnych danych/)
+  assert.match(source, /Konta Firebase Authentication i[\s\S]*hasła pozostaną bez zmian/)
+  assert.match(source, /v-model="employeeAccessResetConfirmed"/)
+  assert.match(source, /requiresEmployeeAccessReset/)
+  assert.match(source, /Kopia przywraca dane pracowników, profile uprawnień i ich przypisania/)
+  assert.match(source, /Dostęp pracowników zostaje unieważniony/)
+  assert.match(source, /Po sprawdzeniu ich uprawnień[\s\S]*wyślij nowe zaproszenia/)
+  assert.match(source, /Po sprawdzeniu odtworzonych uprawnień wyślij pracownikom nowe zaproszenia/)
   assert.match(source, /formatRecordIdentifiers/)
   assert.match(source, /v-model="deletionsConfirmed"/)
   assert.match(source, /OwnerReauthenticationDialog/)
@@ -49,6 +56,18 @@ test('panel pokazuje podgląd zmian, konflikty i jawne potwierdzenie usunięć',
   assert.match(source, /Blokada zapisów pozostała aktywna/)
   assert.match(source, /trackedOperationId && !recoveryRequired/)
   assert.match(source, /trackedOperationId && recoveryRequired/)
+})
+
+test('panel wyjaśnia zakres kopii przed utworzeniem pliku i przywracaniem', async () => {
+  const source = await readSource('src/components/BackupManager.vue')
+
+  assert.match(source, /Kopia obejmuje dane Zamawiarki, rejestr zamówień oraz dane Grafiku/)
+  assert.match(source, /pracowników, profile uprawnień i ich przypisania/)
+  assert.match(source, /Nie obejmuje[\s\S]*koszyka, Rentowności menu,[\s\S]*kont logowania, PIN-ów/)
+  assert.doesNotMatch(source, /profile uprawnień[\s\S]*wyłącznie informacyjnie/iu)
+  assert.match(source, /Przywrócenie odtworzy pokazane dane Zamawiarki i Grafiku/)
+  assert.match(source, /dotychczasowe członkostwa, urządzenia, sesje,[\s\S]*zaproszenia/)
+  assert.match(source, /możliwość[\s\S]*otrzymywania push zostaną unieważnione/)
 })
 
 test('nagłówek kopii centruje ikonę razem z tekstem i pozostawia strzałkę z boku', async () => {

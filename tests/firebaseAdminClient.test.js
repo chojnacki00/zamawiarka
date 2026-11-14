@@ -9,6 +9,7 @@ test('lokalny skrypt ładuje modularny firebase-admin i inicjalizuje Firestore',
   const sdk = loadFirebaseAdminSdk()
   assert.equal(typeof sdk.initializeApp, 'function')
   assert.equal(typeof sdk.getFirestore, 'function')
+  assert.equal(typeof sdk.FieldValue?.delete, 'function')
   assert.equal(typeof sdk.Timestamp?.now, 'function')
 
   const client = initializeFirebaseAdminFirestore({
@@ -19,6 +20,7 @@ test('lokalny skrypt ładuje modularny firebase-admin i inicjalizuje Firestore',
     assert.equal(client.app.options.projectId, 'demo-gastromanager')
     assert.equal(typeof client.db.collection, 'function')
     assert.equal(typeof client.Timestamp.now, 'function')
+    assert.equal(typeof client.FieldValue.delete, 'function')
     assert.equal(
       client.db.collection('users').doc('restaurant-a').path,
       'users/restaurant-a'

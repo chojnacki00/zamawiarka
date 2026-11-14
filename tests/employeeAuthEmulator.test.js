@@ -1864,18 +1864,6 @@ test('fizyczne usunięcie pracownika zachowuje historię i inne restauracje', as
       date: '2026-09-01',
       availability: 'all_day'
     }],
-    ['pairing_codes/delete-current', {
-      companyUid: restaurantId,
-      employeeId
-    }],
-    ['pairing_codes/delete-legacy', {
-      companyUid: restaurantId,
-      empId: employeeId
-    }],
-    ['pairing_codes/keep-other', {
-      companyUid: otherRestaurantId,
-      employeeId: 'employee-other'
-    }],
     [`identityInvitations/${tokenHash}`, {
       id: tokenHash,
       tokenHash,
@@ -2014,7 +2002,6 @@ test('fizyczne usunięcie pracownika zachowuje historię i inne restauracje', as
   assert.equal(result.removedDevices, 1)
   assert.equal(result.removedInvitations, 1)
   assert.equal(result.currentData.availability, 1)
-  assert.equal(result.currentData.pairingCodes, 2)
 
   const removedPaths = [
     `users/${restaurantId}/employees/${employeeId}`,
@@ -2023,9 +2010,7 @@ test('fizyczne usunięcie pracownika zachowuje historię i inne restauracje', as
     `identityInvitations/${tokenHash}`,
     `activationInvitations/${tokenHash}`,
     `restaurants/${restaurantId}/identityInvitationSlots/${slotId}`,
-    `users/${restaurantId}/grafik_dyspozycyjnosc/${employeeId}_2026-09-01`,
-    'pairing_codes/delete-current',
-    'pairing_codes/delete-legacy'
+    `users/${restaurantId}/grafik_dyspozycyjnosc/${employeeId}_2026-09-01`
   ]
   const removedSnapshots = await readAsAdmin(removedPaths)
   removedSnapshots.forEach(snapshot => assert.equal(snapshot.exists(), false))
@@ -2034,12 +2019,11 @@ test('fizyczne usunięcie pracownika zachowuje historię i inne restauracje', as
     `accounts/${employee.user.uid}`,
     `restaurants/${otherRestaurantId}/members/${employee.user.uid}`,
     `users/${otherRestaurantId}/employees/employee-other`,
-    'pairing_codes/keep-other',
     ...schedulePaths
   ])
   preservedSnapshots.forEach(snapshot => assert.equal(snapshot.exists(), true))
   const scheduleDataAfterRemoval = preservedSnapshots
-    .slice(4)
+    .slice(3)
     .map(snapshot => snapshot.data())
   assert.deepEqual(scheduleDataAfterRemoval, scheduleDataBeforeRemoval)
 

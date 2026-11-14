@@ -261,7 +261,6 @@ export const normalizeEmployeeData = (
     nazwisko: normalizeText(employee?.nazwisko),
     telefon: normalizeText(employee?.telefon),
     email: normalizeText(employee?.email),
-    pin: normalizeText(employee?.pin),
     aktywny: employee?.aktywny !== false,
     archived: employee?.archived === true,
     archivedAt: employee?.archivedAt || null,

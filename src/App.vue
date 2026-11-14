@@ -981,7 +981,6 @@ import { useAccountSessionStore } from './stores/accountSessionStore.js'
 import { useAuthorizationStore } from './stores/authorizationStore.js'
 import {
   createLocalPinRedirector,
-  hasStoredLegacyPinSession,
   isPublicAuthFlowRoute,
   LOCAL_PIN_LOCK_PATH,
   resolveAppAuthenticationRedirect,
@@ -1257,30 +1256,6 @@ const handleLogout = async () => {
     if (result.locked) return
   }
 
-  // === SCENARIUSZ 1: WYLOGOWUJE SIĘ PRACOWNIK ===
-  const employeeAuthStore = useEmployeeAuthStore()
-  if (
-    !auth.currentUser &&
-    (employeeAuthStore.currentEmployee || localStorage.getItem('gm_emp_id'))
-  ) {
-    
-    // 1. Zdejmujemy dostęp w sklepie
-    employeeAuthStore.logout() 
-    
-    // 2. TWARDY RESET - Niszczymy wszystkie pobrane dane!
-    stopCompanyDataListeners()
-    resetCompanyDataState() 
-
-    // 3. Wymuszamy ukrycie interfejsu (żeby Vue zniszczyło komponenty)
-    if (!auth.currentUser) {
-      isLoggedIn.value = false 
-    }
-    
-    // 4. Nadpisujemy historię, żeby przycisk Wstecz nie miał do czego wracać
-    router.replace('/logowanie')  
-    return // PRZERYWAMY
-  }
-
   // Właściciel nie ma obecnie lokalnego PIN-u. Zachowujemy dla niego oraz dla
   // niekompletnej sesji pracownika dotychczasowe pełne wylogowanie Firebase.
   // 1. ZABICIE WSZYSTKICH NASŁUCHÓW ZANIM STRACIMY UPRAWNIENIA!
@@ -1403,8 +1378,7 @@ watch(() => employeeAuthStore.currentEmployee, (newEmployee, oldEmployee) => {
     inactivityLockController.stop({ reason: 'employee-session-ended' })
   }
 
-  // Firebase PIN korzysta z centralnego czyszczenia zarejestrowanego poniżej.
-  // Ten watcher zachowuje oddzielną obsługę sesji legacy oraz odebrania dostępu.
+  // Odebranie bieżącego kontekstu konta czyści dane dostępne dla pracownika.
   if (oldEmployee && !newEmployee) {
     if (auth.currentUser && accountSessionStore.isPinLocked) {
       return
@@ -1423,7 +1397,7 @@ watch(() => employeeAuthStore.currentEmployee, (newEmployee, oldEmployee) => {
       ? resolveAccountActionPath({
           isPinLocked: accountSessionStore.isPinLocked
         })
-      : '/logowanie'
+      : '/login'
     if (router.currentRoute.value.path !== targetPath) {
       router.replace(targetPath)
     }
@@ -2235,8 +2209,7 @@ if (backupData.collections) {
       const authenticationRedirect = resolveAppAuthenticationRedirect({
         route,
         isAppReady: isAppReady.value,
-        hasFirebaseSession: Boolean(auth.currentUser),
-        hasLegacyPinSession: Boolean(employeeAuthStore.currentEmployee)
+        hasFirebaseSession: Boolean(auth.currentUser)
       })
 
       if (authenticationRedirect) {
@@ -5739,52 +5712,6 @@ const generatePdfFromRegister = async (order) => {
 let unsubscribeAuth = null
 
 
-// === OBSERWATOR LOGOWANIA PRACOWNIKA (Pobiera dane wg uprawnień) ===
-let activatedLegacyRestaurantId = null
-
-const activateLegacyPinRestaurant = async newEmployee => {
-  if (
-    !newEmployee ||
-    employeeAuthStore.sessionMode !== 'legacy_pin' ||
-    auth.currentUser ||
-    authStore.currentUser ||
-    authStore.user
-  ) {
-    activatedLegacyRestaurantId = null
-    return
-  }
-
-  const companyUid = employeeAuthStore.requireRestaurantId()
-  if (
-    activatedLegacyRestaurantId === companyUid &&
-    restaurantDataStatus.value === RESTAURANT_DATA_STATUS.READY &&
-    isRestaurantContextCurrent(companyUid, loadedRestaurantDataId.value)
-  ) return
-
-  activatedLegacyRestaurantId = companyUid
-  isLoggedIn.value = true
-
-  await loadSelectedRestaurantData()
-  if (typeof subscribeUserState === 'function') subscribeUserState(companyUid)
-
-  const uprawnienia = newEmployee.uprawnienia || {}
-  if (uprawnienia.can_view_zamawiarka || uprawnienia.can_edit_products) {
-    if (typeof subscribeTowary === 'function') subscribeTowary(companyUid)
-    if (typeof subscribeCartItems === 'function') subscribeCartItems(companyUid)
-    if (typeof subscribeOrders === 'function') subscribeOrders(companyUid)
-  }
-
-  if (uprawnienia.can_view_foodcost || uprawnienia.can_edit_menu) {
-    if (typeof subscribeMenuItems === 'function') subscribeMenuItems(companyUid)
-  }
-}
-
-watch(() => employeeAuthStore.currentEmployee, async newEmployee => {
-  await activateLegacyPinRestaurant(newEmployee)
-})
-// ==============================================================================
-
-
 const stopCompanyDataListeners = () => {
   restaurantDataLoadRevision += 1
   restaurantDataStatus.value = RESTAURANT_DATA_STATUS.IDLE
@@ -5803,7 +5730,6 @@ const stopCompanyDataListeners = () => {
 
 const unregisterApplicationLockCleanup =
   accountSessionStore.registerApplicationLockCleanup(() => {
-    activatedLegacyRestaurantId = null
     activatedRestaurantId = null
     activatedBusinessDataAccess = false
     stopCompanyDataListeners()
@@ -6011,36 +5937,18 @@ onMounted(() => {
       
       resetCompanyDataState()
 
-      // === NOWA WSPÓŁPRACA STRAŻNIKÓW (WOLNOŚĆ DLA PRACOWNIKA) ===
       const currentPath = window.location.pathname
-      
-      // Odtwarzamy stare logowanie PIN wyłącznie wtedy, gdy istnieje kompletna
-      // zapisana sesja pracownika. Świeża przeglądarka pozostaje w Firebase Auth.
-      if (
-        hasStoredLegacyPinSession(localStorage) &&
-        !employeeAuthStore.isInitialized
-      ) {
-        await employeeAuthStore.initSession()
-      }
 
-      // 2. Sprawdzamy czy mamy zalogowanego PRACOWNIKA
-      if (employeeAuthStore.currentEmployee) {
-        await activateLegacyPinRestaurant(employeeAuthStore.currentEmployee)
-      } 
-      else {
-        const authenticationRedirect = resolveRouteAuthenticationRedirect({
-          route: {
-            name: router.currentRoute.value.name,
-            path: currentPath
-          },
-          hasFirebaseSession: false,
-          hasLegacyPinSession: false
-        })
-        if (authenticationRedirect) {
-          await router.replace(authenticationRedirect)
-        }
+      const authenticationRedirect = resolveRouteAuthenticationRedirect({
+        route: {
+          name: router.currentRoute.value.name,
+          path: currentPath
+        },
+        hasFirebaseSession: false
+      })
+      if (authenticationRedirect) {
+        await router.replace(authenticationRedirect)
       }
-      // === KONIEC POPRAWKI ===
 
       isAppReady.value = true // ZDJĘCIE EKRANU ŁADOWANIA DOPIERO PO POBRANIU DANYCH!
 
@@ -7204,7 +7112,7 @@ const openZamawiarkaMenuFromHome = () => {
   font-size: 14px;
   color: #6b7280;
 }
-<!---pole konto w home --->
+/* Pole konta na ekranie głównym. */
 .home-account-ios {
   width: 100%;
   max-width: 230px;

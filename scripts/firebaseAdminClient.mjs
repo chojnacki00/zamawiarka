@@ -6,12 +6,13 @@ const requireFromFunctions = createRequire(
 
 export const loadFirebaseAdminSdk = () => {
   const { deleteApp, initializeApp } = requireFromFunctions('firebase-admin/app')
-  const { getFirestore, Timestamp } = requireFromFunctions(
+  const { FieldValue, getFirestore, Timestamp } = requireFromFunctions(
     'firebase-admin/firestore'
   )
 
   return {
     deleteApp,
+    FieldValue,
     getFirestore,
     initializeApp,
     Timestamp
@@ -34,6 +35,7 @@ export const initializeFirebaseAdminFirestore = ({
   return {
     app,
     db,
+    FieldValue: sdk.FieldValue,
     Timestamp: sdk.Timestamp,
     close: () => sdk.deleteApp(app)
   }

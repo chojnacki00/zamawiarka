@@ -70,6 +70,8 @@ service cloud.firestore {
         exists(employeePath) &&
         hasApprovedEmployeeSession(restaurantId, member) &&
         employee.data.aktywny != false &&
+        employee.data.get('archived', false) != true &&
+        employee.data.get('deleted', false) != true &&
         employee.data.permissionProfileId == member.data.permissionProfileId;
     }
 
@@ -397,6 +399,12 @@ service cloud.firestore {
       return !exists(
         /databases/$(database)/documents/restaurants/$(restaurantId)/backupControl/restore
       );
+    }
+
+    function employeeAccessResetNotRunning(restaurantId) {
+      let lockPath = /databases/$(database)/documents/restaurants/$(restaurantId)/backupControl/restore;
+      return !exists(lockPath) ||
+        get(lockPath).data.get('employeeAccessResetInProgress', false) != true;
     }
 
     function permissionProfileGrants(restaurantId, profileId, permissionKey) {
@@ -1019,6 +1027,43 @@ service cloud.firestore {
         ]) || !existsAfter(projectionPath);
     }
 
+    function employeeLegacyAccessFieldsAreAbsent(data) {
+      return !data.keys().hasAny([
+        'pin',
+        'pinHash',
+        'pinSalt',
+        'localPin'
+      ]);
+    }
+
+    function employeeLegacyAccessFieldsAreUnchangedOrRemoved() {
+      return (
+          !request.resource.data.keys().hasAny(['pin']) ||
+          (
+            resource.data.keys().hasAny(['pin']) &&
+            request.resource.data.pin == resource.data.pin
+          )
+        ) && (
+          !request.resource.data.keys().hasAny(['pinHash']) ||
+          (
+            resource.data.keys().hasAny(['pinHash']) &&
+            request.resource.data.pinHash == resource.data.pinHash
+          )
+        ) && (
+          !request.resource.data.keys().hasAny(['pinSalt']) ||
+          (
+            resource.data.keys().hasAny(['pinSalt']) &&
+            request.resource.data.pinSalt == resource.data.pinSalt
+          )
+        ) && (
+          !request.resource.data.keys().hasAny(['localPin']) ||
+          (
+            resource.data.keys().hasAny(['localPin']) &&
+            request.resource.data.localPin == resource.data.localPin
+          )
+        );
+    }
+
     function invitationMatchesAuthenticatedEmail(invitation) {
       return hasVerifiedEmail() &&
         invitation.emailNormalized == request.auth.token.get('email', null);
@@ -1031,15 +1076,18 @@ service cloud.firestore {
     ) {
       let memberPath = /databases/$(database)/documents/restaurants/$(restaurantId)/members/$(targetAuthUid);
       let member = getAfter(memberPath);
-      let employee = employeeDocument(restaurantId, employeeId);
+      let employeePath = /databases/$(database)/documents/users/$(restaurantId)/employees/$(employeeId);
+      let employee = getAfter(employeePath);
       return targetAuthUid is string &&
         existsAfter(memberPath) &&
+        existsAfter(employeePath) &&
         member.data.authUid == targetAuthUid &&
         member.data.restaurantId == restaurantId &&
         member.data.employeeId == employeeId &&
         member.data.role == 'employee' &&
         member.data.status == 'active' &&
-        member.data.permissionProfileId == employee.data.permissionProfileId;
+        member.data.permissionProfileId ==
+          employee.data.get('permissionProfileId', null);
     }
 
     function invitationWindowIsValid(invitation) {
@@ -1101,6 +1149,7 @@ service cloud.firestore {
       let employee = employeeDocument(restaurantId, incoming.employeeId);
       let invitation = get(/databases/$(database)/documents/identityInvitations/$(incoming.invitationId));
       return memberId == request.auth.uid &&
+        employeeAccessResetNotRunning(restaurantId) &&
         incoming.keys().hasOnly([
           'authUid',
           'restaurantId',
@@ -1215,11 +1264,38 @@ service cloud.firestore {
           employeeBefore.data.get('permissionProfileId', null);
     }
 
+    function membershipPermissionProfileReconcilesBlockedEmployee(
+      restaurantId,
+      memberId
+    ) {
+      let employeeBefore = get(
+        /databases/$(database)/documents/users/$(restaurantId)/employees/$(resource.data.employeeId)
+      );
+      let employeeAfter = getAfter(
+        /databases/$(database)/documents/users/$(restaurantId)/employees/$(resource.data.employeeId)
+      );
+      let currentProfileId = resource.data.get('permissionProfileId', null);
+      let nextProfileId = request.resource.data.get('permissionProfileId', null);
+      return resource.data.role == 'employee' &&
+        resource.data.status == 'blocked' &&
+        request.resource.data.status == 'active' &&
+        nextProfileId != currentProfileId &&
+        employeeAfter.data.get('permissionProfileId', null) == nextProfileId &&
+        employeeBefore.data.get('permissionProfileId', null) == nextProfileId &&
+        canWriteEmployeeWithPermissionProfile(
+          restaurantId,
+          resource.data.employeeId,
+          currentProfileId,
+          nextProfileId
+        );
+    }
+
     function isValidDeviceSessionCreate(restaurantId, memberId) {
       let incoming = request.resource.data;
       let invitation = get(/databases/$(database)/documents/identityInvitations/$(incoming.invitationId));
       let memberAfter = getAfter(/databases/$(database)/documents/restaurants/$(restaurantId)/members/$(memberId));
       return hasVerifiedEmail() &&
+        employeeAccessResetNotRunning(restaurantId) &&
         memberId == request.auth.uid &&
         incoming.keys().hasOnly([
           'deviceId',
@@ -1286,6 +1362,7 @@ service cloud.firestore {
       let invitation = get(/databases/$(database)/documents/identityInvitations/$(incoming.invitationId));
       let memberAfter = getAfter(/databases/$(database)/documents/restaurants/$(restaurantId)/members/$(memberId));
       return hasVerifiedEmail() &&
+        employeeAccessResetNotRunning(restaurantId) &&
         memberId == request.auth.uid &&
         resource.data.status == 'disconnected' &&
         resource.data.authTime == request.auth.token.get('auth_time', 0) &&
@@ -1432,8 +1509,12 @@ service cloud.firestore {
         // zakresu A1 wykonuje reguła zapisu employees w tej samej atomowej
         // operacji. Nie powtarzamy jej tutaj, bo każdy zapis batcha musi zostać
         // dopuszczony osobno, a podwójna ocena przekraczała budżet reguł.
-        allow update: if membershipIdentityIsUnchanged() && (
+        allow update: if employeeAccessResetNotRunning(restaurantId) &&
+          membershipIdentityIsUnchanged() && (
           membershipPermissionProfileChangesWithEmployee(
+            restaurantId,
+            memberId
+          ) || membershipPermissionProfileReconcilesBlockedEmployee(
             restaurantId,
             memberId
           ) || (
@@ -1448,10 +1529,11 @@ service cloud.firestore {
             )
           )
         );
-        allow delete: if isRestaurantOwner(restaurantId) || (
+        allow delete: if employeeAccessResetNotRunning(restaurantId) && (
+          isRestaurantOwner(restaurantId) || (
           canManageEmployees(restaurantId) &&
           memberId != request.auth.uid
-        );
+        ));
 
         match /deviceSessions/{sessionId} {
           allow get: if (
@@ -1459,8 +1541,9 @@ service cloud.firestore {
           ) || canManageEmployees(restaurantId);
           allow list: if canManageEmployees(restaurantId);
           allow create: if isValidDeviceSessionCreate(restaurantId, memberId);
-          allow update: if (
-            deviceIdentityIsUnchanged() && (
+          allow update: if employeeAccessResetNotRunning(restaurantId) && (
+            (
+              deviceIdentityIsUnchanged() && (
               (
                 canManageEmployees(restaurantId) &&
                 memberId != request.auth.uid &&
@@ -1482,18 +1565,22 @@ service cloud.firestore {
                 ]) &&
                 request.resource.data.lastActiveAt is timestamp
               )
+              )
             )
-          ) || isValidDisconnectedDeviceSessionReactivation(
-            restaurantId,
-            memberId
+            || isValidDisconnectedDeviceSessionReactivation(
+              restaurantId,
+              memberId
+            )
           );
-          allow delete: if (
-            canManageEmployees(restaurantId) &&
-            memberId != request.auth.uid
-          ) || isOwnCurrentDeviceSession(
-            restaurantId,
-            memberId,
-            sessionId
+          allow delete: if employeeAccessResetNotRunning(restaurantId) && (
+            (
+              canManageEmployees(restaurantId) &&
+              memberId != request.auth.uid
+            ) || isOwnCurrentDeviceSession(
+              restaurantId,
+              memberId,
+              sessionId
+            )
           );
         }
 
@@ -1504,17 +1591,19 @@ service cloud.firestore {
             installationId
           );
           allow list: if false;
-          allow create, update: if ownCurrentNotificationSubscriptionIsValid(
-            restaurantId,
-            memberId,
-            installationId,
-            request.resource.data
-          );
-          allow delete: if ownCurrentNotificationSubscriptionExists(
-            restaurantId,
-            memberId,
-            installationId
-          );
+          allow create, update: if employeeAccessResetNotRunning(restaurantId) &&
+            ownCurrentNotificationSubscriptionIsValid(
+              restaurantId,
+              memberId,
+              installationId,
+              request.resource.data
+            );
+          allow delete: if employeeAccessResetNotRunning(restaurantId) &&
+            ownCurrentNotificationSubscriptionExists(
+              restaurantId,
+              memberId,
+              installationId
+            );
         }
 
         match /notifications/{notificationId} {
@@ -1622,14 +1711,16 @@ service cloud.firestore {
           !existsAfter(/databases/$(database)/documents/identityInvitations/$(resource.data.tokenHash)) &&
           !existsAfter(/databases/$(database)/documents/activationInvitations/$(resource.data.tokenHash));
         allow delete: if (
-          canManageEmployees(restaurantId) &&
-          !existsAfter(/databases/$(database)/documents/identityInvitations/$(resource.data.tokenHash)) &&
-          !existsAfter(/databases/$(database)/documents/activationInvitations/$(resource.data.tokenHash))
-        ) || (
-          invitationMatchesAuthenticatedEmail(
-            get(/databases/$(database)/documents/identityInvitations/$(resource.data.tokenHash)).data
-          ) &&
-          !existsAfter(/databases/$(database)/documents/identityInvitations/$(resource.data.tokenHash))
+          (
+            canManageEmployees(restaurantId) &&
+            !existsAfter(/databases/$(database)/documents/identityInvitations/$(resource.data.tokenHash)) &&
+            !existsAfter(/databases/$(database)/documents/activationInvitations/$(resource.data.tokenHash))
+          ) || (
+            invitationMatchesAuthenticatedEmail(
+              get(/databases/$(database)/documents/identityInvitations/$(resource.data.tokenHash)).data
+            ) &&
+            !existsAfter(/databases/$(database)/documents/identityInvitations/$(resource.data.tokenHash))
+          )
         );
       }
     }
@@ -1667,10 +1758,9 @@ service cloud.firestore {
         ] &&
         request.resource.data.restaurantId is string &&
         request.resource.data.employeeId is string &&
-        request.resource.data.permissionProfileId == employeeDocument(
-          request.resource.data.restaurantId,
-          request.resource.data.employeeId
-        ).data.permissionProfileId &&
+        request.resource.data.permissionProfileId == getAfter(
+          /databases/$(database)/documents/users/$(request.resource.data.restaurantId)/employees/$(request.resource.data.employeeId)
+        ).data.get('permissionProfileId', null) &&
         request.resource.data.permissionAssignmentVersion == 1 &&
         (
           request.resource.data.permissionProfileId == null ||
@@ -1706,15 +1796,17 @@ service cloud.firestore {
         getAfter(/databases/$(database)/documents/restaurants/$(request.resource.data.restaurantId)/identityInvitationSlots/$(request.resource.data.slotId)).data.tokenHash == invitationId;
       allow update: if false;
       allow delete: if (
-        canManageEmployees(resource.data.restaurantId) &&
-        invitationArtifactsWereRemoved(resource.data, invitationId)
-      ) || (
-        pendingInvitationIsValid(resource.data, invitationId) &&
-        invitationWasConsumedAtomically(invitationId) &&
-        approvedSessionExistsAfter(
-          resource.data.restaurantId,
-          resource.data.employeeId,
-          invitationId
+        (
+          canManageEmployees(resource.data.restaurantId) &&
+          invitationArtifactsWereRemoved(resource.data, invitationId)
+        ) || (
+          pendingInvitationIsValid(resource.data, invitationId) &&
+          invitationWasConsumedAtomically(invitationId) &&
+          approvedSessionExistsAfter(
+            resource.data.restaurantId,
+            resource.data.employeeId,
+            invitationId
+          )
         )
       );
     }
@@ -1774,12 +1866,7 @@ service cloud.firestore {
     }
 
     match /pairing_codes/{codeId} {
-      allow read: if isSignedIn() &&
-        hasActiveMembership(resource.data.companyUid);
-      allow create: if isSignedIn() &&
-        canManageEmployees(request.resource.data.companyUid);
-      allow update, delete: if isSignedIn() &&
-        canManageEmployees(resource.data.companyUid);
+      allow read, write: if false;
     }
 
     match /users/{restaurantId} {
@@ -1792,6 +1879,7 @@ service cloud.firestore {
           canManageEmployees(restaurantId);
         allow create: if
           backupRestoreNotRunning(restaurantId) &&
+          employeeLegacyAccessFieldsAreAbsent(request.resource.data) &&
           employeeProjectionCreateIsAtomic(restaurantId, employeeId) &&
           employeePermissionProfileCanBeCreated(
             restaurantId,
@@ -1799,6 +1887,7 @@ service cloud.firestore {
           );
         allow update: if
           backupRestoreNotRunning(restaurantId) &&
+          employeeLegacyAccessFieldsAreUnchangedOrRemoved() &&
           employeeProjectionUpdateIsCompatible(restaurantId, employeeId) &&
           employeePermissionProfileCanBeUpdated(
             restaurantId,

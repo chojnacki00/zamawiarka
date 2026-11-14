@@ -236,6 +236,23 @@ sprawdzenia drzewa bundla i wywoływanych funkcji.
 Emulatory, generowanie PDF, PWA/push i build produkcyjny. Dla każdego
 pozostawionego ostrzeżenia udokumentować brak osiągalnej ścieżki.
 
+**Stan naprawy testowej 6.11.2026:** na gałęzi `fix/security-dependencies`
+zaktualizowano zgodne wersje klienta, narzędzi i zależności Functions bez
+użycia `--force`. Usunięto krytyczne ostrzeżenie, osiągalne ostrzeżenia PDF,
+Vue/Vite oraz wysokie ostrzeżenie `body-parser` w Functions. Pełne testy
+jednostkowe (967) i Emulatorów (150), ładowanie Functions pod Node 22 oraz
+build testowego Hostingu przeszły. Pozostały wpis `@grpc/grpc-js` nie trafia
+do bundla przeglądarkowego, a pozostałe umiarkowane wpisy Functions i narzędzi
+pochodzą z najnowszych dostępnych wydań upstream. Szczegółową analizę
+osiągalności i warunki dalszego postępowania zawiera
+`docs/security-a3-dependency-audit.md`. Hosting i wszystkie 12 Functions
+wdrożono do `gasteomanager---test`; odczytowe porównanie konfiguracji nie
+wykazało zmian kont, triggerów, wywoływania, Scheduler ani dostępu do sekretów.
+Podstawowe przepływy oraz zwykłe przywracanie kopii przeszły test ręczny. Nie
+powtarzano w chmurze sztucznego rollbacku ani przerwanej operacji; te ścieżki
+oraz retencja mają testy na Emulatorach. Trzy triggery sprzątania nadal nie
+mają osobnego testu wykonania. Produkcja nie otrzymała A3.
+
 ### A4. Pozostawiony stary PIN i kod parowania — średnie
 
 **Scenariusz i wymagany dostęp:** osoba mająca odczyt dokumentów pracowników
@@ -285,19 +302,25 @@ działania aplikacji.
 
 ## B. Konfiguracja chmurowa wymagająca sprawdzenia
 
-Poniższe punkty są **niezweryfikowane**, a nie uznane za poprawne:
+Punkty 2, 3 i 6 zostały częściowo zweryfikowane odczytowo 28.10.2026 wyłącznie
+w projekcie testowym `gasteomanager---test`. Pozostałe punkty są
+**niezweryfikowane**, a nie uznane za poprawne:
 
 1. **Wdrożona wersja reguł Firestore.** Porównać aktywny release reguł z
    repozytorium po usunięciu A1. Sprawdzić również indeksy.
-2. **IAM.** Spisać wszystkich użytkowników, grupy i konta usługowe projektu.
-   Functions nie deklarują dedykowanego `serviceAccountEmail`, więc należy
-   sprawdzić rzeczywiste konto wykonawcze i odebrać mu role szersze niż
-   potrzebne. Szczególnie skontrolować role Owner/Editor, tworzenie kluczy kont
-   usługowych i dostęp do Firebase Admin.
-3. **Secret Manager.** Dostęp do `WEB_PUSH_PUBLIC_KEY`,
-   `WEB_PUSH_PRIVATE_KEY` i `WEB_PUSH_SUBJECT` ma mieć tylko wykonujące je konto
-   Functions i administratorzy, którzy faktycznie tego potrzebują. Sprawdzić
-   rotację oraz brak starych wersji dostępnych zbędnym kontom.
+2. **IAM — częściowo zweryfikowane.** Wszystkie 12 wdrożonych Functions używa
+   Default compute service account do uruchamiania i budowania. To samo konto
+   jest tożsamością czterech triggerów Eventarc i joba Scheduler. Ma ono role
+   `Editor`, `Eventarc Event Receiver` i `Cloud Run Invoker`. App Engine default
+   service account ma `Editor`, ale nie został znaleziony w aktywnych
+   Functions, buildach, triggerach ani jobach. Szczegóły i bezpieczny plan
+   ograniczenia opisano poniżej.
+3. **Secret Manager — częściowo zweryfikowane.** Każdy z sekretów
+   `WEB_PUSH_PUBLIC_KEY`, `WEB_PUSH_PRIVATE_KEY` i `WEB_PUSH_SUBJECT` nadaje
+   `roles/secretmanager.secretAccessor` tylko Default compute service account.
+   Kod używa ich wyłącznie w `deliverNotificationEvent`, dlatego po rozdzieleniu
+   tożsamości dostęp powinien otrzymać tylko runtime tej funkcji, osobno na
+   każdym sekrecie. Nie odczytywano wartości sekretów ani nie oceniano rotacji.
 4. **Firebase Auth.** Zweryfikować dostawców logowania, listę autoryzowanych
    domen, politykę haseł, ochronę przed enumeracją e-maili, obsługę
    zablokowanych kont i MFA. MFA lub klucz sprzętowy jest szczególnie wskazany
@@ -309,11 +332,14 @@ Poniższe punkty są **niezweryfikowane**, a nie uznane za poprawne:
    rejestracja aplikacji webowej, tryb monitorowania, analiza poprawnych PWA,
    dopiero potem enforcement. App Check ogranicza automatyczne nadużycia, ale
    nie zastępuje Auth ani reguł.
-6. **Cloud Functions/Cloud Run, Eventarc i Scheduler.** Potwierdzić region,
-   publicznego invokera wymaganego przez callable, brak dodatkowych endpointów,
-   retry i limity instancji. Kod ustawia `minInstances: 0`, niskie
-   `maxInstances`, ograniczoną współbieżność i brak retry dla triggerów;
-   konfigurację wdrożoną trzeba porównać z kodem.
+6. **Cloud Functions/Cloud Run, Eventarc i Scheduler — częściowo
+   zweryfikowane.** Znaleziono 12 aktywnych Functions w `europe-west1`, cztery
+   triggery Firestore/Eventarc w `europe-central2` i jeden aktywny job Scheduler
+   w `europe-west1`. Po pilotażu z 30.10.2026 jedna funkcja,
+   `getRestaurantBackupOperation`, używa dedykowanego runtime i konta build;
+   pozostałe 11 Functions, cztery triggery oraz Scheduler nadal korzystają z
+   Default compute service account. Wdrożone limity instancji, pamięć, timeouty
+   i brak retry triggerów są zgodne z kodem w sprawdzonym zakresie.
 7. **Budżet, alerty i limity.** Skonfigurować alerty budżetowe oraz alerty na
    nagły wzrost wywołań Functions, zapisów/odczytów Firestore, Eventarc,
    Scheduler, Secret Manager, logów i transferu. Budżet nie jest twardym
@@ -330,6 +356,178 @@ Poniższe punkty są **niezweryfikowane**, a nie uznane za poprawne:
 11. **Dane produkcyjne.** Sprawdzić osierocone członkostwa, stare dokumenty
     `archived: true`, stare PIN-y i `pairing_codes`, rozłączone sesje, wygasłe
     zaproszenia oraz niespójne profile. Audyt nie odczytywał produkcji.
+
+### Odczytowy audyt i pilotaż IAM Functions — projekt testowy, 28–30.10.2026
+
+Audyt nie zmienił IAM, kont usługowych, konfiguracji Functions ani danych.
+Nie utworzono kluczy. Produkcja `gastromanager-ddcc9` nie była odczytywana.
+
+Przygotowanie i rzeczywisty stan pierwszego pilota dla
+`getRestaurantBackupOperation`, wraz z poleceniami zapisania stanu,
+weryfikacji i powrotu, opisuje dokument
+[`security-function-identities-pilot.md`](./security-function-identities-pilot.md).
+Pilot wykonano wyłącznie w `gasteomanager---test`. Role obecnych kont nie
+zostały odebrane, a produkcja nie była odczytywana ani zmieniana.
+
+#### Stan potwierdzony
+
+- `getRestaurantBackupOperation` ma runtime `gm-backup-runtime@...` i konto
+  build `gm-functions-build@...`. Odczyt metadanych potwierdził stan `ACTIVE`,
+  build `73a6a99f-e796-4297-a9a1-d35073d04f65` ze stanem `SUCCESS` oraz oba
+  dedykowane konta. Pozostałe 11 Functions nadal używa Default compute service
+  account jako runtime; wcześniej odczytane buildy tych funkcji także używały
+  tego konta.
+- Cztery triggery Eventarc używają tego konta do dostarczania zdarzeń:
+  `deliverNotificationEvent`, `cleanupNotificationsAfterDeviceRemoval`,
+  `cleanupNotificationsAfterMembershipRemoval` i
+  `cleanupNotificationsAfterMembershipBlocked`.
+- Job `cleanupCompletedBackupOperations` używa tego konta do wystawienia tokenu
+  OIDC i wywołania usługi Cloud Run.
+- Default compute service account ma na poziomie projektu `roles/editor`,
+  `roles/eventarc.eventReceiver` i `roles/run.invoker`.
+- App Engine default service account
+  `gasteomanager---test@appspot.gserviceaccount.com` ma `roles/editor`, ale nie
+  występuje w żadnej aktywnej Function, ostatnim buildzie, triggerze Eventarc
+  ani jobie Scheduler. Odczyt API App Engine zwrócił brak aplikacji App Engine
+  w projekcie. Konto nadal istnieje, a używany Firebase CLI wykonuje wobec
+  niego kontrolę `iam.serviceAccounts.actAs` przed wdrożeniem Functions; samo
+  to nie uzasadnia pozostawienia mu roli `Editor`.
+- Legacy Cloud Build service account ma `roles/cloudbuild.builds.builder`, ale
+  żaden z odczytanych buildów Functions go nie używał. Pilotowany build wykonało
+  `gm-functions-build@...`, a wcześniejsze sprawdzone buildy — Default compute
+  service account.
+- Konta Google zarządzające Cloud Functions, Cloud Build, Cloud Run,
+  Artifact Registry, Eventarc, Scheduler, Pub/Sub i Firestore mają swoje role
+  service agent. Nie należy odbierać tych ról w ramach ograniczania runtime.
+- Konto `firebase-adminsdk-fbsvc` nie jest tożsamością żadnej sprawdzonej
+  Function. Obecność biblioteki Admin SDK w kodzie nie oznacza użycia tego
+  konta: biblioteka korzysta z tożsamości runtime.
+- Trzy widoczne konta projektu mają wyłącznie klucze `SYSTEM_MANAGED`; nie
+  znaleziono kluczy `USER_MANAGED`. Jest to zgodne z komunikatem konsoli „Brak
+  kluczy” i nie wymaga tworzenia plików kluczy.
+
+#### Operacje i wymagane uprawnienia runtime
+
+| Grupa funkcji | Rzeczywiste operacje | Minimalna praktyczna tożsamość docelowa |
+|---|---|---|
+| `createRestaurantBackup`, `previewRestaurantBackup`, `restoreRestaurantBackup`, `recoverRestaurantBackup`, `getRestaurantBackupOperation`, `getActiveRestaurantBackupOperation` | Odczyt i zapis danych kopii w Firestore, blokady, operacje, stan sprzed importu, przywracanie i weryfikacja. Nie wywołują Firebase Authentication ani Secret Managera. | `gm-backup-runtime@...` z `roles/datastore.user` |
+| `cleanupCompletedBackupOperations` | Zapytanie collection group w Firestore oraz usuwanie zakończonych operacji i `beforeDocuments`; wywołanie przez Scheduler. | To samo `gm-backup-runtime@...` z `roles/datastore.user`; dodatkowo `roles/run.invoker` tylko na usłudze tej funkcji |
+| `saveEmployeeAvailability` | Odczyt członkostwa, sesji, pracownika, profilu uprawnień, okresów, zapotrzebowania i dyspozycji; transakcyjny zapis dyspozycji i wersji. Nie wywołuje Firebase Authentication. | `gm-availability-runtime@...` z `roles/datastore.user` |
+| `deliverNotificationEvent` | Odczyt członków, pracowników, sesji, propozycji grafiku i subskrypcji; zapis historii, dostaw i stanu zdarzenia; wysyłka HTTPS Web Push; odczyt trzech sekretów VAPID. | `gm-notification-delivery@...` z `roles/datastore.user`, `roles/eventarc.eventReceiver`, `roles/run.invoker` tylko na swojej usłudze oraz `roles/secretmanager.secretAccessor` na trzech konkretnych sekretach |
+| Trzy `cleanupNotificationsAfter...` | Odczyt i usuwanie subskrypcji push po usunięciu sesji/członkostwa albo zablokowaniu członka. Nie potrzebują sekretów VAPID. | `gm-notification-cleanup@...` z `roles/datastore.user`, `roles/eventarc.eventReceiver` oraz `roles/run.invoker` tylko na trzech usługach sprzątających |
+
+`roles/datastore.user` daje dostęp do danych całej bazy Firestore, ponieważ IAM
+Firestore nie zawęża dostępu Admin SDK do wskazanych kolekcji. Jest to nadal
+znacznie węższe niż `Editor`, ale rozdzielenie kont ogranicza połączenie dostępu
+do danych z sekretami i transportem zdarzeń. Reguły Firestore nie ograniczają
+Admin SDK, dlatego autoryzacja w kodzie Functions pozostaje obowiązkowa.
+
+Żadna sprawdzona Function nie wywołuje Admin SDK dla Firebase Authentication.
+Weryfikacja tokenu callable jest wykonywana przez platformę, a funkcje używają
+`request.auth`. Konta runtime nie potrzebują `roles/firebaseauth.admin`.
+
+#### Konto budowania i wdrażania
+
+W projekcie testowym utworzono bez kluczy `gm-functions-build@...` i
+wykorzystano je w pilocie jednej funkcji. Przy rozszerzaniu pilota konto build
+powinno pozostać oddzielone od runtime i otrzymywać wyłącznie:
+
+- `roles/logging.logWriter` na projekt;
+- `roles/artifactregistry.writer` na repozytorium obrazów Functions;
+- `roles/storage.objectViewer`, najlepiej z warunkiem ograniczającym dostęp do
+  bucketów źródeł i uploadów `gcf-v2-sources-*`, `gcf-v2-uploads-*` i
+  `run-sources-*`.
+
+Tożsamość operatora lub CI wykonująca wdrożenie jest odrębna od konta buildu i
+runtime. Powinna dostać `iam.serviceAccounts.actAs` tylko na kontach runtime i
+build używanych w tym wdrożeniu, zamiast projektowego `Service Account User`.
+Należy pozostawić role Google-managed service agents wymagane przez Cloud
+Functions, Cloud Build, Artifact Registry i Cloud Run.
+
+Wersja Firebase CLI używana w repozytorium deklaruje konto runtime, lecz nie
+mapuje własnego konta build do `buildConfig.serviceAccount`. Przed odebraniem
+Default compute roli używanej do buildów trzeba wybrać i sprawdzić trwały sposób
+wdrażania: polecenie `gcloud functions deploy --build-service-account` dla
+każdej funkcji, bezpieczny skrypt wdrożeniowy albo nowsze narzędzie, które
+zapisuje tę konfigurację deklaratywnie. Ręczna zmiana samego buildu bez kontroli
+kolejnych wdrożeń może zostać pominięta przy tworzeniu nowej Function.
+
+#### Bezpieczna kolejność zmian
+
+1. Zapisać aktualną politykę IAM, polityki trzech sekretów, konfigurację 12
+   Functions, czterech triggerów, joba Scheduler i ostatnie działające rewizje.
+2. Utworzyć wymienione konta bez kluczy. Na tym etapie niczego nie odbierać
+   Default compute ani App Engine default.
+3. Nadać kontom docelowym role zastępcze oraz dostęp `actAs` wyłącznie
+   kontrolowanej tożsamości wdrażającej. Dostęp do sekretów nadać na poziomie
+   każdego sekretu tylko `gm-notification-delivery`.
+4. Przygotować deklaratywne przypisanie kont runtime do grup Functions oraz
+   pewny sposób ustawiania konta build przy każdym przyszłym wdrożeniu.
+5. Wdrożyć najpierw jedną niskiego ryzyka Function w projekcie testowym i
+   potwierdzić w Cloud Functions, Cloud Run oraz Cloud Build rzeczywiste konto
+   runtime, triggera i buildu.
+6. Wdrożyć pozostałe grupy pojedynczo. Po każdej grupie sprawdzić logi odmów IAM
+   oraz testy opisane poniżej. Stare konto pozostawić aktywne do zakończenia
+   całej weryfikacji.
+7. Dopiero po działającym zastępstwie odebrać Default compute dostęp do trzech
+   sekretów, następnie projektowe `run.invoker` i `eventarc.eventReceiver`.
+   Uprawnienia wywołania pozostawić tylko na konkretnych usługach docelowym
+   tożsamościom.
+8. Po udanym buildzie wszystkich Functions przez nowe konto build odebrać
+   Default compute `Editor`. Jeżeli konto nie ma już żadnego zastosowania,
+   pozostawić je bez ról zamiast je usuwać.
+9. App Engine default account odebrać `Editor` osobnym krokiem, dopiero po
+   pełnym testowym wdrożeniu Functions. Konta nie usuwać, ponieważ narzędzia
+   wdrożeniowe nadal sprawdzają możliwość jego użycia.
+10. Obserwować błędy IAM, Eventarc, Scheduler, Secret Manager i Firestore przez
+    ustalony okres przed powtórzeniem planu w jakimkolwiek innym środowisku.
+
+#### Testy po każdym etapie
+
+- build i wdrożenie nowej rewizji każdej grupy Functions;
+- utworzenie, podgląd, przywrócenie i odzyskanie kopii na danych testowych oraz
+  ręczne uruchomienie sprzątania zakończonych operacji;
+- zapis dyspozycji pracownika, odmowa bez aktywnej sesji i blokada pogorszenia
+  obsady;
+- utworzenie zdarzenia powiadomienia, zapis historii, systemowy push oraz
+  oznaczenie nieprawidłowej subskrypcji;
+- usunięcie testowej sesji, zablokowanie i usunięcie testowego członkostwa oraz
+  potwierdzenie zadziałania trzech triggerów sprzątających;
+- ręczne uruchomienie joba Scheduler i potwierdzenie uwierzytelnionego wywołania
+  właściwej usługi;
+- potwierdzenie, że tylko `deliverNotificationEvent` może odczytać trzy sekrety;
+- ponowny odczyt IAM i upewnienie się, że żadna Function ani build nie wróciły
+  do Default compute.
+
+#### Powrót w razie problemu
+
+- Nie usuwać starych kont ani ich ról przed testem zastępstwa. Każdy etap ma
+  mieć zapisaną poprzednią politykę i listę dokładnie zmienionych bindingów.
+- Przy błędzie jednej grupy przywrócić jej poprzednią tożsamość runtime/triggera
+  i wdrożyć ostatnią działającą wersję, bez cofania poprawnie działających grup.
+- Przy błędzie Eventarc lub Scheduler tymczasowo przywrócić poprzedniemu kontu
+  odpowiednio `eventarc.eventReceiver` lub `run.invoker`, a nie od razu pełny
+  `Editor`.
+- Przy błędzie push przywrócić poprzedniemu kontu dostęp tylko do trzech
+  sekretów. Przy błędzie builda przywrócić poprzednie konto build z wymaganymi
+  rolami builda.
+- `Editor` dla Default compute lub App Engine default traktować wyłącznie jako
+  awaryjny, czasowy powrót, po którym trzeba ustalić brakujące konkretne
+  uprawnienie i ponownie usunąć rolę podstawową.
+
+#### Czego nie potwierdzono
+
+- Nie odczytywano produkcji ani żadnych wartości sekretów.
+- Nie zmieniano IAM, dlatego nie wykonano rzeczywistego testu działania po
+  odebraniu `Editor` ani testu Policy Simulator.
+- Nie ustalono z Audit Logs historycznej tożsamości osoby lub CI inicjującej
+  wdrożenia; potwierdzono jedynie konta buildu i wykonania.
+- Nie potwierdzono, czy zewnętrzne skrypty lub usługi poza repozytorium używają
+  App Engine default albo `firebase-adminsdk-fbsvc`. W aktywnych zasobach
+  Functions nie znaleziono takiego użycia.
+- Nie sprawdzono polityk organizacji ograniczających domyślne konta Cloud Build
+  ani możliwości trwałego ustawienia custom build service account przez
+  przyszłą wersję używanego narzędzia.
 
 ## C. Zalecane usprawnienia obronne
 
@@ -459,8 +657,9 @@ których nie wolno przypadkowo dodać do commita. Dodać odpowiednie wzorce do
   sprawdzane względem członkostwa i sesji.
 - Admin SDK zgodnie z przeznaczeniem omija reguły Firestore. Każda taka
   funkcja musi więc utrzymać własną autoryzację. W sprawdzonych funkcjach taka
-  kontrola istnieje; rzeczywiste uprawnienia konta usługowego pozostają do
-  audytu IAM.
+  kontrola istnieje. Odczytowy audyt IAM projektu testowego potwierdził jednak,
+  że wspólne konto runtime ma obecnie rolę `Editor`; plan rozdzielenia i
+  ograniczenia opisano w sekcji B.
 - Limity instancji i retry ograniczają skutki pętli/kosztów. Nie znaleziono
   triggera zapisującego ponownie do tej samej kolekcji zdarzeń i tworzącego
   nieskończoną pętlę.
@@ -496,10 +695,12 @@ Dodatkowy test ofensywny A1 przeszedł w sensie technicznym, czyli wykazał, że
 niepożądana eskalacja jest dozwolona. Test był jednorazowy i został usunięty
 po zebraniu wyniku.
 
-### Aktualizacja po lokalnej naprawie A1
+### Aktualizacja po naprawie A1
 
-Naprawę sprawdzono lokalnie, bez wdrożenia do projektu testowego ani
-produkcyjnego:
+Naprawę sprawdzono lokalnie. Użytkownik potwierdził także opisane niżej
+przepływy w działającej wersji testowej, ale w ramach tego audytu nie
+odczytano ponownie aktywnego release reguł testowych. Produkcja nie została
+zmieniona:
 
 - reguły Firestore, w tym trwałe testy bezpośredniego ataku A1: **103/103
   zaliczone** na Emulatorach `demo-gastromanager`;
@@ -519,8 +720,8 @@ danych osoby z silniejszym profilem, pełne możliwości właściciela, separacj
 restauracji oraz natychmiastowe działanie odebrania uprawnienia mimo starego
 stanu w kliencie.
 
-To są dowody dla kodu lokalnego. Środowisko `gasteomanager---test` i produkcja
-nie są jeszcze oznaczone jako naprawione.
+Dowody automatyczne dotyczą kodu lokalnego i Emulatorów. Produkcja nie jest
+oznaczona jako naprawiona.
 
 **Testy ręczne zgłoszone przez użytkownika:**
 
@@ -534,22 +735,95 @@ nie są jeszcze oznaczone jako naprawione.
 
 Powyższe potwierdzenia nie stanowią akceptacji wdrożenia produkcyjnego.
 
-## Przed wdrożeniem — wymagane
+## Zamknięta lista blokad wdrożenia produkcyjnego — 30.10.2026
 
-1. Wdrożyć lokalną naprawę A1 na projekt testowy, powtórzyć próbę ataku i
-   dopiero po akceptacji wdrożyć reguły oraz klienta na produkcję.
-2. Rozdzielić dane pracownika potrzebne grafikowi od danych prywatnych albo
-   usunąć `can_manage_schedule` z pełnego odczytu dokumentów pracowników.
-3. Wyłączyć stary PIN i `pairing_codes` dla nowych operacji; ustalić
-   kontrolowane usunięcie istniejących sekretów legacy.
-4. Zaktualizować podatne zależności lub udokumentować i zaakceptować brak
-   osiągalności każdego pozostawionego ostrzeżenia. Ponowić `npm audit`.
-5. Zabezpieczyć proces wdrożenia przed przypadkowym użyciem produkcyjnego
-   aliasu `default`.
-6. Wykonać checklistę chmurową B1–B11, szczególnie IAM, Secret Manager,
-   Firebase Auth/MFA, wdrożone reguły, App Check, budżet i alerty.
-7. Po poprawkach ponownie uruchomić całe 141 testów, testy nowych negatywnych
-   przypadków, build produkcyjny oraz kontrolowany test na osobnym projekcie.
+Poniższa lista zastępuje wcześniejsze ogólne zalecenie „wykonać checklistę”.
+Nowa wersja nie jest gotowa do wdrożenia produkcyjnego, dopóki każdy punkt
+z dwóch pierwszych grup nie zostanie zamknięty dowodem.
+
+### Potwierdzone luki lub ryzyka wymagające naprawy
+
+1. **A1 — eskalacja profilu uprawnień.** Naprawa istnieje w kodzie i przeszła
+   testy automatyczne oraz ręczne przepływy testowe. Przed produkcją trzeba
+   potwierdzić aktywny release reguł w projekcie testowym, ponowić bezpośredni
+   atak Firestore i objąć wdrożeniem produkcyjnym jednocześnie wymagane reguły
+   oraz zgodny klient. Produkcja nie otrzymała jeszcze tej naprawy.
+2. **A2 — nadmiarowy odczyt danych pracownika.** Manager grafiku nadal może
+   odczytać cały dokument pracownika, w tym pola niepotrzebne do grafiku.
+   Należy przygotować osobną projekcję danych grafiku albo rozdzielić dane
+   prywatne i dostępowe oraz potwierdzić odmowę ich odczytu bez utraty funkcji
+   generatora, edytora i publikacji.
+3. **A3 — zależności z ostrzeżeniami bezpieczeństwa.** Osiągalne poprawki są
+   wdrożone i przetestowane w `gasteomanager---test`, z zachowaniem pilota IAM.
+   Zwykłe przywracanie kopii potwierdzono w chmurze, a rollback, porzuconą
+   operację, ponawianie odzyskiwania i retencję sprawdzono kontrolowanymi
+   awariami na Emulatorach. Dla pierwszego uruchomienia jednej restauracji nie
+   ma potrzeby powtarzać wszystkich sztucznych awarii w chmurze. Pozostaje
+   jednorazowy odczytowy test handlera pilota oraz uzupełniające testy trzech
+   triggerów sprzątania subskrypcji. Monitoring advisory jest stałą czynnością
+   operacyjną, a nie nieskończonym warunkiem zamknięcia A3. Szczegóły i
+   klasyfikację kontroli zawiera `docs/security-a3-dependency-audit.md`.
+4. **A4 — stary PIN i `pairing_codes`.** Lokalna naprawa usuwa trasę i sesję
+   `legacy_pin`, zatrzymuje generowanie oraz zapis starego PIN-u, całkowicie
+   blokuje `pairing_codes` w regułach i dodaje kontrolowany skrypt dry-run /
+   apply / verify. Bieżący lokalny PIN zatwierdzonej instalacji i aktualne
+   zaproszenia pozostają bez zmian. A4 nie jest jeszcze wdrożone ani
+   zweryfikowane na danych projektu; szczegóły zawiera
+   `docs/security-a4-legacy-pin-audit.md`.
+5. **A5 — produkcja jako alias `default`.** `.firebaserc` nadal umożliwia
+   przypadkowe `firebase deploy` do `gastromanager-ddcc9`. Produkcja musi
+   wymagać osobnego, jawnego i potwierdzanego polecenia lub CI kontrolującego
+   projekt, gałąź i zakres. Zwykły alias domyślny nie może wskazywać produkcji.
+
+### Wymagane kontrole konfiguracji przed produkcją
+
+6. **Aktywne reguły i indeksy.** Porównać wdrożone reguły i indeksy
+   produkcji z zaakceptowaną rewizją repozytorium; wykonać negatywne testy A1,
+   separacji restauracji, sesji urządzeń, kopii, dyspozycji i powiadomień.
+7. **IAM Functions i build.** Pilotaż jednej funkcji w projekcie testowym
+   potwierdził rozdzielenie runtime/build na poziomie platformy, lecz handler
+   czeka na test odczytowy. Trzeba go zaliczyć, następnie etapowo objąć
+   pozostałe Functions i dopiero po testach odbierać stare role. Produkcyjny
+   IAM nie był odczytywany; przed zmianą wymaga osobnego odczytowego audytu i
+   kopii polityk. Żadne konto wykonawcze nie powinno pozostać z `Editor`.
+8. **Sekrety i tożsamości wywołujące.** Dostęp do trzech sekretów Web Push
+   ma otrzymać wyłącznie runtime dostawy powiadomień. Eventarc i Scheduler
+   muszą mieć jawne konta z Invokerem tylko na swoich usługach. Role
+   Google-managed service agents pozostają zgodne z dokumentacją Google.
+9. **Firebase Auth i adresy aplikacji.** Sprawdzić dostawców logowania,
+   autoryzowane domeny, ochronę przed enumeracją e-maili, szablony i Action URL,
+   blokowanie kont oraz silne uwierzytelnienie właściciela. Decyzja o MFA musi
+   być jawna przed uruchomieniem produkcyjnym.
+10. **App Check i klucz API.** Zweryfikować ograniczenia klucza klienta,
+    zarejestrować produkcyjne aplikacje i przeprowadzić okres monitorowania App
+    Check przed ewentualnym enforcementem. Enforcement nie może zostać
+    włączony bez testu PWA i urządzeń pracowników.
+11. **Koszty, logi i retencja.** Ustawić budżet oraz alerty dla Functions,
+    Firestore, Eventarc, Scheduler, Secret Manager, logów i transferu; włączyć
+    uzgodnione sprzątanie obrazów Artifact Registry i zakończonych operacji
+    kopii bez usuwania danych potrzebnych do odzyskania.
+12. **Dane i migracje.** Przed zmianami A2/A4 zinwentaryzować osierocone
+    członkostwa, stare `archived: true`, PIN-y, `pairing_codes`, sesje i
+    zaproszenia. Każda migracja wymaga kopii, raportu dry-run i osobnej zgody;
+    nie może być uruchamiana automatycznie przez klienta.
+13. **Próba generalna.** Po zamknięciu punktów 1–12 uruchomić pełne testy
+    jednostkowe i Emulatorów, build produkcyjny, test PWA/push/PDF/kopii oraz
+    kontrolowane wdrożenie testowe z planem powrotu. Dopiero zaakceptowany
+    wynik pozwala przygotować osobne polecenie produkcyjne.
+
+## Następny proponowany etap: A2
+
+Następny etap powinien dotyczyć wyłącznie rozdzielenia danych potrzebnych
+Grafikowi od prywatnych danych pracownika. Nie należy łączyć go z usuwaniem
+legacy PIN-u ani migracją A4.
+
+**Warunek zakończenia:** użytkownik z `can_manage_schedule`, ale bez
+`can_manage_employees`, nadal może utworzyć, wygenerować, edytować i
+opublikować grafik, natomiast bezpośrednie odczyty pól prywatnych, danych
+wynagrodzenia, danych dostępowych i legacy PIN-u są odrzucane przez reguły na
+Emulatorze. Formularz pracownika i kopie zachowują pełne dane wyłącznie dla
+dotychczas uprawnionych osób, a migracja/projekcja ma test zgodności i plan
+powrotu.
 
 ## Może poczekać po wdrożeniu tylko po świadomej akceptacji ryzyka
 

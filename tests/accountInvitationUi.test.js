@@ -25,20 +25,37 @@ test('akcje zaproszenia mają efekt naciśnięcia i widoczne potwierdzenia', asy
   assert.match(source, /role="status"/)
 })
 
-test('formularz pracownika pokazuje jeden prosty przepływ dostępu', async () => {
+test('formularz pracownika pokazuje odblokowanie przed nowym zaproszeniem', async () => {
   const source = await readSource('src/views/UstawieniaZespoluView.vue')
   const template = source.slice(0, source.indexOf('<script setup>'))
 
   assert.match(template, /Dodaj urządzenie/)
+  assert.match(template, /Przywróć dostęp/)
+  assert.match(template, /Czy przywrócić dostęp pracownika\?/)
+  assert.match(template, /accountRestoreError/)
+  assert.match(template, /role="alert"/)
+  assert.match(
+    template,
+    /Poprzednie urządzenia, sesje i zaproszenia nie zostaną przywrócone\./
+  )
   assert.match(template, /Usuń urządzenie/)
   assert.doesNotMatch(template, /Zablokuj dostęp/)
-  assert.doesNotMatch(template, /Przywróć dostęp/)
-  assert.doesNotMatch(template, /Dostęp zablokowany/)
   assert.doesNotMatch(template, />Odłącz wszystkie urządzenia</)
   assert.doesNotMatch(template, /Brak aktywnych urządzeń/)
   assert.doesNotMatch(template, /Aktywne członkostwo/)
   assert.doesNotMatch(template, /PIN starszego logowania/)
   assert.doesNotMatch(template, /Paruj urządzenie/)
+
+  const restoreHandler = source.slice(
+    source.indexOf('const restoreEmployeeAccess'),
+    source.indexOf('const updateEmployeeAccountActive')
+  )
+  assert.match(restoreHandler, /createEmployeeAccessInvitation/)
+  assert.match(restoreHandler, /restoreBlocked:\s*true/)
+  assert.match(restoreHandler, /showIdentityInvitation\(invitation\)/)
+  assert.match(restoreHandler, /accountRestoreError\.value = getAccountActionError/)
+  assert.doesNotMatch(restoreHandler, /setEmployeeAccountActive/)
+  assert.doesNotMatch(restoreHandler, /accountAccessMessage\.value = getAccountActionError/)
 })
 
 test('wyłączenie konta wymaga potwierdzenia i chroni historię', async () => {

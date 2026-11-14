@@ -3,7 +3,6 @@ import {
   getAuth,
   onAuthStateChanged
 } from 'firebase/auth'
-import { useEmployeeAuthStore } from './stores/employeeAuthStore.js' // <-- NOWOŚĆ: Importujemy nasz sklep z uprawnieniami
 import { useAccountSessionStore } from './stores/accountSessionStore.js'
 import { useAuthorizationStore } from './stores/authorizationStore.js'
 import {
@@ -14,7 +13,6 @@ import { rememberNotificationRoute } from './utils/notificationNavigation.js'
 import { getHelpTopic } from './help/helpCatalog.js'
 import { resolveHelpArticleAccess } from './utils/helpSystem.js'
 import {
-  hasStoredLegacyPinSession,
   ensureAccountSessionForRoute,
   EMAIL_ACTION_PATH,
   EMAIL_VERIFICATION_ALIAS_PATH,
@@ -54,8 +52,8 @@ const routes = [
   { path: '/profile-uprawnien', name: 'ProfileUprawnien', component: () => import('./views/UstawieniaProfiliView.vue') },
   { path: '/stanowiska-grafik', name: 'StanowiskaGrafikowe', component: () => import('./views/StanowiskaGrafikoweView.vue') },
   { path: '/zespol', name: 'Zespol', component: () => import('./views/UstawieniaZespoluView.vue') },
-  { path: '/logowanie', name: 'LogowaniePIN', component: () => import('./views/PinLoginView.vue') },
-  { path: '/terminal', name: 'Terminal', component: () => import('./views/TerminalView.vue') },
+  { path: '/logowanie', redirect: '/login' },
+  { path: '/terminal', redirect: '/login' },
   { path: '/grafik', name: 'GrafikHome', component: () => import('./views/grafik/GrafikHomeView.vue') },
   { path: '/grafik/kalendarz', name: 'GrafikKalendarzZmian', component: () => import('./views/grafik/GrafikKalendarzZmianView.vue') },
   { path: '/grafik/tworzenie', name: 'GrafikTworzenie', component: () => import('./views/grafik/GrafikTworzenieView.vue') },
@@ -107,7 +105,6 @@ router.beforeEach(async (to, from, next) => {
   // nią bootstrapu konta ani strażników wymagających istniejącej sesji.
   if (isPublicAuthFlowRoute(to)) return next()
 
-    const employeeStore = useEmployeeAuthStore()
     const accountSessionStore = useAccountSessionStore()
     const authorizationStore = useAuthorizationStore()
     const firebaseUser = await getResolvedFirebaseUser()
@@ -154,21 +151,9 @@ router.beforeEach(async (to, from, next) => {
     }))
   }
 
-  const hasSavedEmployeeSession = hasStoredLegacyPinSession(localStorage)
-
-  if (
-    hasSavedEmployeeSession &&
-    !employeeStore.isInitialized
-  ) {
-    await employeeStore.initSession()
-  }
-
-  const hasEmployeeSession =
-    Boolean(employeeStore.currentEmployee)
   const authenticationRedirect = resolveRouteAuthenticationRedirect({
     route: to,
-    hasFirebaseSession: Boolean(firebaseUser),
-    hasLegacyPinSession: hasEmployeeSession
+    hasFirebaseSession: Boolean(firebaseUser)
   })
 
   if (authenticationRedirect) {
@@ -181,11 +166,6 @@ router.beforeEach(async (to, from, next) => {
       context: authorizationStore.context
     })
     if (helpAccess === 'denied') return next('/pomoc')
-  }
-
-  // Zalogowany pracownik chce wejść na logowanie -> odsyłamy na stronę główną.
-  if (hasEmployeeSession && (to.path === '/logowanie' || to.path === '/login' || to.path === '/rejestracja')) {
-    return next('/') 
   }
 
   const requiredPermissions = getRoutePermissionRequirement(to.path)

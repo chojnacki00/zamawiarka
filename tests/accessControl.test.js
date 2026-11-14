@@ -108,7 +108,7 @@ test('brak lub zablokowane członkostwo nie daje dostępu', () => {
   assert.equal(accessContextHasPermission(blockedMembership, 'can_edit_products'), false)
 })
 
-test('sesja legacy PIN zachowuje tylko dozwolony odczyt', () => {
+test('parametry starej sesji PIN nie tworzą kontekstu dostępu', () => {
   const context = resolveAccessContext({
     legacySessionMode: 'legacy_pin',
     legacyRestaurantId: 'legacy-restaurant',
@@ -123,9 +123,9 @@ test('sesja legacy PIN zachowuje tylko dozwolony odczyt', () => {
     }
   })
 
-  assert.equal(context.principal, ACCESS_PRINCIPALS.LEGACY_PIN)
-  assert.equal(context.restaurantId, 'legacy-restaurant')
-  assert.equal(accessContextHasPermission(context, 'can_view_zamawiarka'), true)
+  assert.equal(context.principal, ACCESS_PRINCIPALS.NONE)
+  assert.equal(context.restaurantId, null)
+  assert.equal(accessContextHasPermission(context, 'can_view_zamawiarka'), false)
   assert.equal(accessContextHasPermission(context, 'can_edit_products'), false)
   assert.equal(accessContextHasPermission(context, 'can_manage_schedule'), false)
 })

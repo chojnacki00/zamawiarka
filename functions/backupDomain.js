@@ -4,7 +4,7 @@ const { createHash, timingSafeEqual } = require('node:crypto')
 const { maxBackupFileBytes: MAX_BACKUP_FILE_BYTES } = require('./backupLimits.json')
 
 const BACKUP_FORMAT = 'gastromanager-data-backup'
-const BACKUP_FORMAT_VERSION = 2
+const BACKUP_FORMAT_VERSION = 3
 const BACKUP_MODULE_VERSION = 1
 const BACKUP_INTEGRITY_ALGORITHM = 'sha256'
 const MAX_BACKUP_DOCUMENT_BYTES = 900 * 1024
@@ -41,7 +41,6 @@ const ZAMAWIARKA_STATE_FIELDS = Object.freeze([
 ])
 
 const EMPLOYEE_ACCESS_FIELDS = Object.freeze([
-  'permissionProfileId',
   'authUid',
   'accountUid',
   'linkedAuthUid',
@@ -84,6 +83,12 @@ const MODULE_DEFINITIONS = Object.freeze({
     collection: 'orders',
     restorePolicy: 'automatic',
     restoreDocumentIdField: true
+  }),
+  accessProfileDefinitions: Object.freeze({
+    label: 'Definicje profili uprawnień',
+    kind: 'collection',
+    collection: 'permissionProfiles',
+    restorePolicy: 'automatic'
   }),
   employees: Object.freeze({
     label: 'Pracownicy i kompetencje',
@@ -185,12 +190,6 @@ const MODULE_DEFINITIONS = Object.freeze({
     collection: 'grafik_opublikowane_dni',
     restorePolicy: 'automatic',
     restoreDocumentIdField: true
-  }),
-  accessProfileDefinitions: Object.freeze({
-    label: 'Definicje profili uprawnień',
-    kind: 'collection',
-    collection: 'permissionProfiles',
-    restorePolicy: 'manual'
   })
 })
 
@@ -405,16 +404,6 @@ const findFieldsDeep = (value, fields = [], result = new Set()) => {
 const sanitizeModuleDocument = (moduleKey, data) => {
   const definition = MODULE_DEFINITIONS[moduleKey]
   if (!definition) throw new Error(`Nieznany moduł „${moduleKey}”.`)
-  if (moduleKey === 'accessProfileDefinitions') {
-    return {
-      name: String(data?.name || data?.nazwa || '').trim(),
-      description: String(data?.description || '').trim(),
-      active: data?.active !== false,
-      uprawnienia: isPlainObject(data?.uprawnienia)
-        ? { ...data.uprawnienia }
-        : {}
-    }
-  }
   return omitFieldsDeep(data, definition.strippedFields)
 }
 
@@ -673,6 +662,7 @@ const validateReferences = modules => {
   const positionIds = ids('positions')
   const groupIds = ids('employeeGroups')
   const profileIds = ids('employmentProfiles')
+  const permissionProfileIds = ids('accessProfileDefinitions')
   const demandModelIds = ids('demandModels')
   const availabilityPeriodIds = ids('availabilityPeriods')
   const scheduleIds = ids('schedules')
@@ -681,6 +671,21 @@ const validateReferences = modules => {
   if (present('employees')) {
     modules.employees.records.forEach(record => {
       const data = record.data
+      const permissionProfileId = data.permissionProfileId
+      if (
+        permissionProfileId !== undefined &&
+        permissionProfileId !== null &&
+        (typeof permissionProfileId !== 'string' || !permissionProfileId.trim())
+      ) {
+        errors.push(`Pracownik „${record.id}” ma nieprawidłowe przypisanie profilu uprawnień.`)
+      } else if (
+        present('accessProfileDefinitions') &&
+        typeof permissionProfileId === 'string' &&
+        permissionProfileId.trim() &&
+        !permissionProfileIds.has(permissionProfileId.trim())
+      ) {
+        errors.push(`Pracownik „${record.id}” odwołuje się do brakującego profilu uprawnień „${permissionProfileId.trim()}”.`)
+      }
       if (isRemovedEmployeeReferenceRecord(data)) return
       if (present('positions')) {
         const assignments = Array.isArray(data.positionAssignments)
@@ -864,6 +869,16 @@ const validateBackupFile = backup => {
   Object.entries(backup.modules).forEach(([moduleKey, module]) => {
     validateModule(moduleKey, module)
   })
+  const includesEmployees = Object.hasOwn(backup.modules, 'employees')
+  const includesPermissionProfiles = Object.hasOwn(
+    backup.modules,
+    'accessProfileDefinitions'
+  )
+  if (includesEmployees !== includesPermissionProfiles) {
+    throw new Error(
+      'Kopia musi zawierać razem pracowników i profile uprawnień albo nie zawierać żadnego z tych modułów.'
+    )
+  }
   const includedModules = [...backup.scope.includedModules].sort()
   const actualModules = Object.keys(backup.modules).sort()
   if (canonicalize(includedModules) !== canonicalize(actualModules) ||

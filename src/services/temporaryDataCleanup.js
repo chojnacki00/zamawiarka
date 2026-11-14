@@ -84,33 +84,6 @@ export const cleanupExpiredInvitations = async ({
   deleteBatch: deleteInvitationBatch(db)
 })
 
-export const cleanupExpiredPairingCodes = async ({
-  db,
-  restaurantId,
-  now = new Date()
-} = {}) => runScopedCleanupBatches({
-  restaurantId,
-  batchSize: FIRESTORE_CLEANUP_BATCH_SIZE,
-  loadBatch: async () => {
-    const snapshot = await getDocs(query(
-      collection(db, 'pairing_codes'),
-      where('companyUid', '==', restaurantId)
-    ))
-    return snapshot.docs
-      .filter(document => isExpiredTemporaryDocument({
-        expiresAt: document.data().expiresAt,
-        now
-      }))
-      .map(document => ({
-        ref: document.ref,
-        restaurantId: document.data().companyUid,
-        collectionName: 'pairing_codes'
-      }))
-  },
-  expectedCollection: 'pairing_codes',
-  deleteBatch: deleteFirestoreBatch(db)
-})
-
 export const cleanupDisconnectedDeviceSessions = async ({
   db,
   restaurantId,
