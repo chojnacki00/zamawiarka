@@ -794,6 +794,20 @@ z dwóch pierwszych grup nie zostanie zamknięty dowodem.
    autoryzowane domeny, ochronę przed enumeracją e-maili, szablony i Action URL,
    blokowanie kont oraz silne uwierzytelnienie właściciela. Decyzja o MFA musi
    być jawna przed uruchomieniem produkcyjnym.
+
+### Sprawdzenie ochrony przed rozpoznawaniem adresów e-mail
+
+W projekcie testowym otwórz **Firebase Console → Authentication → Settings →
+User account management → User actions**. Ustawienie **Email enumeration
+protection** powinno być włączone. Sprawdzenie jest odczytowe i nie wymaga
+zmiany limitów API.
+
+Następnie z ekranu **Nie pamiętasz hasła?** wykonaj próbę dla własnego konta
+testowego oraz nieistniejącego adresu. Interfejs powinien w obu przypadkach
+pokazać ten sam neutralny komunikat. Nie porównuj dostarczenia wiadomości dla
+obcego adresu i nie zapisuj adresów z testu w logach. Przy błędnym haśle
+Firebase powinien zwracać ogólny błąd logowania, a nie informację, czy konto
+istnieje.
 10. **App Check i klucz API.** Zweryfikować ograniczenia klucza klienta,
     zarejestrować produkcyjne aplikacje i przeprowadzić okres monitorowania App
     Check przed ewentualnym enforcementem. Enforcement nie może zostać
