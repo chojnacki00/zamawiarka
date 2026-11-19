@@ -1,5 +1,6 @@
 import { pathToFileURL } from 'node:url'
 import { initializeFirebaseAdminFirestore } from './firebaseAdminClient.mjs'
+import { assertDevelopmentFirebaseProject } from '../src/utils/firebaseProjectPolicy.js'
 
 export const LEGACY_EMPLOYEE_ACCESS_FIELDS = Object.freeze([
   'pin',
@@ -29,9 +30,9 @@ export const parseLegacyAccessCleanupArguments = argv => {
       'Podaj jawnie --project oraz --restaurant. Domyślnie wykonywany jest tylko dry-run.'
     )
   }
-  if (options.projectId === 'gastromanager-ddcc9') {
-    throw new Error('Ten skrypt nie może zostać uruchomiony dla projektu produkcyjnego.')
-  }
+  assertDevelopmentFirebaseProject(options.projectId, {
+    operation: 'Czyszczenie starego dostępu pracowników'
+  })
   if (options.apply && options.verify) {
     throw new Error('Użyj osobno --apply albo --verify.')
   }

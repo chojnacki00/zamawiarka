@@ -30,6 +30,7 @@
               @input="passwordError = ''"
             >
           </label>
+          <PasswordRequirements :password="newPassword" />
           <p v-if="passwordError" class="field-error">{{ passwordError }}</p>
         </template>
 
@@ -58,6 +59,7 @@
 import { computed, onMounted, ref } from 'vue'
 import { useRoute } from 'vue-router'
 import { auth } from '../firebase.js'
+import PasswordRequirements from '../components/common/PasswordRequirements.vue'
 import {
   completeEmailAction,
   EMAIL_ACTION_MODES,

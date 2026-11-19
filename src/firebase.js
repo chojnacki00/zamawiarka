@@ -44,7 +44,8 @@ if (emulatorRequested && viteEnvironment.DEV !== true) {
 const {
   firebaseConfig,
   useFirebaseEmulators,
-  useFirebaseTestProject
+  useFirebaseTestProject,
+  useFirebaseMainProject
 } = resolveFirebaseRuntimeConfig({
   environment: viteEnvironment,
   productionConfig: productionFirebaseConfig,
@@ -52,7 +53,11 @@ const {
 });
 
 if (useFirebaseTestProject) {
-  console.info(`Lokalny tryb Firebase Test: ${firebaseConfig.projectId}`);
+  console.info(`Lokalny tryb Firebase Development: ${firebaseConfig.projectId}`);
+}
+
+if (useFirebaseMainProject) {
+  console.info(`Jawny build aplikacji głównej: ${firebaseConfig.projectId}`);
 }
 
 // Initialize Firebase
@@ -109,5 +114,6 @@ export {
   db,
   functions,
   useFirebaseEmulators,
-  useFirebaseTestProject
+  useFirebaseTestProject,
+  useFirebaseMainProject
 };

@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
 import { readFile } from 'node:fs/promises'
+import { PROTECTED_FIREBASE_PROJECT_IDS } from '../src/utils/firebaseProjectPolicy.js'
 
 const readJson = async path => JSON.parse(await readFile(path, 'utf8'))
 const [centralConfig, firebaseConfig] = await Promise.all([
@@ -12,10 +13,10 @@ assert.match(
   /^demo-/,
   'Projekt Emulatorów musi używać identyfikatora zaczynającego się od demo-.'
 )
-assert.notEqual(
-  centralConfig.projectId,
-  'gastromanager-ddcc9',
-  'Testy nie mogą używać produkcyjnego projectId.'
+assert.equal(
+  PROTECTED_FIREBASE_PROJECT_IDS.includes(centralConfig.projectId),
+  false,
+  'Emulatory nie mogą używać chronionego projectId.'
 )
 assert.equal(firebaseConfig.emulators.auth.host, centralConfig.host)
 assert.equal(firebaseConfig.emulators.auth.port, centralConfig.authPort)

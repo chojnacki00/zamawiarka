@@ -7,6 +7,53 @@ import {
   TEST_FIREBASE_PROJECT_ID
 } from '../src/utils/firebaseRuntimeConfig.js'
 
+export const DEVELOPMENT_PUBLIC_APP_URL =
+  'https://project-479adea6-3e19-4075-af7.web.app'
+export const MAIN_PUBLIC_APP_HOSTNAME = 'gastromanager-app.web.app'
+
+const normalize = value => String(value || '').trim().replace(/\/+$/, '')
+
+export const assertDevelopmentPublicAppUrl = value => {
+  const normalized = normalize(value)
+  if (!normalized) {
+    throw new Error(
+      'Brak VITE_PUBLIC_APP_URL dla projektu rozwojowego.'
+    )
+  }
+  let parsed
+  try {
+    parsed = new URL(normalized)
+  } catch {
+    throw new Error('VITE_PUBLIC_APP_URL nie jest prawidłowym adresem HTTPS.')
+  }
+  if (parsed.hostname === MAIN_PUBLIC_APP_HOSTNAME) {
+    throw new Error(
+      'Build development nie może używać domeny aplikacji głównej ' +
+      `${MAIN_PUBLIC_APP_HOSTNAME}.`
+    )
+  }
+  if (
+    parsed.protocol !== 'https:' ||
+    parsed.origin !== DEVELOPMENT_PUBLIC_APP_URL ||
+    parsed.pathname !== '/' ||
+    parsed.search ||
+    parsed.hash
+  ) {
+    throw new Error(
+      `Build development wymaga VITE_PUBLIC_APP_URL=${DEVELOPMENT_PUBLIC_APP_URL}.`
+    )
+  }
+  return DEVELOPMENT_PUBLIC_APP_URL
+}
+
+export const resolveDevelopmentPublicAppUrl = ({
+  environment = {},
+  processEnvironment = process.env
+} = {}) => assertDevelopmentPublicAppUrl(
+  normalize(processEnvironment.VITE_PUBLIC_APP_URL) ||
+  normalize(environment.VITE_PUBLIC_APP_URL)
+)
+
 export const loadAndValidateFirebaseTestConfig = async ({
   cwd = process.cwd()
 } = {}) => {
@@ -46,5 +93,6 @@ export const loadAndValidateFirebaseTestConfig = async ({
   if (firebaseConfig.projectId !== TEST_FIREBASE_PROJECT_ID) {
     throw new Error('Nie potwierdzono właściwego projektu testowego.')
   }
+  resolveDevelopmentPublicAppUrl({ environment })
   return firebaseConfig
 }

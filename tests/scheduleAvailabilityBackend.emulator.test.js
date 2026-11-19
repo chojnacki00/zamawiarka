@@ -145,6 +145,14 @@ const demandModelSnapshot = {
 const seedScenario = async clients => {
   const future = Timestamp.fromMillis(Date.now() + 24 * 60 * 60 * 1000)
   const documents = [
+    [`restaurants/${restaurantId}`, {
+      id: restaurantId,
+      name: 'Restauracja testowa',
+      ownerAuthUid: 'availability-owner',
+      status: 'active',
+      createdAt: Timestamp.now(),
+      updatedAt: Timestamp.now()
+    }],
     [`users/${restaurantId}/grafik_okresy_dyspozycji/period-1`, {
       id: 'period-1',
       name: 'Okres testowy',

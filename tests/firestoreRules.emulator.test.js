@@ -32,6 +32,10 @@ import {
   cleanupDisconnectedDeviceSessions,
   cleanupExpiredInvitations
 } from '../src/services/temporaryDataCleanup.js'
+import {
+  setLocalPin,
+  verifyLocalPin
+} from '../src/utils/localPinLock.js'
 
 let testEnv
 const AUTH_TIME = 1700000000
@@ -1491,6 +1495,96 @@ test('blokada odłącza sesje i zaproszenie, a przywrócenie tworzy wyłącznie 
     ))
     assert.equal(oldSession.data().status, 'disconnected')
   })
+})
+
+test('zapomniany PIN wymaga nowego zaproszenia, a ta sama instalacja ustawia nowy PIN bez zmiany konta', async () => {
+  const newTokenHash = '6'.repeat(64)
+  const oldDeviceId = 'device-restaurant-a-employee-auth'
+  const newDeviceId = `device-employee-auth-${AUTH_TIME}`
+  const stored = new Map()
+  const storage = {
+    getItem: key => stored.get(key) ?? null,
+    setItem: (key, value) => stored.set(key, value),
+    removeItem: key => stored.delete(key)
+  }
+
+  await seedOwner()
+  await seedEmployeeAccess()
+  await seed([['users/restaurant-a/app/state', { suppliers: [] }]])
+
+  const ownerDb = context({
+    uid: 'owner-auth',
+    email: 'owner@example.com'
+  }).firestore()
+  const employeeDb = context({
+    uid: 'employee-auth',
+    email: 'employee@example.com'
+  }).firestore()
+  const employeeRef = doc(
+    employeeDb,
+    'users/restaurant-a/employees/employee-1'
+  )
+  const employeeBefore = (await getDoc(employeeRef)).data()
+
+  await setLocalPin({
+    authUid: 'employee-auth',
+    deviceId: oldDeviceId,
+    pin: '0302',
+    storage,
+    cryptoImpl: globalThis.crypto,
+    iterations: 1
+  })
+  await assertSucceeds(getDoc(doc(employeeDb, 'users/restaurant-a/app/state')))
+
+  await assertSucceeds(deleteDoc(doc(
+    ownerDb,
+    `restaurants/restaurant-a/members/employee-auth/deviceSessions/${AUTH_TIME}`
+  )))
+  await assertFails(getDoc(doc(employeeDb, 'users/restaurant-a/app/state')))
+
+  await assertSucceeds(replaceIdentityInvitation({
+    db: ownerDb,
+    options: {
+      tokenHash: newTokenHash,
+      purpose: 'DEVICE_ENROLLMENT',
+      targetAuthUid: 'employee-auth'
+    }
+  }))
+  await assertSucceeds(acceptIdentityInvitation({
+    db: employeeDb,
+    tokenHash: newTokenHash,
+    purpose: 'DEVICE_ENROLLMENT'
+  }))
+  await assertSucceeds(getDoc(doc(employeeDb, 'users/restaurant-a/app/state')))
+
+  await setLocalPin({
+    authUid: 'employee-auth',
+    deviceId: newDeviceId,
+    pin: '2304',
+    storage,
+    cryptoImpl: globalThis.crypto,
+    iterations: 1
+  })
+  assert.equal((await verifyLocalPin({
+    authUid: 'employee-auth',
+    deviceId: newDeviceId,
+    pin: '0302',
+    storage,
+    cryptoImpl: globalThis.crypto
+  })).ok, false)
+  assert.equal((await verifyLocalPin({
+    authUid: 'employee-auth',
+    deviceId: newDeviceId,
+    pin: '2304',
+    storage,
+    cryptoImpl: globalThis.crypto
+  })).ok, true)
+
+  assert.deepEqual((await getDoc(employeeRef)).data(), employeeBefore)
+  assert.equal((await getDoc(doc(
+    employeeDb,
+    `restaurants/restaurant-a/members/employee-auth/deviceSessions/${AUTH_TIME}`
+  ))).data().deviceId, newDeviceId)
 })
 
 test('przywrócenie dostępu reaktywuje atomowo tylko bieżącą odłączoną sesję z tym samym auth_time', async () => {

@@ -161,6 +161,20 @@
         GastroManager © 2026
       </div>
     </div>
+
+    <AppConfirmationDialog
+      :open="isLogoutConfirmationOpen"
+      :title="authorizationStore.isOwner ? 'Wylogować się?' : 'Zablokować aplikację?'"
+      :message="authorizationStore.isOwner
+        ? 'Zakończysz sesję właściciela w aplikacji.'
+        : 'Aplikacja wróci do ekranu PIN. Powiadomienia systemowe pozostaną aktywne.'"
+      :confirm-label="authorizationStore.isOwner ? 'Wyloguj się' : 'Zablokuj'"
+      :pending-label="authorizationStore.isOwner ? 'Wylogowywanie…' : 'Blokowanie…'"
+      :pending="logoutPending"
+      :danger="authorizationStore.isOwner"
+      @cancel="isLogoutConfirmationOpen = false"
+      @confirm="confirmLogout"
+    />
   </div>
 </template>
 
@@ -171,6 +185,7 @@ import { useAuthStore } from '../stores/authStore.js'
 import { useEmployeeAuthStore } from '../stores/employeeAuthStore.js'
 import { useAuthorizationStore } from '../stores/authorizationStore.js'
 import SettingsGearIcon from '../components/common/SettingsGearIcon.vue'
+import AppConfirmationDialog from '../components/common/AppConfirmationDialog.vue'
 
 const router = useRouter()
 const authStore = useAuthStore()
@@ -179,6 +194,8 @@ const authorizationStore = useAuthorizationStore()
 
 const appVersion = ref('3.1.0')
 const aktywneModuly = ref(['zamawiarka', 'rentownosc', 'grafik'])
+const isLogoutConfirmationOpen = ref(false)
+const logoutPending = ref(false)
 
 const currentCompany = computed(() => authStore.currentCompany)
 
@@ -224,8 +241,17 @@ const canSeeSettings = computed(() => {
 
 
 const logout = () => {
-  if (authStore.logout) {
-    authStore.logout()
+  if (!logoutPending.value) isLogoutConfirmationOpen.value = true
+}
+
+const confirmLogout = async () => {
+  if (logoutPending.value || !authStore.logout) return
+  logoutPending.value = true
+  try {
+    await authStore.logout()
+    isLogoutConfirmationOpen.value = false
+  } finally {
+    logoutPending.value = false
   }
 }
 

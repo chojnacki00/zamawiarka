@@ -102,6 +102,7 @@ export const useAccountSessionStore = defineStore(
     const isLoading = ref(false)
     const error = ref('')
     const accessRevoked = ref(false)
+    const restaurantSuspended = ref(false)
     const deviceApprovalRequired = ref(false)
     const currentDeviceSession = ref(null)
     const localPinConfigured = ref(false)
@@ -112,13 +113,16 @@ export const useAccountSessionStore = defineStore(
     const requiresRestaurantSelection = ref(false)
 
     let unsubscribeMembership = null
+    let unsubscribeRestaurant = null
     let unsubscribeEmployee = null
     let unsubscribePermissionProfile = null
     let permissionProfileListenerGeneration = 0
     let unsubscribeDeviceSession = null
+    let unsubscribeSuspendedRestaurant = null
     let isHandlingDeviceDisconnect = false
     const deviceRemovalCoordinator = createDeviceRemovalCoordinator()
     let businessAccessValidationPromise = null
+    let blockedAccessRecheckPromise = null
     const applicationLockCleanupHandlers = new Set()
 
     const employeeAuthStore = useEmployeeAuthStore()
@@ -176,13 +180,17 @@ export const useAccountSessionStore = defineStore(
     const stopSensitiveListeners = () => {
       permissionProfileListenerGeneration += 1
       if (unsubscribeMembership) unsubscribeMembership()
+      if (unsubscribeRestaurant) unsubscribeRestaurant()
       if (unsubscribeEmployee) unsubscribeEmployee()
       if (unsubscribePermissionProfile) unsubscribePermissionProfile()
       if (unsubscribeDeviceSession) unsubscribeDeviceSession()
+      if (unsubscribeSuspendedRestaurant) unsubscribeSuspendedRestaurant()
       unsubscribeMembership = null
+      unsubscribeRestaurant = null
       unsubscribeEmployee = null
       unsubscribePermissionProfile = null
       unsubscribeDeviceSession = null
+      unsubscribeSuspendedRestaurant = null
     }
 
     const registerApplicationLockCleanup = handler => {
@@ -222,6 +230,7 @@ export const useAccountSessionStore = defineStore(
       permissionProfile.value = null
       permissions.value = {}
       currentDeviceSession.value = null
+      restaurantSuspended.value = false
       deviceApprovalRequired.value = false
       localPinConfigured.value = false
       isPinLocked.value = false
@@ -253,6 +262,7 @@ export const useAccountSessionStore = defineStore(
       isMembershipContextReady.value = false
       isLoading.value = false
       accessRevoked.value = true
+      restaurantSuspended.value = false
       currentRestaurant.value = null
       if (membership) currentMembership.value = membership
       currentEmployee.value = null
@@ -260,6 +270,67 @@ export const useAccountSessionStore = defineStore(
       permissions.value = {}
       employeeAuthStore.clearAuthenticatedRestaurantContext()
       error.value = message
+    }
+
+    const watchSuspendedRestaurantStatus = ({ restaurantId, membership }) => {
+      if (unsubscribeSuspendedRestaurant) {
+        unsubscribeSuspendedRestaurant()
+        unsubscribeSuspendedRestaurant = null
+      }
+
+      const expectedAuthUid = authUser.value?.uid
+      if (!restaurantId || !expectedAuthUid) return
+
+      unsubscribeSuspendedRestaurant = onSnapshot(
+        doc(db, 'restaurants', restaurantId),
+        snapshot => {
+          if (
+            restaurantId !== currentRestaurantId.value ||
+            expectedAuthUid !== authUser.value?.uid ||
+            expectedAuthUid !== auth.currentUser?.uid
+          ) return
+
+          if (snapshot.exists() && snapshot.data().status === 'active') {
+            void recheckBlockedAccess().catch(caughtError => {
+              console.error(
+                'Nie udało się automatycznie sprawdzić odblokowanego dostępu:',
+                caughtError?.code || 'account/access-recheck-failed'
+              )
+              error.value =
+                'Nie udało się ponownie sprawdzić dostępu. Użyj przycisku poniżej.'
+            })
+          }
+        },
+        listenerError => {
+          if (
+            restaurantId !== currentRestaurantId.value ||
+            expectedAuthUid !== authUser.value?.uid
+          ) return
+          console.error(
+            'Nie udało się obserwować odblokowania restauracji:',
+            listenerError?.code || 'account/restaurant-status-listener-failed'
+          )
+        }
+      )
+    }
+
+    const handleRestaurantSuspended = (membership = null) => {
+      const restaurantId = currentRestaurantId.value
+      runApplicationLockCleanup()
+      stopSensitiveListeners()
+      isMembershipContextReady.value = false
+      isLoading.value = false
+      accessRevoked.value = true
+      restaurantSuspended.value = true
+      currentRestaurant.value = null
+      if (membership) currentMembership.value = membership
+      currentEmployee.value = null
+      permissionProfile.value = null
+      permissions.value = {}
+      employeeAuthStore.clearAuthenticatedRestaurantContext()
+      error.value =
+        'Restauracja została zablokowana przez administratora aplikacji.'
+      watchSuspendedRestaurantStatus({ restaurantId, membership })
     }
 
     const handleBusinessPermissionDenied = async ({
@@ -357,6 +428,7 @@ export const useAccountSessionStore = defineStore(
       permissions.value = {}
       employeeAuthStore.clearAuthenticatedRestaurantContext()
       accessRevoked.value = false
+      restaurantSuspended.value = false
       deviceApprovalRequired.value = true
       deviceAccessState.value = status
       pinAccessFailure.value = isSuspended
@@ -441,6 +513,7 @@ export const useAccountSessionStore = defineStore(
         'members',
         authUser.value.uid
       )
+      const restaurantRef = doc(db, 'restaurants', restaurantId)
       const handleContextListenerError = (source, listenerError) => {
         void handleBusinessPermissionDenied({
           error: listenerError,
@@ -463,6 +536,19 @@ export const useAccountSessionStore = defineStore(
 
       let listenedPermissionProfileId =
         currentMembership.value?.permissionProfileId || null
+
+      unsubscribeRestaurant = onSnapshot(restaurantRef, snapshot => {
+        if (!snapshot.exists() || snapshot.data().status !== 'active') {
+          handleRestaurantSuspended(currentMembership.value)
+          return
+        }
+        currentRestaurant.value = {
+          id: snapshot.id,
+          ...snapshot.data()
+        }
+      }, listenerError => {
+        handleContextListenerError('stanu restauracji', listenerError)
+      })
 
       const startPermissionProfileListener = profileId => {
         permissionProfileListenerGeneration += 1
@@ -691,9 +777,9 @@ export const useAccountSessionStore = defineStore(
             }
           }
 
-          // Pracownik nie może odczytać dokumentu restauracji przed
-          // zatwierdzeniem bieżącej sesji urządzenia. Nazwa zostanie pobrana
-          // dopiero po pozytywnej kontroli w loadMembershipContext.
+          // Przed zatwierdzeniem bieżącej sesji urządzenia pracownik nie może
+          // odczytać nawet podstawowego dokumentu restauracji. Status zostanie
+          // sprawdzony natychmiast po pozytywnej kontroli urządzenia.
           if (membership.role === 'employee') {
             return {
               ...membership,
@@ -719,11 +805,17 @@ export const useAccountSessionStore = defineStore(
             }
           }
 
+          const restaurant = restaurantSnapshot.exists()
+            ? restaurantSnapshot.data()
+            : null
           return {
             ...membership,
-            restaurantName: restaurantSnapshot.exists()
-              ? restaurantSnapshot.data().name || membership.restaurantId
-              : membership.restaurantId
+            membershipStatus: membership.status,
+            restaurantStatus: restaurant?.status || 'missing',
+            status: restaurant?.status === 'active'
+              ? membership.status
+              : 'blocked',
+            restaurantName: restaurant?.name || membership.restaurantId
           }
         }
       ))
@@ -858,6 +950,7 @@ export const useAccountSessionStore = defineStore(
       stopSensitiveListeners()
       isMembershipContextReady.value = false
       accessRevoked.value = false
+      restaurantSuspended.value = false
       error.value = ''
       currentRestaurant.value = null
       currentEmployee.value = null
@@ -881,6 +974,10 @@ export const useAccountSessionStore = defineStore(
         'restaurants',
         membership.restaurantId
       ))
+      if (!restaurantSnapshot.exists() || restaurantSnapshot.data().status !== 'active') {
+        handleRestaurantSuspended(membership)
+        return
+      }
       currentRestaurant.value = restaurantSnapshot.exists()
         ? { id: restaurantSnapshot.id, ...restaurantSnapshot.data() }
         : { id: membership.restaurantId, name: membership.restaurantName }
@@ -972,10 +1069,28 @@ export const useAccountSessionStore = defineStore(
       memberships.value = selection.activeMemberships
       requiresRestaurantSelection.value = selection.requiresSelection
 
+      const suspendedMembership = availableMemberships.find(membership => (
+        membership.membershipStatus === 'active' &&
+        membership.restaurantStatus === 'suspended'
+      ))
+
       if (
         availableMemberships.length > 0 &&
         selection.activeMemberships.length === 0
       ) {
+        if (suspendedMembership) {
+          currentRestaurantId.value = suspendedMembership.restaurantId
+          currentMembership.value = {
+            ...suspendedMembership,
+            status: suspendedMembership.membershipStatus
+          }
+          localStorage.setItem(
+            ACTIVE_RESTAURANT_KEY,
+            suspendedMembership.restaurantId
+          )
+          handleRestaurantSuspended(currentMembership.value)
+          return
+        }
         accessRevoked.value = true
         error.value = 'Dostęp do restauracji został zablokowany.'
       }
@@ -1000,6 +1115,7 @@ export const useAccountSessionStore = defineStore(
       memberships.value = []
       pendingInvitations.value = []
       accessRevoked.value = false
+      restaurantSuspended.value = false
       error.value = ''
       authUser.value = user || null
       isInitialized.value = false
@@ -1036,6 +1152,70 @@ export const useAccountSessionStore = defineStore(
 
       await initializeForUser(auth.currentUser, { force: true })
       return true
+    }
+
+    const recheckBlockedAccess = async () => {
+      const user = auth.currentUser
+      const restaurantId = currentRestaurantId.value ||
+        currentMembership.value?.restaurantId
+      const previousMembership = currentMembership.value
+      if (
+        !user ||
+        user.uid !== authUser.value?.uid ||
+        !accessRevoked.value ||
+        !restaurantId
+      ) return false
+
+      if (blockedAccessRecheckPromise) return blockedAccessRecheckPromise
+
+      blockedAccessRecheckPromise = (async () => {
+        await user.reload()
+        await user.getIdToken(true)
+
+        try {
+          const restaurantSnapshot = await getDoc(doc(
+            db,
+            'restaurants',
+            restaurantId
+          ))
+          if (
+            !restaurantSnapshot.exists() ||
+            restaurantSnapshot.data().status !== 'active'
+          ) return false
+        } catch (caughtError) {
+          if (!isPermissionDeniedError(caughtError)) throw caughtError
+          // Pełna inicjalizacja poniżej rozróżni odebrane członkostwo od
+          // odłączonego urządzenia. Nie traktujemy odmowy jako odblokowania.
+        }
+
+        await initializeForUser(user, { force: true })
+        const resolved = Boolean(
+          accessRevoked.value ||
+          hasActiveContext.value ||
+          isPinLocked.value ||
+          needsLocalPinSetup.value ||
+          deviceApprovalRequired.value ||
+          requiresRestaurantSelection.value
+        )
+        if (!resolved) {
+          currentRestaurantId.value = restaurantId
+          currentMembership.value = previousMembership
+          accessRevoked.value = true
+          restaurantSuspended.value = true
+          error.value =
+            'Nie udało się ponownie sprawdzić dostępu. Spróbuj ponownie.'
+          watchSuspendedRestaurantStatus({
+            restaurantId,
+            membership: previousMembership
+          })
+          return false
+        }
+        return !accessRevoked.value
+      })().finally(() => {
+        blockedAccessRecheckPromise = null
+      })
+
+      return blockedAccessRecheckPromise
     }
 
     const selectRestaurant = async restaurantId => {
@@ -2233,6 +2413,7 @@ export const useAccountSessionStore = defineStore(
       isLoading,
       error,
       accessRevoked,
+      restaurantSuspended,
       deviceApprovalRequired,
       currentDeviceSession,
       localPinConfigured,
@@ -2249,6 +2430,7 @@ export const useAccountSessionStore = defineStore(
       requiresAccountAction,
       initializeForUser,
       refreshAfterEmailVerification,
+      recheckBlockedAccess,
       selectRestaurant,
       acceptIdentityInvitation,
       createInvitation,

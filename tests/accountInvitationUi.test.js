@@ -153,10 +153,12 @@ test('ekrany dostępu używają tekstów użytkowych i opisanych pól PIN', asyn
     pinSource.slice(0, pinSource.indexOf('<script setup>'))
   ]) assert.doesNotMatch(source, />[^<]*Firebase/)
   assert.match(accountTemplate, /Dostęp do tej restauracji został zablokowany\./)
-  assert.match(accountTemplate, /Skontaktuj się z managerem, aby ponownie uzyskać dostęp\./)
+  assert.match(accountTemplate, /Skontaktuj się z właścicielem restauracji lub administratorem aplikacji\./)
   assert.match(accountTemplate, /<span>Wpisz PIN<\/span>/)
   assert.match(accountTemplate, /<span>Powtórz PIN<\/span>/)
   assert.match(accountTemplate, /PIN jest zapisany wyłącznie na tym urządzeniu\./)
+  assert.match(accountTemplate, /Masz dostęp do restauracji:/)
+  assert.match(accountTemplate, /sessionStore\.isOwner \? 'Wyloguj się' : 'Wyloguj to urządzenie'/)
   assert.match(accountTemplate, /pin\.length !== 4 \|\| pin !== pinConfirmation/)
 })
 

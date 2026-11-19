@@ -47,7 +47,9 @@ test('App korzysta z centralnego kontekstu i odrzuca snapshot starej restauracji
   assert.match(source, /RESTAURANT_DATA_STATUS\.MISSING/)
   assert.match(source, /persistRestaurantDataWhenReady/)
   assert.match(source, /isRestaurantSnapshotCurrent/)
-  assert.match(source, /loadRevision !== restaurantDataLoadRevision/)
+  assert.match(source, /const loadAuthUid = auth\.currentUser\?\.uid \|\| null/)
+  assert.match(source, /isRestaurantDataLoadCurrent\(\{/)
+  assert.match(source, /currentAuthUid: auth\.currentUser\?\.uid \|\| null/)
   assert.match(source, /clearTimeout\(saveTimeout\)/)
   assert.doesNotMatch(
     source,
@@ -119,4 +121,24 @@ test('App normalizuje słowniki legacy tylko w pamięci i serializuje je przed z
     source,
     /\{ \[field\]: serializeRestaurantList\(field, value\) \}/
   )
+})
+
+test('przycisk Zapisz pierwszego towaru używa osobnego zapisu dokumentu bez wtórnego zapisu pustego app/state', async () => {
+  const appSource = await readFile(
+    new URL('../src/App.vue', import.meta.url),
+    'utf8'
+  )
+  const viewSource = await readFile(
+    new URL('../src/views/ZamawiarkaView.vue', import.meta.url),
+    'utf8'
+  )
+  const saveStart = appSource.indexOf('const saveTowar = async () =>')
+  const saveEnd = appSource.indexOf('// TOWARY - USUWANIE', saveStart)
+  const saveSource = appSource.slice(saveStart, saveEnd)
+
+  assert.ok(saveStart >= 0 && saveEnd > saveStart)
+  assert.match(viewSource, /@click="saveTowar\(\)"[\s\S]*?>\s*Zapisz\s*<\/button>/)
+  assert.match(saveSource, /persistRestaurantProductChange\(/)
+  assert.match(saveSource, /persistProduct:\s*product\s*=>\s*setDoc\(/)
+  assert.doesNotMatch(saveSource, /scheduleSave\(\)/)
 })

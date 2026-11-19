@@ -295,17 +295,25 @@ const createVerifiedClient = async ({ role = 'owner', suffix = 'owner' } = {}) =
     emulatorConfig.functionsPort
   )
   apps.push(app)
-  await seed([[
-    `restaurants/${restaurantId}/members/${credential.user.uid}`,
-    {
+  await seed([
+    [`restaurants/${restaurantId}`, {
+      id: restaurantId,
+      name: 'Restauracja kopii testowych',
+      ownerAuthUid: 'backup-owner-auth',
+      status: 'active'
+    }],
+    [
+      `restaurants/${restaurantId}/members/${credential.user.uid}`,
+      {
       authUid: credential.user.uid,
       restaurantId,
       role,
       status: 'active',
       employeeId: role === 'owner' ? null : 'manager-employee',
       permissionProfileId: role === 'owner' ? null : 'manager-profile'
-    }
-  ]])
+      }
+    ]
+  ])
   return {
     auth,
     db,
@@ -1177,6 +1185,12 @@ test('restore resetuje dostęp także dla tego samego employeeId', async () => {
   const employeeId = 'stable-employee-id'
   const authTime = 1_900_000_001
   await seed([
+    [`restaurants/${restaurantId}`, {
+      id: restaurantId,
+      name: 'Restauracja kopii testowych',
+      ownerAuthUid: ownerUid,
+      status: 'active'
+    }],
     [`restaurants/${restaurantId}/members/${ownerUid}`, {
       authUid: ownerUid,
       restaurantId,
@@ -1319,6 +1333,12 @@ test('usunięcie pracownika z kopii usuwa dane i blokuje jego członkostwo', asy
   const employeeUid = 'delete-audit-employee'
   const employeeId = 'linked-delete-id'
   await seed([
+    [`restaurants/${restaurantId}`, {
+      id: restaurantId,
+      name: 'Restauracja kopii testowych',
+      ownerAuthUid: ownerUid,
+      status: 'active'
+    }],
     [`restaurants/${restaurantId}/members/${ownerUid}`, {
       authUid: ownerUid,
       restaurantId,
@@ -1396,6 +1416,12 @@ test('odtworzenie employeeId usuwa stare artefakty dostępu i nie reaktywuje kon
   const authTime = 1_900_000_101
   const invitationId = 'stale-invitation'
   await seed([
+    [`restaurants/${restaurantId}`, {
+      id: restaurantId,
+      name: 'Restauracja kopii testowych',
+      ownerAuthUid: ownerUid,
+      status: 'active'
+    }],
     [`restaurants/${restaurantId}/members/${ownerUid}`, {
       authUid: ownerUid,
       restaurantId,
@@ -1528,6 +1554,12 @@ test('odtworzenie employeeId usuwa stare artefakty dostępu i nie reaktywuje kon
 test('to samo imię i nazwisko z innym employeeId nie łączy pracowników', async () => {
   const ownerUid = 'identity-audit-owner'
   await seed([
+    [`restaurants/${restaurantId}`, {
+      id: restaurantId,
+      name: 'Restauracja kopii testowych',
+      ownerAuthUid: ownerUid,
+      status: 'active'
+    }],
     [`restaurants/${restaurantId}/members/${ownerUid}`, {
       authUid: ownerUid,
       restaurantId,

@@ -103,6 +103,20 @@ export const isRestaurantContextCurrent = (
     normalizeRestaurantId(currentRestaurantId)
 )
 
+export const isRestaurantDataLoadCurrent = ({
+  loadRevision,
+  currentLoadRevision,
+  loadRestaurantId,
+  currentRestaurantId,
+  loadAuthUid,
+  currentAuthUid
+}) => (
+  loadRevision === currentLoadRevision &&
+  isRestaurantContextCurrent(loadRestaurantId, currentRestaurantId) &&
+  Boolean(normalizeRestaurantId(loadAuthUid)) &&
+  normalizeRestaurantId(loadAuthUid) === normalizeRestaurantId(currentAuthUid)
+)
+
 export const isRestaurantDataReadyForWrite = ({
   status,
   loadedRestaurantId,
@@ -143,6 +157,25 @@ export const persistRestaurantDataWhenReady = async ({
   }
 
   return persistValue()
+}
+
+export const persistRestaurantProductChange = async ({
+  status,
+  loadedRestaurantId,
+  currentRestaurantId,
+  product,
+  persistProduct,
+  applyProduct
+}) => {
+  await persistRestaurantDataWhenReady({
+    status,
+    loadedRestaurantId,
+    currentRestaurantId,
+    persistValue: () => persistProduct(product)
+  })
+
+  applyProduct(product)
+  return product
 }
 
 export const persistRestaurantListChange = async ({

@@ -5,6 +5,7 @@ import {
 } from 'firebase/auth'
 import { useAccountSessionStore } from './stores/accountSessionStore.js'
 import { useAuthorizationStore } from './stores/authorizationStore.js'
+import { usePlatformAdminStore } from './stores/platformAdminStore.js'
 import {
   accessContextCanOpenRoute,
   getRoutePermissionRequirement
@@ -32,6 +33,7 @@ const routes = [
   { path: '/login', name: 'Login', component: LoginView },
   { path: '/rejestracja', name: 'Rejestracja', component: () => import('./views/RegisterView.vue') },
   { path: '/aktywacja', name: 'Aktywacja', component: () => import('./views/ActivationView.vue') },
+  { path: '/aktywacja-wlasciciela', name: 'AktywacjaWlasciciela', component: () => import('./views/RestaurantOwnerActivationView.vue') },
   {
     path: EMAIL_ACTION_PATH,
     alias: EMAIL_VERIFICATION_ALIAS_PATH,
@@ -41,6 +43,7 @@ const routes = [
   { path: '/konto', name: 'KontoDostep', component: () => import('./views/AccountAccessView.vue') },
   { path: LOCAL_PIN_LOCK_PATH, name: 'BlokadaPIN', component: () => import('./views/LocalPinLockView.vue') },
   { path: '/', name: 'Home', component: HomeView },
+  { path: '/administracja', name: 'AdministracjaPlatformy', component: () => import('./views/PlatformAdminView.vue') },
   { path: '/check-lista', name: 'CheckLista', component: () => import('./views/CheckListaView.vue') },
   { path: '/pomoc', name: 'Pomoc', component: () => import('./views/HelpView.vue') },
   { path: '/pomoc/:id', name: 'PomocArtykul', component: () => import('./views/HelpArticleView.vue') },
@@ -108,7 +111,15 @@ router.beforeEach(async (to, from, next) => {
 
     const accountSessionStore = useAccountSessionStore()
     const authorizationStore = useAuthorizationStore()
+    const platformAdminStore = usePlatformAdminStore()
     const firebaseUser = await getResolvedFirebaseUser()
+
+  if (firebaseUser) await platformAdminStore.initializeForUser(firebaseUser)
+  else platformAdminStore.clear()
+
+  if (platformAdminStore.isPlatformAdmin) {
+    return to.path === '/administracja' ? next() : next('/administracja')
+  }
 
   await ensureAccountSessionForRoute({
     firebaseUser,
@@ -122,6 +133,8 @@ router.beforeEach(async (to, from, next) => {
   ) {
     return next('/konto')
   }
+
+  if (to.path === '/administracja') return next('/')
 
   const localPinRedirect = firebaseUser
     ? resolveLocalPinGuardRedirect({

@@ -979,6 +979,7 @@ import { useAuthStore } from './stores/authStore.js'
 import { useEmployeeAuthStore } from './stores/employeeAuthStore.js'
 import { useAccountSessionStore } from './stores/accountSessionStore.js'
 import { useAuthorizationStore } from './stores/authorizationStore.js'
+import { usePlatformAdminStore } from './stores/platformAdminStore.js'
 import {
   createLocalPinRedirector,
   isPublicAuthFlowRoute,
@@ -1014,10 +1015,12 @@ import {
 import {
   buildRestaurantHydrationDiagnostic,
   isRestaurantContextCurrent,
+  isRestaurantDataLoadCurrent,
   isRestaurantSnapshotCurrent,
   normalizeRestaurantList,
   persistRestaurantDataWhenReady,
   persistRestaurantListChange,
+  persistRestaurantProductChange,
   RESTAURANT_DATA_STATUS,
   serializeRestaurantList
 } from './utils/restaurantDataContext.js'
@@ -1036,6 +1039,7 @@ export default {
     const employeeAuthStore = useEmployeeAuthStore()
     const accountSessionStore = useAccountSessionStore()
     const authorizationStore = useAuthorizationStore()
+    const platformAdminStore = usePlatformAdminStore()
 
     const getNotificationNavigationContext = () => ({
       authUid: auth.currentUser?.uid || accountSessionStore.authUser?.uid,
@@ -1833,6 +1837,7 @@ const resetCompanyDataState = () => {
 
 const loadSelectedRestaurantData = async () => {
   const loadRevision = ++restaurantDataLoadRevision
+  const loadAuthUid = auth.currentUser?.uid || null
   isHydrating.value = true
   isDataLoaded.value = false
   restaurantDataStatus.value = RESTAURANT_DATA_STATUS.LOADING
@@ -1854,13 +1859,14 @@ const loadSelectedRestaurantData = async () => {
 
     const result = await loadUserStateFromFirestore(restaurantId)
 
-    if (
-      loadRevision !== restaurantDataLoadRevision ||
-      !isRestaurantContextCurrent(
-      restaurantId,
-      authorizationStore.restaurantId
-      )
-    ) {
+    if (!isRestaurantDataLoadCurrent({
+      loadRevision,
+      currentLoadRevision: restaurantDataLoadRevision,
+      loadRestaurantId: restaurantId,
+      currentRestaurantId: authorizationStore.restaurantId,
+      loadAuthUid,
+      currentAuthUid: auth.currentUser?.uid || null
+    })) {
       logRestaurantHydration({
         event: 'ignored',
         restaurantId,
@@ -1903,11 +1909,15 @@ const loadSelectedRestaurantData = async () => {
 
     console.error('Błąd ładowania z Firestore:', error)
     if (
-      loadRevision === restaurantDataLoadRevision &&
-      (!restaurantId || isRestaurantContextCurrent(
-        restaurantId,
-        authorizationStore.restaurantId
-      ))
+      (!restaurantId && loadRevision === restaurantDataLoadRevision) ||
+      isRestaurantDataLoadCurrent({
+        loadRevision,
+        currentLoadRevision: restaurantDataLoadRevision,
+        loadRestaurantId: restaurantId,
+        currentRestaurantId: authorizationStore.restaurantId,
+        loadAuthUid,
+        currentAuthUid: auth.currentUser?.uid || null
+      })
     ) {
       restaurantDataStatus.value = RESTAURANT_DATA_STATUS.ERROR
       restaurantDataLoadError.value =
@@ -1923,11 +1933,15 @@ const loadSelectedRestaurantData = async () => {
     return false
   } finally {
     if (
-      loadRevision === restaurantDataLoadRevision &&
-      (!restaurantId || isRestaurantContextCurrent(
-        restaurantId,
-        authorizationStore.restaurantId
-      ))
+      (!restaurantId && loadRevision === restaurantDataLoadRevision) ||
+      isRestaurantDataLoadCurrent({
+        loadRevision,
+        currentLoadRevision: restaurantDataLoadRevision,
+        loadRestaurantId: restaurantId,
+        currentRestaurantId: authorizationStore.restaurantId,
+        loadAuthUid,
+        currentAuthUid: auth.currentUser?.uid || null
+      })
     ) {
       isDataLoaded.value = true
       isHydrating.value = false
@@ -4817,7 +4831,21 @@ const removeSelectedTowary = async () => {
 
   if (uid) {
     try {
-      await setDoc(getUserTowarDocRef(uid, preparedTowar.id), preparedTowar)
+      await persistRestaurantProductChange({
+        status: restaurantDataStatus.value,
+        loadedRestaurantId: loadedRestaurantDataId.value,
+        currentRestaurantId: authorizationStore.restaurantId,
+        product: preparedTowar,
+        persistProduct: product => setDoc(
+          getUserTowarDocRef(uid, preparedTowar.id),
+          product
+        ),
+        applyProduct: product => {
+          const index = towary.value.findIndex(item => item.id === product.id)
+          if (index !== -1) towary.value[index] = product
+          else towary.value.push(product)
+        }
+      })
     } catch (error) {
       console.error("Błąd przy zapisie towaru:", error)
       await showAlert('Nie udało się zapisać towaru', 'Błąd', '❌')
@@ -4828,19 +4856,10 @@ const removeSelectedTowary = async () => {
     return
   }
 
-  // Aktualizacja lokalnego stanu (żeby widok się odświeżył)
-  const index = towary.value.findIndex(item => item.id === preparedTowar.id)
-  if (index !== -1) {
-    towary.value[index] = preparedTowar
-  } else {
-    towary.value.push(preparedTowar)
-  }
-
   // =========================
   // ZAMKNIĘCIE FORMULARZA I ZAPIS
   // =========================
   closeTowarForm()
-  scheduleSave()
 }
 
 
@@ -5836,10 +5855,27 @@ watch(
     accountSessionStore.currentRestaurantId,
     authorizationStore.restaurantId,
     hasAccountBusinessDataAccess.value,
-    accountSessionStore.isLoading
+    accountSessionStore.isLoading,
+    platformAdminStore.status
   ],
   async ([initialized, contextReady, hasAccess, , , , contextLoading]) => {
     if (!auth.currentUser || !initialized) return
+
+    if (platformAdminStore.isPlatformAdmin) {
+      activatedRestaurantId = null
+      activatedBusinessDataAccess = false
+      stopCompanyDataListeners()
+      resetCompanyDataState()
+      isDataLoaded.value = true
+      isLoggedIn.value = true
+      if (
+        router.currentRoute.value.path !== '/administracja' &&
+        !isPublicAuthFlowRoute(router.currentRoute.value)
+      ) {
+        await router.replace('/administracja')
+      }
+      return
+    }
 
     if (accountSessionStore.isPinLocked) {
       activatedRestaurantId = null
@@ -5924,6 +5960,7 @@ onMounted(() => {
 
   unsubscribeAuth = onAuthStateChanged(auth, async (user) => {
     if (!user) {
+      platformAdminStore.clear()
       await accountSessionStore.initializeForUser(null, { force: true })
       activatedRestaurantId = null
       activatedBusinessDataAccess = false
@@ -5964,6 +6001,22 @@ onMounted(() => {
       stopCompanyDataListeners()
       await accountSessionStore.initializeForUser(null, { force: true })
       isDataLoaded.value = true
+      isAppReady.value = true
+      return
+    }
+
+    await platformAdminStore.initializeForUser(user)
+    if (platformAdminStore.isPlatformAdmin) {
+      await accountSessionStore.initializeForUser(null, { force: true })
+      activatedRestaurantId = null
+      activatedBusinessDataAccess = false
+      stopCompanyDataListeners()
+      resetCompanyDataState()
+      isDataLoaded.value = true
+      isLoggedIn.value = true
+      if (router.currentRoute.value.path !== '/administracja') {
+        await router.replace('/administracja')
+      }
       isAppReady.value = true
       return
     }

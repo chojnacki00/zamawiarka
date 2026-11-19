@@ -1,5 +1,17 @@
 {
   "projects": {
-    "default": "gastromanager-ddcc9"
+    "default": "project-479adea6-3e19-4075-af7",
+    "development": "project-479adea6-3e19-4075-af7",
+    "main": "gasteomanager---test",
+    "legacy-production": "gastromanager-ddcc9"
+  },
+  "targets": {
+    "gasteomanager---test": {
+      "hosting": {
+        "gastromanager-app": [
+          "gastromanager-app"
+        ]
+      }
+    }
   }
 }

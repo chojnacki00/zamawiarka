@@ -14,8 +14,15 @@
       </template>
 
       <template v-else-if="sessionStore.accessRevoked">
-        <p>Dostęp do tej restauracji został zablokowany.</p>
-        <p class="hint">Skontaktuj się z managerem, aby ponownie uzyskać dostęp.</p>
+        <p>{{ sessionStore.error || 'Dostęp do tej restauracji został zablokowany.' }}</p>
+        <p class="hint">Skontaktuj się z właścicielem restauracji lub administratorem aplikacji.</p>
+        <button
+          v-if="sessionStore.restaurantSuspended"
+          class="primary-button"
+          type="button"
+          :disabled="isBusy"
+          @click="checkAccessAgain"
+        >{{ isBusy ? 'Sprawdzanie dostępu…' : 'Sprawdź dostęp ponownie' }}</button>
         <button class="logout-button" type="button" :disabled="isBusy" @click="returnFromBlockedAccess">Wróć do logowania</button>
       </template>
 
@@ -40,13 +47,14 @@
 
       <template v-else-if="sessionStore.needsLocalPinSetup">
         <p>Ustaw czterocyfrowy PIN dla tego urządzenia. PIN jest zapisany wyłącznie na tym urządzeniu.</p>
+        <p class="hint">Zapamiętaj PIN. Jeśli go zapomnisz, właściciel lub manager musi odłączyć to urządzenie i wysłać nowe zaproszenie.</p>
         <label class="pin-field"><span>Wpisz PIN</span><input v-model="pin" class="pin-input" type="password" inputmode="numeric" maxlength="4" autocomplete="new-password"></label>
         <label class="pin-field"><span>Powtórz PIN</span><input v-model="pinConfirmation" class="pin-input" type="password" inputmode="numeric" maxlength="4" autocomplete="new-password"></label>
         <button class="primary-button" type="button" :disabled="isBusy || pin.length !== 4 || pin !== pinConfirmation" @click="configurePin">Zapisz PIN na tym urządzeniu</button>
       </template>
 
       <template v-else>
-        <p>Dostęp do restauracji <strong>{{ sessionStore.currentRestaurant?.name || sessionStore.currentRestaurantId }}</strong> jest gotowy.</p>
+        <p>Masz dostęp do restauracji: <strong>{{ sessionStore.currentRestaurant?.name || sessionStore.currentRestaurantId }}</strong></p>
         <template v-if="sessionStore.memberships.length > 1">
           <p class="hint">Możesz przełączyć konto do innej restauracji.</p>
           <button v-for="membership in otherMemberships" :key="membership.restaurantId" class="restaurant-button" type="button" :disabled="isBusy" @click="chooseRestaurant(membership.restaurantId)">
@@ -59,7 +67,7 @@
 
       <p v-if="message" class="success-message">{{ message }}</p>
       <p v-if="errorMessage" class="error-message">{{ errorMessage }}</p>
-      <button v-if="showLogoutDeviceButton" class="logout-button" type="button" :disabled="isBusy" @click="logoutDevice">Wyloguj to urządzenie</button>
+      <button v-if="showLogoutDeviceButton" class="logout-button" type="button" :disabled="isBusy" @click="logoutDevice">{{ sessionStore.isOwner ? 'Wyloguj się' : 'Wyloguj to urządzenie' }}</button>
     </section>
 
     <div v-if="isEmailChangeModalOpen" class="dialog-overlay" role="presentation" @click.self="closeEmailChangeModal">
@@ -84,15 +92,30 @@
         </div>
       </section>
     </div>
+
+    <AppConfirmationDialog
+      :open="isLogoutConfirmationOpen"
+      :title="sessionStore.isOwner ? 'Wylogować się?' : 'Wylogować to urządzenie?'"
+      :message="sessionStore.isOwner
+        ? 'Zakończysz sesję tego konta w aplikacji.'
+        : 'Lokalny PIN zostanie usunięty z tej instalacji. Ponowne wejście może wymagać nowego zaproszenia.'"
+      :confirm-label="sessionStore.isOwner ? 'Wyloguj się' : 'Wyloguj to urządzenie'"
+      pending-label="Wylogowywanie…"
+      :pending="isBusy"
+      danger
+      @cancel="isLogoutConfirmationOpen = false"
+      @confirm="confirmLogoutDevice"
+    />
   </main>
 </template>
 
 <script setup>
-import { computed, onMounted, onUnmounted, ref } from 'vue'
+import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import { sendEmailVerification } from 'firebase/auth'
 import { auth } from '../firebase.js'
 import ActivationInvitationEntry from '../components/ActivationInvitationEntry.vue'
+import AppConfirmationDialog from '../components/common/AppConfirmationDialog.vue'
 import { useAccountSessionStore } from '../stores/accountSessionStore.js'
 import {
   buildEmailChangeActionCodeSettings,
@@ -103,12 +126,14 @@ import {
   EMAIL_VERIFICATION_RESEND_COOLDOWN_MS,
   getVerificationResendSeconds
 } from '../utils/emailActionHandler.js'
+import { createBlockedAccessRecheckController } from '../utils/blockedAccessRecheck.js'
 
 const router = useRouter()
 const sessionStore = useAccountSessionStore()
 const pin = ref('')
 const pinConfirmation = ref('')
 const isBusy = ref(false)
+const isLogoutConfirmationOpen = ref(false)
 const message = ref('')
 const errorMessage = ref('')
 const isEmailChangeModalOpen = ref(false)
@@ -152,13 +177,14 @@ const runAction = async action => {
   errorMessage.value = ''
   message.value = ''
   try {
-    await action()
+    return await action()
   } catch (error) {
     console.error(
       'Błąd obsługi konta:',
       error?.code || error?.message || 'account/action-failed'
     )
     errorMessage.value = error?.message || 'Nie udało się wykonać operacji.'
+    return null
   } finally {
     isBusy.value = false
   }
@@ -197,6 +223,22 @@ const checkVerification = () => runAction(async () => {
   const verified = await sessionStore.refreshAfterEmailVerification()
   if (!verified) errorMessage.value = 'Adres e-mail nie jest jeszcze potwierdzony.'
 })
+
+const blockedAccessRecheckController = createBlockedAccessRecheckController({
+  isApplicable: () => sessionStore.restaurantSuspended,
+  recheck: () => runAction(async () => {
+    const accessRestored = await sessionStore.recheckBlockedAccess()
+    if (accessRestored) await router.replace('/')
+    return accessRestored
+  })
+})
+const checkAccessAgain = () => blockedAccessRecheckController.check()
+const handleAccessPageReturn = () => {
+  void blockedAccessRecheckController.handlePageShow()
+}
+const handleAccessVisibilityChange = () => {
+  void blockedAccessRecheckController.handleVisibilityChange()
+}
 
 const clearEmailChangeForm = () => {
   emailChangeForm.value.newEmail = ''
@@ -264,16 +306,18 @@ const returnFromBlockedAccess = () => runAction(async () => {
   await sessionStore.returnToLoginAfterAccessRevoked()
   await router.replace('/login')
 })
-const logoutDevice = () => runAction(async () => {
-  const confirmed = window.confirm(
-    'Odłączyć to urządzenie? Lokalny PIN zostanie usunięty i kolejne użycie będzie wymagało ponownego zatwierdzenia urządzenia.'
-  )
-  if (!confirmed) return
+const logoutDevice = () => {
+  if (!isBusy.value) isLogoutConfirmationOpen.value = true
+}
+const confirmLogoutDevice = () => runAction(async () => {
   await sessionStore.logoutCurrentDevice()
+  isLogoutConfirmationOpen.value = false
   await router.replace('/login')
 })
 
 onMounted(async () => {
+  document.addEventListener('visibilitychange', handleAccessVisibilityChange)
+  window.addEventListener('pageshow', handleAccessPageReturn)
   if (!auth.currentUser) return
 
   if (
@@ -291,7 +335,23 @@ onMounted(async () => {
     await sessionStore.initializeForUser(auth.currentUser)
   }
 })
-onUnmounted(() => clearInterval(resendCooldownTimer))
+watch(
+  () => [
+    sessionStore.accessRevoked,
+    sessionStore.isLoading,
+    sessionStore.isInitialized
+  ],
+  async ([revoked, loading, initialized], [wasRevoked]) => {
+    if (wasRevoked && !revoked && !loading && initialized) {
+      await router.replace('/')
+    }
+  }
+)
+onUnmounted(() => {
+  clearInterval(resendCooldownTimer)
+  document.removeEventListener('visibilitychange', handleAccessVisibilityChange)
+  window.removeEventListener('pageshow', handleAccessPageReturn)
+})
 </script>
 
 <style scoped>

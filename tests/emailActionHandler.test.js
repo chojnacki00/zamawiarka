@@ -167,6 +167,27 @@ test('reset nie wykonuje operacji przy różnych albo zbyt słabych hasłach', a
   assert.equal(confirmCalls, 0)
 })
 
+test('reset lokalnie odrzuca hasło niespełniające widocznych wymagań', async () => {
+  let policyCalls = 0
+  let confirmCalls = 0
+  await assert.rejects(completeEmailAction({
+    authInstance: {},
+    action: {
+      mode: EMAIL_ACTION_MODES.RESET_PASSWORD,
+      oobCode: 'reset-code'
+    },
+    newPassword: 'abcdefgh',
+    passwordConfirmation: 'abcdefgh',
+    validateNewPassword: async () => {
+      policyCalls += 1
+      return { isValid: true }
+    },
+    confirmReset: async () => { confirmCalls += 1 }
+  }), error => error?.code === 'email-action/weak-password')
+  assert.equal(policyCalls, 0)
+  assert.equal(confirmCalls, 0)
+})
+
 test('prawidłowy reset sprawdza kod, politykę hasła i dopiero zapisuje hasło', async () => {
   const calls = []
   await completeEmailAction({
@@ -234,6 +255,18 @@ test('błędy mają bezpieczne polskie stany bez surowych kodów Firebase', () =
     message: EMAIL_ACTION_INVALID_MESSAGE,
     fieldMessage: ''
   })
+  assert.deepEqual(getEmailActionErrorState({ code: 'auth/invalid-action-code' }), {
+    status: 'error',
+    heading: EMAIL_ACTION_INVALID_HEADING,
+    message: EMAIL_ACTION_INVALID_MESSAGE,
+    fieldMessage: ''
+  })
+  assert.deepEqual(getEmailActionErrorState({ code: 'auth/too-many-requests' }), {
+    status: 'error',
+    heading: 'Zbyt wiele prób',
+    message: 'Odczekaj chwilę i spróbuj ponownie.',
+    fieldMessage: ''
+  })
 })
 
 test('blokada ponownej wysyłki odlicza pełne sekundy i wygasa', () => {
@@ -257,6 +290,8 @@ test('widok zawiera komplet akcji, nie przekierowuje i nie ujawnia parametrów',
     assert.match(source, new RegExp(expectedText))
   }
 
+  assert.match(source, /<PasswordRequirements :password="newPassword"/)
+
   assert.doesNotMatch(source, />Dalej</)
   assert.doesNotMatch(source, /router\.(push|replace)|window\.(close|location)/)
   assert.doesNotMatch(source, /continueUrl|route\.query\.t|console\.|token/)
@@ -279,13 +314,15 @@ test('dotychczasowe bezpieczne ekrany aktywacji i dostępu pozostają bez regres
   const activation = await readSource('src/views/ActivationView.vue')
   const access = await readSource('src/views/AccountAccessView.vue')
   const login = await readSource('src/views/LoginView.vue')
+  const ownerActivation = await readSource('src/views/RestaurantOwnerActivationView.vue')
 
   assert.match(activation, /sendEmailVerification\(credential\.user\)/)
-  assert.match(activation, /sendPasswordResetEmail\(auth, email\.value/)
+  assert.match(activation, /requestFirebasePasswordReset/)
   assert.match(activation, /Sprawdź potwierdzenie/)
   assert.match(access, /sendEmailVerification\(auth\.currentUser\)/)
   assert.match(access, /Ustaw czterocyfrowy PIN/)
-  assert.match(login, /sendPasswordResetEmail\(auth, email\)/)
+  assert.match(login, /requestFirebasePasswordReset/)
+  assert.match(ownerActivation, /requestFirebasePasswordReset/)
 })
 
 test('formularz konta zachowuje pojedynczy wybór oraz bezpieczny powrót', async () => {

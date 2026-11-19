@@ -53,3 +53,17 @@ test('rzeczywisty generator tworzy obraz PNG pełnego linku zaproszenia', async 
     'https://192.168.1.123:5173/aktywacja?t=syntetyczna-wartosc-testowa'
   )
 })
+
+test('publiczna witryna Hostingu tworzy link zaproszenia bez starego adresu', () => {
+  const link = buildActivationUrl({
+    token: 'syntetyczny-token',
+    configuredUrl: 'https://gastromanager-app.web.app',
+    currentOrigin: 'https://gasteomanager---test.web.app'
+  })
+
+  assert.equal(
+    link,
+    'https://gastromanager-app.web.app/aktywacja?t=syntetyczny-token'
+  )
+  assert.doesNotMatch(link, /gastromanager-ddcc9|gasteomanager---test/)
+})

@@ -1,3 +1,8 @@
+import {
+  PASSWORD_REQUIREMENTS_ERROR,
+  passwordMeetsRequirements
+} from './passwordRequirements.js'
+
 export const INVALID_ACTIVATION_INVITATION_MESSAGE =
   'Zaproszenie jest nieprawidłowe lub wygasło. Poproś managera o nowe zaproszenie.'
 
@@ -49,8 +54,8 @@ export const validateActivationPasswords = ({
   password,
   confirmation
 } = {}) => {
-  if (String(password || '').length < 8) {
-    return 'Hasło musi mieć co najmniej 8 znaków.'
+  if (!passwordMeetsRequirements(password)) {
+    return PASSWORD_REQUIREMENTS_ERROR
   }
   if (String(password || '') !== String(confirmation || '')) {
     return 'Wpisane hasła nie są takie same.'

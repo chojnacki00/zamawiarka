@@ -28,6 +28,16 @@
   ],
   "fieldOverrides": [
     {
+      "collectionGroup": "members",
+      "fieldPath": "authUid",
+      "indexes": [
+        {
+          "order": "ASCENDING",
+          "queryScope": "COLLECTION_GROUP"
+        }
+      ]
+    },
+    {
       "collectionGroup": "deviceSessions",
       "fieldPath": "restaurantId",
       "indexes": [

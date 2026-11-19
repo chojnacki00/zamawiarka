@@ -67,6 +67,47 @@ test('właściciel z aktywnym członkostwem ma pełny dostęp', () => {
   assert.equal(accessContextHasPermission(context, 'can_manage_schedule'), true)
 })
 
+test('właściciel nie wymaga urządzenia ani PIN-u, a pracownik nadal ich wymaga', () => {
+  const ownerStore = useAccountSessionStore()
+  ownerStore.authUser = {
+    uid: 'auth-owner',
+    emailVerified: true
+  }
+  ownerStore.currentRestaurantId = 'restaurant-a'
+  ownerStore.currentMembership = activeMembership({
+    role: 'owner',
+    authUid: 'auth-owner'
+  })
+  ownerStore.isMembershipContextReady = true
+
+  assert.equal(ownerStore.localPinConfigured, false)
+  assert.equal(ownerStore.currentDeviceSession, null)
+  assert.equal(ownerStore.needsLocalPinSetup, false)
+  assert.equal(ownerStore.hasActiveContext, true)
+
+  setActivePinia(createPinia())
+  const employeeStore = useAccountSessionStore()
+  employeeStore.authUser = {
+    uid: 'auth-marzena',
+    emailVerified: true
+  }
+  employeeStore.currentRestaurantId = 'restaurant-a'
+  employeeStore.currentMembership = activeMembership()
+  employeeStore.currentEmployee = {
+    id: 'employee-marzena',
+    aktywny: true
+  }
+  employeeStore.isMembershipContextReady = true
+
+  assert.equal(employeeStore.needsLocalPinSetup, true)
+  assert.equal(employeeStore.hasActiveContext, false)
+
+  employeeStore.localPinConfigured = true
+  employeeStore.currentDeviceSession = { status: 'active' }
+  assert.equal(employeeStore.needsLocalPinSetup, false)
+  assert.equal(employeeStore.hasActiveContext, true)
+})
+
 test('właściciel i pracownik tej samej restauracji rozwiązują ten sam restaurantId', () => {
   const ownerContext = resolveAccessContext({
     firebaseAuthUid: 'auth-owner',

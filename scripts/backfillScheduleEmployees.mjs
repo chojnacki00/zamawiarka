@@ -1,5 +1,7 @@
 import { createRequire } from 'node:module'
+import { pathToFileURL } from 'node:url'
 import { initializeFirebaseAdminFirestore } from './firebaseAdminClient.mjs'
+import { assertDevelopmentFirebaseProject } from '../src/utils/firebaseProjectPolicy.js'
 
 const require = createRequire(import.meta.url)
 const {
@@ -7,20 +9,29 @@ const {
   withScheduleEmployeeFields
 } = require('../functions/scheduleEmployeeProjection.js')
 
-const parseArguments = argv => {
+export const parseArguments = argv => {
   const valueOf = name => {
     const inline = argv.find(value => value.startsWith(`${name}=`))
     if (inline) return inline.slice(name.length + 1)
     const index = argv.indexOf(name)
     return index >= 0 ? argv[index + 1] : ''
   }
-  return {
+  const options = {
     projectId: String(valueOf('--project') || '').trim(),
     restaurantId: String(valueOf('--restaurant') || '').trim(),
     confirmProject: String(valueOf('--confirm-project') || '').trim(),
     apply: argv.includes('--apply'),
     verify: argv.includes('--verify')
   }
+  if (!options.projectId || !options.restaurantId) {
+    throw new Error(
+      'Podaj jawnie --project oraz --restaurant. Domyślnie wykonywany jest tylko dry-run.'
+    )
+  }
+  assertDevelopmentFirebaseProject(options.projectId, {
+    operation: 'Przygotowanie projekcji pracowników'
+  })
+  return options
 }
 
 const canonicalize = value => {
@@ -43,14 +54,6 @@ const isEqual = (first, second) => (
 
 const main = async () => {
   const options = parseArguments(process.argv.slice(2))
-  if (!options.projectId || !options.restaurantId) {
-    throw new Error(
-      'Podaj jawnie --project oraz --restaurant. Domyślnie wykonywany jest tylko dry-run.'
-    )
-  }
-  if (options.projectId === 'gastromanager-ddcc9') {
-    throw new Error('Ten skrypt nie może zostać uruchomiony dla projektu produkcyjnego.')
-  }
   if (options.apply && options.confirmProject !== options.projectId) {
     throw new Error(
       'Zapis wymaga --apply oraz --confirm-project zgodnego z --project.'
@@ -186,7 +189,12 @@ const main = async () => {
   }
 }
 
-main().catch(error => {
-  console.error(error?.message || 'Nie udało się przygotować projekcji Grafiku.')
-  process.exitCode = 1
-})
+if (
+  process.argv[1] &&
+  pathToFileURL(process.argv[1]).href === import.meta.url
+) {
+  main().catch(error => {
+    console.error(error?.message || 'Nie udało się przygotować projekcji Grafiku.')
+    process.exitCode = 1
+  })
+}

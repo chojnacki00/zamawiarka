@@ -61,3 +61,19 @@ test('różne hasła zatrzymują formularz przed rejestracją', () => {
     confirmation: 'Testowe-haslo-123'
   }), '')
 })
+
+test('rejestracja wymaga małej i wielkiej litery, cyfry oraz znaku specjalnego', () => {
+  for (const password of [
+    'Krot1!',
+    'same-litery',
+    'BEZ-MALEJ-1!',
+    'bez-wielkiej-1!',
+    'BezCyfry!',
+    'BezZnaku1'
+  ]) {
+    assert.match(validateActivationPasswords({
+      password,
+      confirmation: password
+    }), /co najmniej 8 znaków.*małą literę.*wielką literę.*cyfrę.*znak specjalny/)
+  }
+})

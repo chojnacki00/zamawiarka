@@ -2,12 +2,14 @@ const FIREBASE_PUBLIC_PATHS = new Set([
   '/login',
   '/rejestracja',
   '/aktywacja',
+  '/aktywacja-wlasciciela',
   '/akcja-konta',
   '/potwierdz-email'
 ])
 
 export const LOCAL_PIN_LOCK_PATH = '/pin'
 export const ACTIVATION_ROUTE_NAME = 'Aktywacja'
+export const OWNER_ACTIVATION_ROUTE_NAME = 'AktywacjaWlasciciela'
 export const EMAIL_ACTION_PATH = '/akcja-konta'
 export const EMAIL_ACTION_ROUTE_NAME = 'AkcjaKonta'
 export const EMAIL_VERIFICATION_ALIAS_PATH = '/potwierdz-email'
@@ -85,7 +87,10 @@ export const ensureAccountSessionForRoute = async ({
 
 export const isPublicActivationRoute = route => (
   route?.name === ACTIVATION_ROUTE_NAME ||
-  String(route?.path || '').split(/[?#]/, 1)[0] === '/aktywacja'
+  route?.name === OWNER_ACTIVATION_ROUTE_NAME ||
+  ['/aktywacja', '/aktywacja-wlasciciela'].includes(
+    String(route?.path || '').split(/[?#]/, 1)[0]
+  )
 )
 
 export const isPublicEmailActionRoute = route => (

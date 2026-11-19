@@ -228,7 +228,8 @@ const createEmployeeAvailabilityHandler = ({
   const auth = request.auth
   if (!auth?.uid) throw new HttpsError('unauthenticated', 'Zaloguj się ponownie.')
   const authTime = Number(auth.token?.auth_time || 0)
-  const memberRef = db.collection('restaurants').doc(restaurantId)
+  const restaurantRef = db.collection('restaurants').doc(restaurantId)
+  const memberRef = restaurantRef
     .collection('members').doc(auth.uid)
   const backupRestoreLockRef = db.collection('restaurants').doc(restaurantId)
     .collection('backupControl').doc('restore')
@@ -241,7 +242,17 @@ const createEmployeeAvailabilityHandler = ({
     await domainPromise
 
   return db.runTransaction(async transaction => {
-    const memberSnapshot = await transaction.get(memberRef)
+    const [restaurantSnapshot, memberSnapshot] = await Promise.all([
+      transaction.get(restaurantRef),
+      transaction.get(memberRef)
+    ])
+    if (!restaurantSnapshot.exists || restaurantSnapshot.data()?.status !== 'active') {
+      throw new HttpsError(
+        'permission-denied',
+        'Dostęp do restauracji jest obecnie zablokowany.',
+        { code: 'restaurant-suspended' }
+      )
+    }
     const member = memberSnapshot.data()
     const employeeRef = employeeCollection.doc(member?.employeeId || '__missing__')
     const profileRef = db.collection('users').doc(restaurantId)

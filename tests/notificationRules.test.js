@@ -195,9 +195,10 @@ test('backend zapisuje historię przed sprawdzeniem aktywnych subskrypcji push',
     new URL('../functions/index.js', import.meta.url),
     'utf8'
   )
+  const recipientLoopStart = source.indexOf('for (const member of recipients)')
   const deliveryBlock = source.slice(
-    source.indexOf('for (const member of recipients)'),
-    source.indexOf("await event.data.ref.set")
+    recipientLoopStart,
+    source.indexOf('const deleteMemberSubscriptions', recipientLoopStart)
   )
   assert.ok(deliveryBlock.indexOf('await createHistory') >= 0)
   assert.ok(

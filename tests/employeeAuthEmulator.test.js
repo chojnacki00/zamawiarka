@@ -351,6 +351,20 @@ test('własny handler resetuje hasło dopiero po świadomym zatwierdzeniu', asyn
   )
   const afterReset = await signInWithEmailAndPassword(auth, email, newPassword)
   assert.equal(afterReset.user.uid, unchangedUid)
+  await signOut(auth)
+
+  await assert.rejects(inspectEmailAction({
+    authInstance: auth,
+    query: {
+      mode: EMAIL_ACTION_MODES.RESET_PASSWORD,
+      oobCode: resetCode,
+      apiKey: 'demo-api-key'
+    },
+    expectedApiKey: auth.app.options.apiKey
+  }), error => [
+    'auth/expired-action-code',
+    'auth/invalid-action-code'
+  ].includes(error?.code))
 })
 
 test('rzeczywisty bootstrap pracownika czyta i zmienia wspólny legacy app/state restauracji', async () => {

@@ -1,20 +1,13 @@
 import {
-  PRODUCTION_FIREBASE_PROJECT_ID,
-  TEST_FIREBASE_PROJECT_ID
-} from '../src/utils/firebaseRuntimeConfig.js'
+  DEVELOPMENT_FIREBASE_PROJECT_ID,
+  assertDevelopmentFirebaseProject
+} from '../src/utils/firebaseProjectPolicy.js'
 
-export const assertTestDeploymentTarget = projectId => {
-  const normalizedProjectId = String(projectId || '').trim()
-  if (normalizedProjectId === PRODUCTION_FIREBASE_PROJECT_ID) {
-    throw new Error('Wdrożenie do projektu produkcyjnego jest zabronione.')
-  }
-  if (normalizedProjectId !== TEST_FIREBASE_PROJECT_ID) {
-    throw new Error(
-      `Dozwolony jest wyłącznie projekt ${TEST_FIREBASE_PROJECT_ID}.`
-    )
-  }
-  return normalizedProjectId
-}
+export const assertTestDeploymentTarget = projectId => (
+  assertDevelopmentFirebaseProject(projectId, {
+    operation: 'Wdrożenie rozwojowe'
+  })
+)
 
 export const buildTestRulesDeployArguments = projectId => {
   const target = assertTestDeploymentTarget(projectId)
@@ -26,7 +19,6 @@ export const buildTestRulesDeployArguments = projectId => {
     target,
     '--non-interactive'
   ]
-
   if (args.includes('hosting') || args.includes('functions')) {
     throw new Error('Niedozwolony zakres wdrożenia Firebase.')
   }
@@ -35,11 +27,7 @@ export const buildTestRulesDeployArguments = projectId => {
 
 export const buildTestAccessCheckArguments = projectId => {
   const target = assertTestDeploymentTarget(projectId)
-  return [
-    'apps:list',
-    'WEB',
-    '--project',
-    target,
-    '--json'
-  ]
+  return ['apps:list', 'WEB', '--project', target, '--json']
 }
+
+export { DEVELOPMENT_FIREBASE_PROJECT_ID }

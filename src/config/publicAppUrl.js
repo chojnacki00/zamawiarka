@@ -35,3 +35,20 @@ export const buildAccountReturnUrl = options => {
   const url = new URL('/konto', `${resolvePublicAppBaseUrl(options)}/`)
   return url.toString()
 }
+
+export const buildLoginUrl = options => {
+  const url = new URL('/login', `${resolvePublicAppBaseUrl(options)}/`)
+  return url.toString()
+}
+
+export const buildRestaurantOwnerActivationUrl = ({ token, ...options } = {}) => {
+  const normalizedToken = String(token || '').trim()
+  if (!normalizedToken) throw new Error('Brak tokenu zaproszenia właściciela.')
+
+  const url = new URL(
+    '/aktywacja-wlasciciela',
+    `${resolvePublicAppBaseUrl(options)}/`
+  )
+  url.searchParams.set('t', normalizedToken)
+  return url.toString()
+}

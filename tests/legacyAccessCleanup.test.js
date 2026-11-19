@@ -5,24 +5,34 @@ import {
   parseLegacyAccessCleanupArguments,
   runLegacyAccessCleanup
 } from '../scripts/cleanupLegacyEmployeeAccess.mjs'
+import {
+  DEVELOPMENT_FIREBASE_PROJECT_ID,
+  LEGACY_PRODUCTION_FIREBASE_PROJECT_ID,
+  MAIN_FIREBASE_PROJECT_ID
+} from '../src/utils/firebaseProjectPolicy.js'
 
 const snapshot = data => ({ data: () => data })
 
-test('skrypt wymaga jawnego projektu i restauracji oraz blokuje produkcję', () => {
+test('skrypt wymaga development i odrzuca oba projekty chronione', () => {
   assert.throws(
     () => parseLegacyAccessCleanupArguments([]),
     /--project oraz --restaurant/
   )
+  for (const projectId of [
+    LEGACY_PRODUCTION_FIREBASE_PROJECT_ID,
+    MAIN_FIREBASE_PROJECT_ID
+  ]) {
+    assert.throws(
+      () => parseLegacyAccessCleanupArguments([
+        '--project', projectId,
+        '--restaurant', 'restaurant-a'
+      ]),
+      /chronionego projektu/
+    )
+  }
   assert.throws(
     () => parseLegacyAccessCleanupArguments([
-      '--project', 'gastromanager-ddcc9',
-      '--restaurant', 'restaurant-a'
-    ]),
-    /nie może zostać uruchomiony/
-  )
-  assert.throws(
-    () => parseLegacyAccessCleanupArguments([
-      '--project', 'gasteomanager---test',
+      '--project', DEVELOPMENT_FIREBASE_PROJECT_ID,
       '--restaurant', 'restaurant-a',
       '--apply'
     ]),
@@ -38,7 +48,7 @@ test('podsumowanie zawiera wyłącznie liczby i nazwy typów zmian', () => {
       snapshot({ aktywny: true })
     ],
     pairingCodeDocuments: [snapshot({ code: 'sekret' })],
-    projectId: 'gasteomanager---test',
+    projectId: DEVELOPMENT_FIREBASE_PROJECT_ID,
     restaurantId: 'restaurant-a'
   })
   const serialized = JSON.stringify(summary)
@@ -80,7 +90,7 @@ test('dry-run nie tworzy żadnej partii zapisu', async () => {
 
   const result = await runLegacyAccessCleanup({
     options: {
-      projectId: 'gasteomanager---test',
+      projectId: DEVELOPMENT_FIREBASE_PROJECT_ID,
       restaurantId: 'restaurant-a',
       apply: false,
       verify: false
@@ -133,7 +143,7 @@ test('apply usuwa wyłącznie stare pola dostępu i dokumenty kodów parowania',
 
   const result = await runLegacyAccessCleanup({
     options: {
-      projectId: 'gasteomanager---test',
+      projectId: DEVELOPMENT_FIREBASE_PROJECT_ID,
       restaurantId: 'restaurant-a',
       apply: true,
       verify: false
@@ -178,7 +188,7 @@ test('verify odrzuca stan, w którym pozostały stare dane dostępu', async () =
   await assert.rejects(
     runLegacyAccessCleanup({
       options: {
-        projectId: 'gasteomanager---test',
+        projectId: DEVELOPMENT_FIREBASE_PROJECT_ID,
         restaurantId: 'restaurant-a',
         apply: false,
         verify: true

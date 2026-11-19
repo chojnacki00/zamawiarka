@@ -89,10 +89,14 @@ import { ref } from 'vue'
 import { useRouter } from 'vue-router'
 import ActivationInvitationEntry from '../components/ActivationInvitationEntry.vue'
 import { auth, authPersistenceReady } from '../firebase.js'
+import { signInWithEmailAndPassword } from 'firebase/auth'
+import { buildLoginUrl } from '../config/publicAppUrl.js'
 import {
-  sendPasswordResetEmail,
-  signInWithEmailAndPassword
-} from 'firebase/auth'
+  getPasswordLoginErrorMessage,
+  getPasswordResetRequestErrorMessage,
+  PASSWORD_RESET_SENT_MESSAGE,
+  requestFirebasePasswordReset
+} from '../utils/passwordReset.js'
 
 const router = useRouter()
 
@@ -130,7 +134,7 @@ const handleLogin = async () => {
     router.push('/konto')
   } catch (error) {
     console.error('Firebase login error:', error?.code || 'auth/login-failed')
-    authError.value = 'Nieprawidłowy e-mail lub hasło'
+    authError.value = getPasswordLoginErrorMessage(error)
   } finally {
     isLoggingIn.value = false
   }
@@ -149,16 +153,18 @@ const handlePasswordReset = async () => {
   isLoggingIn.value = true
   try {
     await authPersistenceReady
-    await sendPasswordResetEmail(auth, email)
-    authMessage.value =
-      'Jeżeli konto istnieje, instrukcja zmiany hasła została wysłana.'
+    await requestFirebasePasswordReset({
+      authInstance: auth,
+      email,
+      returnUrl: buildLoginUrl()
+    })
+    authMessage.value = PASSWORD_RESET_SENT_MESSAGE
   } catch (error) {
     console.error(
       'Błąd wysyłania resetu hasła:',
       error?.code || 'auth/reset-failed'
     )
-    authMessage.value =
-      'Jeżeli konto istnieje, instrukcja zmiany hasła została wysłana.'
+    authError.value = getPasswordResetRequestErrorMessage(error)
   } finally {
     isLoggingIn.value = false
   }

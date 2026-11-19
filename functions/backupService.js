@@ -70,6 +70,7 @@ const validateBackupForRequest = ({ backup, HttpsError }) => {
 }
 
 const getRestaurantRefs = (db, restaurantId) => ({
+  restaurantRef: db.collection('restaurants').doc(restaurantId),
   userRef: db.collection('users').doc(restaurantId),
   memberRef: db.collection('restaurants').doc(restaurantId)
     .collection('members'),
@@ -110,8 +111,19 @@ const assertFreshOwner = async ({ request, db, HttpsError }) => {
       { reason: 'backup/recent-login-required' }
     )
   }
-  const memberSnapshot = await db.collection('restaurants')
-    .doc(restaurantId).collection('members').doc(auth.uid).get()
+  const restaurantRef = db.collection('restaurants').doc(restaurantId)
+  const [restaurantSnapshot, memberSnapshot] = await Promise.all([
+    restaurantRef.get(),
+    restaurantRef.collection('members').doc(auth.uid).get()
+  ])
+  if (!restaurantSnapshot.exists || restaurantSnapshot.data()?.status !== 'active') {
+    throw createBackupError(
+      HttpsError,
+      'permission-denied',
+      'Dostęp do restauracji jest obecnie zablokowany.',
+      { reason: 'restaurant/suspended' }
+    )
+  }
   const member = memberSnapshot.data()
   if (!memberSnapshot.exists ||
     member?.role !== 'owner' ||
@@ -396,10 +408,19 @@ const acquireRestoreLock = async ({
 }) => {
   const token = randomUUID()
   await db.runTransaction(async transaction => {
-    const [lockSnapshot, operationSnapshot] = await Promise.all([
+    const [restaurantSnapshot, lockSnapshot, operationSnapshot] = await Promise.all([
+      transaction.get(refs.restaurantRef),
       transaction.get(refs.lockRef),
       transaction.get(operationRef)
     ])
+    if (!restaurantSnapshot.exists || restaurantSnapshot.data()?.status !== 'active') {
+      throw createBackupError(
+        HttpsError,
+        'permission-denied',
+        'Restauracja została zablokowana. Przywracanie nie zostało rozpoczęte.',
+        { reason: 'restaurant/suspended' }
+      )
+    }
     if (lockSnapshot.exists) {
       throw createBackupError(
         HttpsError,

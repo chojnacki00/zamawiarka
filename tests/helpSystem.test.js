@@ -202,7 +202,14 @@ test('tematy są automatycznie odkrywane, a Pomoc znajduje się tylko w menu gł
   const routerSource = await readFile(resolve('src/router.js'), 'utf8')
   const topics = createHelpCatalog(modules)
 
-  assert.equal(topics.length, 17)
+  assert.equal(topics.length, 18)
+  const ownerStart = topics.find(topic => (
+    topic.id === 'rozpoczecie-pracy-wlasciciela'
+  ))
+  assert.deepEqual(ownerStart?.access, ['owner'])
+  assert.match(ownerStart?.body || '', /Administrator aplikacji tworzy restaurację/iu)
+  assert.match(ownerStart?.body || '', /samodzielnie ustaw hasło/iu)
+  assert.match(ownerStart?.body || '', /Zablokowana restauracja/iu)
   assert.match(catalogSource, /import\.meta\.glob\('\.\/topics\/\*\.md'/u)
   assert.match(homeSource, /navigateWithEffect\('\/pomoc'\)/u)
   assert.doesNotMatch(zamawiarkaSource, /ZamawiarkaPomocView|nowyWidok.*pomoc/u)

@@ -29,6 +29,7 @@
           <p>Utwórz konto GastroManager. Po rejestracji wyślemy wiadomość potwierdzającą e-mail.</p>
           <label><span>Hasło</span><input v-model="password" type="password" autocomplete="new-password" @input="passwordError = ''"></label>
           <label><span>Powtórz hasło</span><input v-model="passwordConfirmation" type="password" autocomplete="new-password" @input="passwordError = ''"></label>
+          <PasswordRequirements :password="password" />
           <p v-if="passwordError" class="field-error">{{ passwordError }}</p>
           <button class="primary-button" type="button" :disabled="isBusy" @click="register">Utwórz konto</button>
           <button class="back-button" type="button" :disabled="isBusy" @click="backToChoice">Wstecz</button>
@@ -81,7 +82,6 @@ import { useRoute, useRouter } from 'vue-router'
 import {
   createUserWithEmailAndPassword,
   sendEmailVerification,
-  sendPasswordResetEmail,
   signInWithEmailAndPassword,
   signOut
 } from 'firebase/auth'
@@ -104,11 +104,17 @@ import {
   INVITATION_PURPOSES
 } from '../utils/identityInvitations.js'
 import { suggestDeviceName } from '../utils/deviceAccess.js'
+import PasswordRequirements from '../components/common/PasswordRequirements.vue'
 import {
   EMAIL_VERIFICATION_RESEND_COOLDOWN_MS,
   getVerificationResendSeconds
 } from '../utils/emailActionHandler.js'
 import { getActivationErrorMessage } from '../utils/activationErrorMessages.js'
+import {
+  getPasswordResetRequestErrorMessage,
+  PASSWORD_RESET_SENT_MESSAGE,
+  requestFirebasePasswordReset
+} from '../utils/passwordReset.js'
 
 const route = useRoute()
 const router = useRouter()
@@ -292,16 +298,29 @@ const login = () => runAction(async () => {
   await afterAuthentication(credential.user)
 }, { loginAttempt: true })
 
-const resetPassword = () => runAction(async () => {
-  if (!email.value) throw new Error('Najpierw wpisz adres e-mail.')
-  auth.languageCode = 'pl'
-  await sendPasswordResetEmail(auth, email.value, {
-    url: buildActivationUrl({ token })
-  })
-  password.value = ''
-  message.value =
-    'Jeżeli konto istnieje, wysłaliśmy instrukcję zmiany hasła.'
-})
+const resetPassword = async () => {
+  if (isBusy.value) return
+  isBusy.value = true
+  errorMessage.value = ''
+  message.value = ''
+  try {
+    await requestFirebasePasswordReset({
+      authInstance: auth,
+      email: email.value,
+      returnUrl: buildActivationUrl({ token })
+    })
+    password.value = ''
+    message.value = PASSWORD_RESET_SENT_MESSAGE
+  } catch (error) {
+    console.error(
+      'Błąd wysyłania resetu hasła podczas aktywacji:',
+      error?.code || 'auth/reset-failed'
+    )
+    errorMessage.value = getPasswordResetRequestErrorMessage(error)
+  } finally {
+    isBusy.value = false
+  }
+}
 
 const resendVerification = () => {
   if (resendCooldownSeconds.value > 0) return

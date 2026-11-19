@@ -6,6 +6,10 @@ import {
   validatePassword,
   verifyPasswordResetCode
 } from 'firebase/auth'
+import {
+  PASSWORD_REQUIREMENTS_ERROR,
+  passwordMeetsRequirements
+} from './passwordRequirements.js'
 
 export const EMAIL_ACTION_MODES = Object.freeze({
   VERIFY_EMAIL: 'verifyEmail',
@@ -166,6 +170,13 @@ export const completeEmailAction = async ({
       )
     }
 
+    if (!passwordMeetsRequirements(newPassword)) {
+      throw createEmailActionError(
+        'email-action/weak-password',
+        PASSWORD_REQUIREMENTS_ERROR
+      )
+    }
+
     const passwordStatus = await validatePasswordForCurrentEnvironment({
       authInstance,
       password: newPassword,
@@ -227,6 +238,15 @@ export const getEmailActionErrorState = error => {
       status: 'error',
       heading: 'Nie udało się wykonać działania',
       message: 'Sprawdź połączenie z internetem i spróbuj ponownie.',
+      fieldMessage: ''
+    }
+  }
+
+  if (code === 'auth/too-many-requests') {
+    return {
+      status: 'error',
+      heading: 'Zbyt wiele prób',
+      message: 'Odczekaj chwilę i spróbuj ponownie.',
       fieldMessage: ''
     }
   }

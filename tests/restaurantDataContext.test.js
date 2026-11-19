@@ -3,11 +3,13 @@ import { test } from 'node:test'
 import {
   buildRestaurantHydrationDiagnostic,
   isRestaurantContextCurrent,
+  isRestaurantDataLoadCurrent,
   isRestaurantDataReadyForWrite,
   isRestaurantSnapshotCurrent,
   normalizeRestaurantList,
   persistRestaurantDataWhenReady,
   persistRestaurantListChange,
+  persistRestaurantProductChange,
   serializeRestaurantList
 } from '../src/utils/restaurantDataContext.js'
 
@@ -21,6 +23,37 @@ test('listener przyjmuje dane wyłącznie z aktualnej restauracji', () => {
     false
   )
   assert.equal(isRestaurantContextCurrent('restaurant-a', null), false)
+})
+
+test('spóźniona odpowiedź poprzedniego konta w tej samej restauracji jest ignorowana', () => {
+  const restaurantId = 'restaurant-a'
+
+  assert.equal(isRestaurantDataLoadCurrent({
+    loadRevision: 1,
+    currentLoadRevision: 2,
+    loadRestaurantId: restaurantId,
+    currentRestaurantId: restaurantId,
+    loadAuthUid: 'previous-user',
+    currentAuthUid: 'current-user'
+  }), false)
+
+  assert.equal(isRestaurantDataLoadCurrent({
+    loadRevision: 2,
+    currentLoadRevision: 2,
+    loadRestaurantId: restaurantId,
+    currentRestaurantId: restaurantId,
+    loadAuthUid: 'previous-user',
+    currentAuthUid: 'current-user'
+  }), false)
+
+  assert.equal(isRestaurantDataLoadCurrent({
+    loadRevision: 2,
+    currentLoadRevision: 2,
+    loadRestaurantId: restaurantId,
+    currentRestaurantId: restaurantId,
+    loadAuthUid: 'current-user',
+    currentAuthUid: 'current-user'
+  }), true)
 })
 
 test('odrzucony zapis przywraca poprzednią listę lokalną', async () => {
@@ -185,6 +218,60 @@ test('po hydracji zapis aktualnej restauracji jest dozwolony', async () => {
   })
 
   assert.equal(writes, 1)
+})
+
+test('pierwszy towar zapisuje się przy poprawnie wczytanym, pustym app/state i pozostaje po ponownym odczycie', async () => {
+  const firestoreProducts = new Map()
+  const visibleProducts = []
+  const product = {
+    id: 'product-1',
+    name: 'Pierwszy towar',
+    netPrice: undefined,
+    vat: undefined
+  }
+
+  await persistRestaurantProductChange({
+    status: 'ready',
+    loadedRestaurantId: 'restaurant-a',
+    currentRestaurantId: 'restaurant-a',
+    product,
+    persistProduct: async nextProduct => {
+      firestoreProducts.set(String(nextProduct.id), structuredClone(nextProduct))
+    },
+    applyProduct: nextProduct => visibleProducts.push(nextProduct)
+  })
+
+  assert.deepEqual(visibleProducts, [product])
+  const productsAfterRefresh = [...firestoreProducts.values()]
+  assert.deepEqual(productsAfterRefresh, [product])
+})
+
+test('zapis towaru pozostaje zablokowany podczas ładowania, po błędzie i po zmianie restauracji', async () => {
+  const blockedContexts = [
+    ['loading', null, 'restaurant-a'],
+    ['error', null, 'restaurant-a'],
+    ['ready', 'restaurant-a', 'restaurant-b']
+  ]
+
+  for (const [status, loadedRestaurantId, currentRestaurantId] of blockedContexts) {
+    let writes = 0
+    let localUpdates = 0
+
+    await assert.rejects(
+      persistRestaurantProductChange({
+        status,
+        loadedRestaurantId,
+        currentRestaurantId,
+        product: { id: 'product-1' },
+        persistProduct: async () => { writes += 1 },
+        applyProduct: () => { localUpdates += 1 }
+      }),
+      /Zapis został zablokowany/
+    )
+
+    assert.equal(writes, 0)
+    assert.equal(localUpdates, 0)
+  }
 })
 
 test('legacy hurtownia jest czytelna w UI bez automatycznej migracji', () => {

@@ -268,6 +268,51 @@ test('historię czyta odbiorca bez aktywnego push i zmienia wyłącznie readAt',
   await assertSucceeds(deleteDoc(doc(employeeDb, path)))
 })
 
+test('lokalna blokada PIN nie blokuje bezpośredniego SDK, dopóki sesja urządzenia jest aktywna', async () => {
+  await seedEmployee()
+  const path =
+    'restaurants/restaurant-a/members/employee-auth/notifications/pin-boundary'
+  await seed([[path, {
+    id: 'pin-boundary',
+    eventId: 'pin-boundary',
+    restaurantId: 'restaurant-a',
+    authUid: 'employee-auth',
+    employeeId: 'employee-1',
+    type: 'schedule_published',
+    title: 'Opublikowano nowy grafik',
+    body: 'Sprawdź swój opublikowany grafik.',
+    target: { name: 'published_schedule', scheduleId: 'schedule-1' },
+    createdAt: now(),
+    readAt: null
+  }]])
+
+  // PIN jest stanem wyłącznie lokalnego interfejsu. Nie trafia do tokenu Auth
+  // ani do reguł Firestore, więc sam nie unieważnia istniejącej sesji.
+  const localApplicationState = { isPinLocked: true }
+  assert.equal(localApplicationState.isPinLocked, true)
+
+  const employeeDb = context({
+    uid: 'employee-auth',
+    email: 'employee@example.com'
+  }).firestore()
+  const notificationRef = doc(employeeDb, path)
+
+  await assertSucceeds(getDoc(notificationRef))
+  await assertSucceeds(updateDoc(notificationRef, { readAt: now() }))
+
+  // Granicą serwerową jest zatwierdzona sesja urządzenia związana z auth_time.
+  // Po jej usunięciu ten sam token nie ma już dostępu mimo niezmienionej sesji Auth.
+  await testEnv.withSecurityRulesDisabled(async adminContext => {
+    await deleteDoc(doc(
+      adminContext.firestore(),
+      `restaurants/restaurant-a/members/employee-auth/deviceSessions/${AUTH_TIME}`
+    ))
+  })
+
+  await assertFails(getDoc(notificationRef))
+  await assertFails(updateDoc(notificationRef, { readAt: now() }))
+})
+
 test('użytkownik zapisuje znacznik czyszczenia wyłącznie własnej historii', async () => {
   await seedEmployee()
   await seedEmployee({ uid: 'other-auth', employeeId: 'employee-2' })

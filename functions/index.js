@@ -18,6 +18,9 @@ const {
   createBackupHandlers
 } = require('./backupService.js')
 const {
+  createPlatformAdministrationHandlers
+} = require('./platformAdministration.js')
+const {
   NOTIFICATION_TYPES,
   buildNotificationContent,
   buildTargetUrl,
@@ -62,6 +65,15 @@ const AVAILABILITY_RUNTIME_OPTIONS = Object.freeze({
   memory: '256MiB',
   timeoutSeconds: 30
 })
+const PLATFORM_ADMIN_RUNTIME_OPTIONS = Object.freeze({
+  region: REGION,
+  minInstances: 0,
+  maxInstances: 2,
+  concurrency: 4,
+  memory: '256MiB',
+  timeoutSeconds: 60,
+  retry: false
+})
 const BACKUP_RUNTIME_OPTIONS = Object.freeze({
   region: REGION,
   minInstances: 0,
@@ -94,6 +106,39 @@ const backupHandlers = createBackupHandlers({
   HttpsError,
   projectId: process.env.GCLOUD_PROJECT || null
 })
+const platformAdministrationHandlers = createPlatformAdministrationHandlers({
+  db: getFirestore(),
+  HttpsError
+})
+
+exports.getPlatformAdminContext = onCall(
+  PLATFORM_ADMIN_RUNTIME_OPTIONS,
+  platformAdministrationHandlers.getPlatformAdminContext
+)
+exports.listPlatformRestaurants = onCall(
+  PLATFORM_ADMIN_RUNTIME_OPTIONS,
+  platformAdministrationHandlers.listPlatformRestaurants
+)
+exports.createPlatformRestaurant = onCall(
+  PLATFORM_ADMIN_RUNTIME_OPTIONS,
+  platformAdministrationHandlers.createPlatformRestaurant
+)
+exports.resendRestaurantOwnerInvitation = onCall(
+  PLATFORM_ADMIN_RUNTIME_OPTIONS,
+  platformAdministrationHandlers.resendRestaurantOwnerInvitation
+)
+exports.getRestaurantOwnerInvitation = onCall(
+  PLATFORM_ADMIN_RUNTIME_OPTIONS,
+  platformAdministrationHandlers.getRestaurantOwnerInvitation
+)
+exports.acceptRestaurantOwnerInvitation = onCall(
+  PLATFORM_ADMIN_RUNTIME_OPTIONS,
+  platformAdministrationHandlers.acceptRestaurantOwnerInvitation
+)
+exports.setPlatformRestaurantStatus = onCall(
+  PLATFORM_ADMIN_RUNTIME_OPTIONS,
+  platformAdministrationHandlers.setPlatformRestaurantStatus
+)
 
 exports.createRestaurantBackup = onCall(
   BACKUP_RUNTIME_OPTIONS,
@@ -377,6 +422,19 @@ exports.deliverNotificationEvent = onDocumentCreated({
   if (!notificationEvent) return
   const { restaurantId, eventId } = event.params
   const db = getFirestore()
+  const restaurantSnapshot = await db.collection('restaurants')
+    .doc(restaurantId).get()
+  if (!restaurantSnapshot.exists || restaurantSnapshot.data()?.status !== 'active') {
+    await event.data.ref.set({
+      status: 'suppressed_restaurant_inactive',
+      recipientsCount: 0,
+      sentCount: 0,
+      invalidSubscriptionsCount: 0,
+      failedDeliveriesCount: 0,
+      processedAt: FieldValue.serverTimestamp()
+    }, { merge: true })
+    return
+  }
   webpush.setVapidDetails(
     WEB_PUSH_SUBJECT.value(),
     WEB_PUSH_PUBLIC_KEY.value(),
