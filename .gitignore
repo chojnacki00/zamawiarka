@@ -12,6 +12,13 @@ dist
 dist-ssr
 *.local
 .env.test.local
+.env.main.local
+
+# Lokalne wyniki Firebase, backupy i artefakty testowe
+.firebase/
+.firebase-backup-*/
+dev-dist/
+output/
 
 # Lokalne certyfikaty HTTPS (nigdy nie zapisuj ich w repozytorium)
 *.pem
