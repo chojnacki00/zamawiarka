@@ -16,6 +16,7 @@ import {
   resolveEmployeeInvitationTarget
 } from '../src/utils/identityInvitations.js'
 import {
+  assertLocalDeviceStorageAvailable,
   buildDeviceSessionDocument,
   buildReactivatedDeviceSessionDocument,
   getDeviceSessionId
@@ -313,6 +314,20 @@ test('reaktywacja odrzuca aktywną albo obcą sesję', () => {
     ...options,
     authUid: 'auth-2'
   }), /ponownie zatwierdzić/)
+})
+
+test('pamięć instalacji jest sprawdzana przed jednorazowym wykorzystaniem zaproszenia', () => {
+  const storage = createStorage()
+  assert.equal(assertLocalDeviceStorageAvailable({ storage }), true)
+  assert.equal(storage.values.size, 0)
+
+  assert.throws(() => assertLocalDeviceStorageAvailable({
+    storage: {
+      getItem: () => null,
+      setItem: () => { throw new Error('storage blocked') },
+      removeItem: () => {}
+    }
+  }), /Pamięć tej aplikacji jest niedostępna/u)
 })
 
 test('ten sam PIN na dwóch urządzeniach ma osobne sole i blokady', async () => {

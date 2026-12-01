@@ -267,6 +267,16 @@ export const buildDemandDaySnapshot = ({
   }
 }
 
+export const buildClosedDemandDaySnapshot = dateKey => ({
+  date: String(dateKey || '').trim(),
+  isClosed: true,
+  modelId: null,
+  modelName: 'Lokal nieczynny',
+  modelVersionSnapshot: null,
+  slotsCount: 0,
+  shiftGroups: []
+})
+
 export const buildWorkingShiftsFromDemandDay = day => {
   const groups = Array.isArray(day?.shiftGroups)
     ? day.shiftGroups

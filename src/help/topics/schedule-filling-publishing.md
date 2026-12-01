@@ -13,6 +13,12 @@ Po utworzeniu grafiku możesz przypisywać zmiany ręcznie lub skorzystać z gen
 
 Strzałkami przy pracowniku możesz przesuwać go w górę lub w dół listy. Zapisana kolejność zostaje zachowana również w PDF. Więcej informacji znajdziesz w artykule [„Zapisywanie i drukowanie grafiku PDF”](/pomoc/eksport-grafiku-pdf).
 
+## Wyszukiwanie pracownika w kalendarzach
+
+W kalendarzu zmian i kalendarzu dyspozycji możesz wyszukać pracownika po imieniu lub nazwisku. Wybierz pole z nazwiskiem i zacznij pisać. Wyszukiwanie działa również bez polskich znaków.
+
+Strzałka rozwija całą listę bez otwierania klawiatury telefonu. Samo wpisanie tekstu nie zmienia wybranej osoby — wybierz ją z wyników. W widoku zespołu opcja **Wszyscy** ponownie pokazuje wszystkich dostępnych pracowników.
+
 ## Przypisywanie zmian z listy wakatów
 
 1. Wybierz **Rozwiń listę wakatów** po lewej stronie nagłówka tabeli.
@@ -27,13 +33,19 @@ Kolor zwykłego przycisku **+** odpowiada zapisanej dyspozycji pracownika: zielo
 
 Po wybraniu **+** zobaczysz dyspozycję pracownika oraz nieobsadzone zmiany z danego dnia, do których ma przypisane właściwe stanowisko. Wybierz zmianę, którą chcesz mu przypisać. Jeśli nie ma pasującego wakatu, w otwartym oknie możesz wybrać **Zmiana dodatkowa**.
 
+Jeśli wakat został podzielony, jego części są pokazane obok siebie w kolejności godzinowej. Inne wakaty pozostają oddzielne, nawet gdy dotyczą tego samego stanowiska.
+
+Gdy dyspozycja **W godzinach** obejmuje początek albo koniec wakatu, możesz wybrać **Wstaw i podziel zmianę**. Ustaw granicę podziału. Część pasująca do pracownika zostanie mu przypisana, a pozostała część pozostanie wakatem. Jeśli przesuniesz granicę poza dyspozycję, aplikacja pokaże ograniczenie i poprosi o świadome potwierdzenie.
+
 ## Podziel zmianę
 
 Nieobsadzoną zmianę wynikającą z zapotrzebowania możesz podzielić na 2, 3 lub 4 części. Podział nie zwiększa liczby wymaganych zmian. Cała zmiana zostaje uznana za obsadzoną dopiero po przypisaniu pracowników do wszystkich jej części. Podział dotyczy tylko tego grafiku i nie zmienia modelu zapotrzebowania.
 
 ## Zmiana dodatkowa
 
-Zmiana dodatkowa jest oznaczona kolorem fioletowym. Możesz utworzyć ją na podstawie istniejącej zmiany z danego dnia albo podać własne godziny. Nie zastępuje wakatu wynikającego z zapotrzebowania i nie zmniejsza liczby nieobsadzonych wakatów.
+Zmiana dodatkowa jest oznaczona kolorem fioletowym. Możesz utworzyć ją na podstawie istniejącej zmiany z danego dnia albo podać własne godziny. Po wybraniu istniejącej zmiany możesz zmienić skopiowaną godzinę rozpoczęcia i zakończenia. Zmienia to tylko tworzoną zmianę dodatkową — wybrana zmiana pozostaje bez zmian.
+
+Zmiana dodatkowa nie zastępuje wakatu wynikającego z zapotrzebowania i nie zmniejsza liczby nieobsadzonych wakatów. Przed zapisem aplikacja ponownie sprawdza dyspozycję i pozostałe ograniczenia dla ustawionych godzin.
 
 ## Wygeneruj automatycznie
 
@@ -48,6 +60,8 @@ Generator najpierw dąży do obsadzenia zmian. Wśród równie kompletnych propo
 3. Wybierz **Zastosuj propozycję**, aby zapisać wynik w wersji roboczej.
 
 Generator nie gwarantuje pełnej obsady. Miejsca, których nie uda się przydzielić zgodnie z danymi i ustawieniami, pozostaną nieobsadzone.
+
+Dni wybrane podczas tworzenia grafiku jako **Lokal nieczynny** są oznaczone w podglądzie. Generator nie tworzy w nich zmian ani wakatów.
 
 ## Opublikuj grafik
 

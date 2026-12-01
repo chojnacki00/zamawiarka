@@ -46,11 +46,18 @@ import {
 import {
   PLANNING_CONTEXT_COLLECTION,
   PLANNING_CONTEXT_VERSION,
+  buildClosedDemandDaySnapshot,
   buildDemandDaySnapshot,
   buildPlanningContextSnapshot,
   buildWorkingShiftsFromDemandDay,
   hydratePlanningContext
 } from '../utils/schedulePlanningContext.js'
+import {
+  assertClosedScheduleDaysHaveNoShifts,
+  assertScheduleShiftAllowed,
+  filterDemandDayForClosedDates,
+  normalizeScheduleClosedDateKeys
+} from '../utils/scheduleClosedDays.js'
 import {
   assignShiftManually,
   assertShiftSplitRevision,
@@ -67,6 +74,7 @@ import {
   copySplitRequirementToDay,
   getSplitCopySourceDefinition
 } from '../utils/scheduleSplitCopy.js'
+import { splitAndAssignRegularVacancy } from '../utils/scheduleAvailabilitySplit.js'
 import {
   normalizeSchedulePositionColor
 } from '../utils/schedulePositionColors.js'
@@ -140,7 +148,11 @@ export const useScheduleDraftsStore = defineStore(
       useAuthorizationStore().requireRestaurantId()
     )
 
-    const getCreationSafety = async ({ dateFrom, dateTo }) => {
+    const getCreationSafety = async ({
+      dateFrom,
+      dateTo,
+      closedDateKeys = []
+    }) => {
       if (!isValidDateRange(dateFrom, dateTo)) {
         throw new Error('Zakres grafiku jest nieprawidłowy.')
       }
@@ -203,7 +215,8 @@ export const useScheduleDraftsStore = defineStore(
         dateFrom,
         dateTo,
         availabilityDays,
-        periods: availabilityPeriods
+        periods: availabilityPeriods,
+        ignoredDateKeys: closedDateKeys
       })
       const missingRequiredDataDates = [
         ...coverage.missingPeriodDates,
@@ -253,7 +266,8 @@ export const useScheduleDraftsStore = defineStore(
     const preparePlanningContext = async ({
       restaurantId,
       scheduleId,
-      dateKeys
+      dateKeys,
+      closedDateKeys = []
     }) => {
       const dateFrom = dateKeys[0]
       const dateTo = dateKeys[dateKeys.length - 1]
@@ -340,7 +354,8 @@ export const useScheduleDraftsStore = defineStore(
         dateFrom,
         dateTo,
         periods: availabilityPeriods,
-        availabilityDays
+        availabilityDays,
+        ignoredDateKeys: closedDateKeys
       })
 
       if (!coverage.isValid) {
@@ -351,13 +366,21 @@ export const useScheduleDraftsStore = defineStore(
         )
       }
 
-      const preparedDays = dateKeys.map(dateKey => buildDemandDaySnapshot({
-        dateKey,
-        demandModel: getDemandModelFromDaySnapshot(
-          availabilityDaysByDate.get(dateKey)
-        ),
-        positions
-      }))
+      const closedDates = new Set(closedDateKeys)
+      const preparedDays = dateKeys.map(dateKey => (
+        closedDates.has(dateKey)
+          ? buildClosedDemandDaySnapshot(dateKey)
+          : filterDemandDayForClosedDates({
+              day: buildDemandDaySnapshot({
+                dateKey,
+                demandModel: getDemandModelFromDaySnapshot(
+                  availabilityDaysByDate.get(dateKey)
+                ),
+                positions
+              }),
+              closedDateKeys
+            })
+      ))
       const generatorSettings = generatorSettingsSnapshot.exists()
         ? normalizeGeneratorSettings(generatorSettingsSnapshot.data())
         : normalizeGeneratorSettings(DEFAULT_GENERATOR_SETTINGS)
@@ -379,6 +402,7 @@ export const useScheduleDraftsStore = defineStore(
       dateFrom,
       dateTo,
       daySummaries,
+      closedDateKeys = [],
       continuityWarningAcknowledged = false
     }) => {
       useAuthorizationStore().requirePermission('can_manage_schedule')
@@ -400,6 +424,11 @@ export const useScheduleDraftsStore = defineStore(
         ? daySummaries
         : []
       const expectedDates = getDateKeysInRange(dateFrom, dateTo)
+      const normalizedClosedDateKeys = normalizeScheduleClosedDateKeys({
+        dateFrom,
+        dateTo,
+        dateKeys: closedDateKeys
+      })
       assertAtomicScheduleSize(expectedDates.length)
       const preparedDates = new Set(
         days.map(day => day?.date).filter(Boolean)
@@ -415,7 +444,11 @@ export const useScheduleDraftsStore = defineStore(
       isCreating.value = true
 
       try {
-        const creationSafety = await getCreationSafety({ dateFrom, dateTo })
+        const creationSafety = await getCreationSafety({
+          dateFrom,
+          dateTo,
+          closedDateKeys: normalizedClosedDateKeys
+        })
 
         if (creationSafety.rangeProblems.hasProblems) {
           throw createScheduleCreationError(
@@ -446,7 +479,8 @@ export const useScheduleDraftsStore = defineStore(
           await preparePlanningContext({
             restaurantId,
             scheduleId,
-            dateKeys: expectedDates
+            dateKeys: expectedDates,
+            closedDateKeys: normalizedClosedDateKeys
           })
         const vacanciesCount = preparedDays.reduce(
           (sum, day) => sum + (Number(day?.slotsCount) || 0),
@@ -463,6 +497,7 @@ export const useScheduleDraftsStore = defineStore(
           name: String(name || '').trim() || 'Grafik',
           dateFrom,
           dateTo,
+          closedDateKeys: normalizedClosedDateKeys,
           ...getInitialScheduleStatus(),
           current: false,
           daysCount: preparedDays.length,
@@ -545,6 +580,7 @@ export const useScheduleDraftsStore = defineStore(
               scheduleId,
               date: dayId,
               current: false,
+              isClosed: day.isClosed === true,
               demandModelId: day.modelId,
               demandModelNameSnapshot:
                 day.modelName || 'Model bez nazwy',
@@ -563,6 +599,9 @@ export const useScheduleDraftsStore = defineStore(
             }
           }
         })
+        assertClosedScheduleDaysHaveNoShifts(
+          dayDocuments.map(day => day.data)
+        )
         const planningContextDocuments =
           planningContext.documents.map(contextDocument => ({
             ...contextDocument,
@@ -1948,6 +1987,9 @@ export const useScheduleDraftsStore = defineStore(
         const scheduleData = scheduleSnapshot.data()
 
         assertScheduleDayBelongsToSchedule(dayData, scheduleId)
+        if (dayData.isClosed === true) {
+          throw new Error('W dniu „Lokal nieczynny” nie można przydzielać zmian.')
+        }
 
         const workingShifts = Array.isArray(dayData.workingShifts)
           ? dayData.workingShifts
@@ -2101,6 +2143,9 @@ export const useScheduleDraftsStore = defineStore(
         const dayData = daySnapshot.data()
         const scheduleData = scheduleSnapshot.data()
         assertScheduleDayBelongsToSchedule(dayData, scheduleId)
+        if (dayData.isClosed === true) {
+          throw new Error('W dniu „Lokal nieczynny” nie można dzielić zmian.')
+        }
         assertShiftSplitRevision({
           schedule: scheduleData,
           day: dayData,
@@ -2174,6 +2219,152 @@ export const useScheduleDraftsStore = defineStore(
           updatedAt: serverTimestamp()
         })
         return { day: nextDay, schedule: nextSchedule, segments }
+      })
+
+      const dayIndex = currentDays.value.findIndex(day => day.id === result.day.id)
+      if (dayIndex !== -1) currentDays.value[dayIndex] = result.day
+      if (currentSchedule.value?.id === result.schedule.id) {
+        currentSchedule.value = result.schedule
+      }
+      return result
+    }
+
+    const splitAndAssignWorkingShift = async ({
+      scheduleId,
+      dayId,
+      shiftId,
+      boundaryTime,
+      assignedPart,
+      employeeId,
+      employeeNameSnapshot,
+      decision = null,
+      warnings = [],
+      expectedScheduleRevision,
+      expectedDayRevision
+    }) => {
+      useAuthorizationStore().requirePermission('can_manage_schedule')
+      const restaurantId = await getRestaurantId()
+      if (!restaurantId) {
+        throw new Error('Nie udało się rozpoznać restauracji.')
+      }
+      if (!scheduleId || !dayId || !shiftId || !employeeId) {
+        throw new Error('Brak danych podziału i przypisania zmiany.')
+      }
+
+      const normalizedEmployeeName = String(employeeNameSnapshot || '').trim()
+      if (!normalizedEmployeeName) {
+        throw new Error('Nie udało się zapisać nazwy pracownika w historii grafiku.')
+      }
+      const normalizedWarnings = Array.isArray(warnings)
+        ? warnings.filter(Boolean).map(String)
+        : []
+      const scheduleRef = doc(db, 'users', restaurantId, 'grafiki', scheduleId)
+      const dayRef = doc(
+        db,
+        'users',
+        restaurantId,
+        'grafik_dni',
+        getScheduleDayDocumentId(dayId)
+      )
+
+      const result = await runTransaction(db, async transaction => {
+        const daySnapshot = await transaction.get(dayRef)
+        const scheduleSnapshot = await transaction.get(scheduleRef)
+        if (!daySnapshot.exists()) throw new Error('Nie znaleziono dnia grafiku.')
+        if (!scheduleSnapshot.exists()) throw new Error('Nie znaleziono nagłówka grafiku.')
+
+        const dayData = daySnapshot.data()
+        const scheduleData = scheduleSnapshot.data()
+        assertScheduleDayBelongsToSchedule(dayData, scheduleId)
+        if (dayData.isClosed === true) {
+          throw new Error('W dniu „Lokal nieczynny” nie można przydzielać zmian.')
+        }
+        assertShiftSplitRevision({
+          schedule: scheduleData,
+          day: dayData,
+          expectedScheduleRevision,
+          expectedDayRevision
+        })
+
+        const workingShifts = Array.isArray(dayData.workingShifts)
+          ? dayData.workingShifts
+          : []
+        const shiftIndex = workingShifts.findIndex(shift => shift.id === shiftId)
+        if (shiftIndex === -1) throw new Error('Nie znaleziono wybranego wakatu.')
+
+        const splitResult = splitAndAssignRegularVacancy({
+          shift: workingShifts[shiftIndex],
+          boundaryTime,
+          assignedPart,
+          employeeId,
+          employeeNameSnapshot: normalizedEmployeeName,
+          warnings: normalizedWarnings,
+          decision
+        })
+        const nextShifts = [
+          ...workingShifts.slice(0, shiftIndex),
+          ...splitResult.segments,
+          ...workingShifts.slice(shiftIndex + 1)
+        ]
+        const previousCounters = getWorkingShiftCounters(workingShifts)
+        const nextCounters = getWorkingShiftCounters(nextShifts)
+        const employeeIds = [...new Set(
+          nextShifts.map(shift => shift.employeeId).filter(Boolean)
+        )]
+        const publicationState = getWorkingEditPublicationState({
+          day: dayData,
+          schedule: scheduleData,
+          nextWorkingShifts: nextShifts,
+          knownDays: currentDays.value
+        })
+        const nextDay = {
+          ...dayData,
+          id: daySnapshot.id,
+          workingShifts: nextShifts,
+          employeeIds,
+          workingRevision: (Number(dayData.workingRevision) || 0) + 1,
+          hasUnpublishedChanges: publicationState.dayHasUnpublishedChanges
+        }
+        const nextSchedule = {
+          ...scheduleData,
+          id: scheduleSnapshot.id,
+          assignedCount: Math.max(
+            0,
+            (Number(scheduleData.assignedCount) || 0) +
+              nextCounters.assignedCount - previousCounters.assignedCount
+          ),
+          unfilledCount: Math.max(
+            0,
+            (Number(scheduleData.unfilledCount) || 0) +
+              nextCounters.unfilledCount - previousCounters.unfilledCount
+          ),
+          workingRevision: (Number(scheduleData.workingRevision) || 0) + 1,
+          hasUnpublishedChanges: publicationState.scheduleHasUnpublishedChanges,
+          unpublishedChangedDayIds: publicationState.unpublishedChangedDayIds
+        }
+
+        transaction.update(dayRef, {
+          workingShifts: nextShifts,
+          employeeIds,
+          workingRevision: nextDay.workingRevision,
+          hasUnpublishedChanges: nextDay.hasUnpublishedChanges,
+          updatedAt: serverTimestamp()
+        })
+        transaction.update(scheduleRef, {
+          assignedCount: nextSchedule.assignedCount,
+          unfilledCount: nextSchedule.unfilledCount,
+          workingRevision: nextSchedule.workingRevision,
+          hasUnpublishedChanges: nextSchedule.hasUnpublishedChanges,
+          unpublishedChangedDayIds: nextSchedule.unpublishedChangedDayIds,
+          updatedAt: serverTimestamp()
+        })
+
+        return {
+          day: nextDay,
+          schedule: nextSchedule,
+          assignedSegment: splitResult.assignedSegment,
+          vacancySegment: splitResult.vacancySegment
+        }
       })
 
       const dayIndex = currentDays.value.findIndex(day => day.id === result.day.id)
@@ -2409,6 +2600,9 @@ export const useScheduleDraftsStore = defineStore(
           const normalizedDayId = getScheduleDayDocumentId(dayId)
           const sourceDayData = daysById.get(normalizedDayId)
           assertScheduleDayBelongsToSchedule(sourceDayData, scheduleId)
+          if (sourceDayData.isClosed === true) {
+            throw new Error('Nie można kopiować podziału do zamkniętego dnia.')
+          }
           dayTargets.forEach(target => {
             assertShiftSplitRevision({
               schedule: scheduleData,
@@ -2593,6 +2787,15 @@ export const useScheduleDraftsStore = defineStore(
         const scheduleData = scheduleSnapshot.data()
 
         assertScheduleDayBelongsToSchedule(dayData, scheduleId)
+        if (dayData.isClosed === true) {
+          throw new Error('W dniu „Lokal nieczynny” nie można dodawać zmian.')
+        }
+        assertScheduleShiftAllowed({
+          date: dayData.date || daySnapshot.id,
+          from,
+          to,
+          closedDateKeys: scheduleData.closedDateKeys
+        })
 
         const workingShifts = Array.isArray(dayData.workingShifts)
           ? dayData.workingShifts
@@ -3420,6 +3623,7 @@ export const useScheduleDraftsStore = defineStore(
       fetchPlanningContext,
       updateWorkingShift,
       splitWorkingShift,
+      splitAndAssignWorkingShift,
       restoreSplitWorkingShift,
       copySplitWorkingShift,
       addExtraShift,

@@ -122,11 +122,15 @@
                     v-for="day in workspaceDays"
                     :key="day.id"
                     class="day-head"
-                    :class="{ 'day-incomplete': hasUnfilledShifts(day) }"
+                    :class="{
+                      'day-incomplete': hasUnfilledShifts(day),
+                      'day-closed': day.isClosed === true
+                    }"
                   >
                     <span>{{ formatWeekday(day.date) }}</span>
                     <strong>{{ formatDayMonth(day.date) }}</strong>
-                    <small v-if="!vacanciesExpanded" :aria-label="getVacancySummaryLabel(day)">
+                    <small v-if="day.isClosed" class="closed-day-label">Lokal nieczynny</small>
+                    <small v-else-if="!vacanciesExpanded" :aria-label="getVacancySummaryLabel(day)">
                       <i class="vacancy-dot unfilled">{{ getVacancySummary(day).unfilled }}</i>
                       <i class="vacancy-dot warning">{{ getVacancySummary(day).warning }}</i>
                       <i class="vacancy-dot filled">{{ getVacancySummary(day).filled }}</i>
@@ -140,10 +144,15 @@
                   <td
                     v-for="day in workspaceDays"
                     :key="day.id"
-                    :class="{ 'day-incomplete-cell': hasUnfilledShifts(day) }"
+                    :class="{
+                      'day-incomplete-cell': hasUnfilledShifts(day),
+                      'day-closed-cell': day.isClosed === true
+                    }"
                   >
                     <div class="matrix-cell-content">
+                      <span v-if="day.isClosed" class="closed-day-cell-label">Lokal nieczynny</span>
                       <template
+                        v-else
                         v-for="requirement in getRequiredShiftGroups(day)"
                         :key="requirement.requirementId"
                       >
@@ -206,7 +215,7 @@
                           <em>{{ getVacancyStatus(requirement.segments[0], day).label }}</em>
                         </button>
                       </template>
-                      <span v-if="getRequiredShifts(day).length === 0" class="empty-mark">—</span>
+                      <span v-if="!day.isClosed && getRequiredShifts(day).length === 0" class="empty-mark">—</span>
                     </div>
                   </td>
                 </tr>
@@ -237,10 +246,15 @@
                   <td
                     v-for="day in workspaceDays"
                     :key="day.id"
-                    :class="{ 'day-incomplete-cell': hasUnfilledShifts(day) }"
+                    :class="{
+                      'day-incomplete-cell': hasUnfilledShifts(day),
+                      'day-closed-cell': day.isClosed === true
+                    }"
                   >
                     <div class="matrix-cell-content">
+                      <span v-if="day.isClosed" class="closed-day-cell-label">Lokal nieczynny</span>
                       <button
+                        v-else
                         v-for="shift in getEmployeeShifts(day, employee.id)"
                         :key="shift.id"
                         class="shift-pill assigned"
@@ -276,7 +290,7 @@
                         </span>
                       </button>
                       <div
-                        v-if="!isGeneratorPreview && shouldShowQuickAdd(employee, day)"
+                        v-if="!day.isClosed && !isGeneratorPreview && shouldShowQuickAdd(employee, day)"
                         class="cell-add-actions"
                       >
                         <button
@@ -289,7 +303,7 @@
                         >+</button>
                       </div>
                       <span
-                        v-else-if="getEmployeeShifts(day, employee.id).length === 0"
+                        v-else-if="!day.isClosed && getEmployeeShifts(day, employee.id).length === 0"
                         class="empty-mark"
                       >—</span>
                     </div>
@@ -652,14 +666,23 @@
             <article v-for="item in employeeAvailableShifts" :key="item.shift.id" class="employee-shift-card">
               <div><strong>{{ getPositionName(item.shift) }}</strong><span>{{ item.shift.from }}–{{ item.shift.to }}</span></div>
               <span class="candidate-status" :class="item.candidate.statusClass">{{ item.candidate.statusLabel }}</span>
-              <button
-                type="button"
-                :class="{ 'override-action': item.candidate.warnings.length }"
-                :disabled="isSaving"
-                @click="attemptAssignment(item.candidate, selectedDay, item.shift)"
-              >
-                {{ item.candidate.warnings.length ? 'Wstaw mimo ograniczeń' : 'Wstaw' }}
-              </button>
+              <div class="employee-shift-actions">
+                <button
+                  v-if="item.splitProposal"
+                  class="split-and-assign-action"
+                  type="button"
+                  :disabled="isSaving"
+                  @click="openSplitAndAssign(item)"
+                >Wstaw i podziel zmianę</button>
+                <button
+                  type="button"
+                  :class="{ 'override-action': item.candidate.warnings.length }"
+                  :disabled="isSaving"
+                  @click="attemptAssignment(item.candidate, selectedDay, item.shift)"
+                >
+                  {{ item.candidate.warnings.length ? 'Wstaw mimo ograniczeń' : 'Wstaw' }}
+                </button>
+              </div>
             </article>
           </div>
           <div v-else class="empty-list">W tym dniu nie ma nieobsadzonego wakatu zgodnego ze stanowiskami tego pracownika.</div>
@@ -674,14 +697,14 @@
             <button
               type="button"
               :class="{ active: extraMode === 'template' }"
-              @click="extraMode = 'template'"
+              @click="setExtraMode('template')"
             >
               Istniejąca zmiana
             </button>
             <button
               type="button"
               :class="{ active: extraMode === 'custom' }"
-              @click="extraMode = 'custom'"
+              @click="setExtraMode('custom')"
             >
               Własne godziny
             </button>
@@ -690,7 +713,12 @@
           <template v-if="extraMode === 'template'">
             <div class="section-title">Wybierz zmianę z tego dnia</div>
             <div v-if="extraShiftTemplates.length" class="employee-shift-list">
-              <article v-for="templateShift in extraShiftTemplates" :key="templateShift.templateKey" class="employee-shift-card extra-template-card">
+              <article
+                v-for="templateShift in extraShiftTemplates"
+                :key="templateShift.templateKey"
+                class="employee-shift-card extra-template-card"
+                :class="{ selected: selectedExtraTemplate?.templateKey === templateShift.templateKey }"
+              >
                 <div>
                   <strong>{{ getPositionName(templateShift) }}</strong>
                   <span>{{ templateShift.from }}–{{ templateShift.to }}</span>
@@ -700,9 +728,91 @@
                       : 'Nieobsadzony wakat' }}
                   </small>
                 </div>
-                <button type="button" :disabled="isSaving" @click="attemptExtraTemplate(templateShift)">
-                  Dodaj taką zmianę
+                <button type="button" :disabled="isSaving" @click="selectExtraTemplate(templateShift)">
+                  {{ selectedExtraTemplate?.templateKey === templateShift.templateKey ? 'Wybrano' : 'Wybierz' }}
                 </button>
+                <div
+                  v-if="selectedExtraTemplate?.templateKey === templateShift.templateKey"
+                  class="extra-template-editor"
+                  @click.stop
+                >
+                  <div class="section-title">Godziny tworzonej zmiany</div>
+                  <div class="extra-time-grid">
+                    <div class="extra-time-field">
+                      <label for="extra-template-from">Od</label>
+                      <div class="extra-time-entry">
+                        <input
+                          id="extra-template-from"
+                          :value="extraTimeFrom"
+                          type="text"
+                          inputmode="numeric"
+                          enterkeyhint="done"
+                          maxlength="5"
+                          placeholder="HHMM"
+                          pattern="[0-2][0-9]:[0-5][0-9]"
+                          autocomplete="off"
+                          aria-label="Godzina rozpoczęcia. Wpisz cztery cyfry w formacie HHMM"
+                          :disabled="isSaving"
+                          @input="handleExtraTimeInput('from', $event)"
+                          @focus="keepSplitFieldVisible"
+                          @blur="normalizeExtraTime('from')"
+                        >
+                        <button
+                          type="button"
+                          aria-label="Wybierz godzinę rozpoczęcia"
+                          :disabled="isSaving"
+                          @click.prevent.stop="openExtraTimePicker('from')"
+                        >
+                          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                            <circle cx="12" cy="12" r="9" />
+                            <path d="M12 7v5l3 2" />
+                          </svg>
+                        </button>
+                      </div>
+                    </div>
+                    <div class="extra-time-field">
+                      <label for="extra-template-to">Do</label>
+                      <div class="extra-time-entry">
+                        <input
+                          id="extra-template-to"
+                          :value="extraTimeTo"
+                          type="text"
+                          inputmode="numeric"
+                          enterkeyhint="done"
+                          maxlength="5"
+                          placeholder="HHMM"
+                          pattern="[0-2][0-9]:[0-5][0-9]"
+                          autocomplete="off"
+                          aria-label="Godzina zakończenia. Wpisz cztery cyfry w formacie HHMM"
+                          :disabled="isSaving"
+                          @input="handleExtraTimeInput('to', $event)"
+                          @focus="keepSplitFieldVisible"
+                          @blur="normalizeExtraTime('to')"
+                        >
+                        <button
+                          type="button"
+                          aria-label="Wybierz godzinę zakończenia"
+                          :disabled="isSaving"
+                          @click.prevent.stop="openExtraTimePicker('to')"
+                        >
+                          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                            <circle cx="12" cy="12" r="9" />
+                            <path d="M12 7v5l3 2" />
+                          </svg>
+                        </button>
+                      </div>
+                    </div>
+                  </div>
+                  <p class="extra-template-note">
+                    Zmieniasz tylko nową zmianę dodatkową. Wybrana zmiana pozostanie bez zmian.
+                  </p>
+                  <button
+                    class="create-extra-button"
+                    type="button"
+                    :disabled="isSaving"
+                    @click.stop="attemptExtraTemplate"
+                  >{{ isSaving ? 'Zapisywanie...' : 'Dodaj zmianę dodatkową' }}</button>
+                </div>
               </article>
             </div>
             <div v-else class="empty-list">W tym dniu nie ma zmiany ze stanowiskiem, którą można skopiować.</div>
@@ -756,18 +866,23 @@
         <div class="split-shift-scroll">
           <button class="modal-close-button" type="button" aria-label="Zamknij" :disabled="isSaving" @click="closeSplitShiftModal">×</button>
           <div class="modal-kicker">{{ formatDateWithWeekday(selectedDay?.date) }}</div>
-          <div class="app-dialog-title">Podziel zmianę</div>
+          <div class="app-dialog-title">
+            {{ pendingSplitAssignment ? 'Wstaw i podziel zmianę' : 'Podziel zmianę' }}
+          </div>
           <div class="split-original-range">
             <span>{{ getPositionName(selectedShift) }}</span>
             <strong>{{ selectedShift.from }}–{{ selectedShift.to }}</strong>
           </div>
           <div class="split-introduction">
-            <span>Ustaw godziny, w których zmiana zostanie podzielona na osobne części.</span>
+            <span v-if="pendingSplitAssignment">
+              Ustaw granicę podziału. Wybrana część zostanie przypisana pracownikowi, a druga pozostanie wakatem.
+            </span>
+            <span v-else>Ustaw godziny, w których zmiana zostanie podzielona na osobne części.</span>
             <InfoPopover label="Informacja o podziale zmiany">
               Podział nie zwiększa liczby wymaganych zmian. Podzielona zmiana otrzyma status „obsadzona” dopiero wtedy, gdy do każdej jej części zostanie przypisany pracownik.
             </InfoPopover>
           </div>
-          <label class="split-parts-field">
+          <label v-if="!pendingSplitAssignment" class="split-parts-field">
             <span>Liczba części</span>
             <select v-model.number="splitPartCount" :disabled="isSaving" @change="resetSplitBoundaries">
               <option :value="2">2</option>
@@ -776,19 +891,28 @@
             </select>
           </label>
           <div class="split-boundaries">
-            <label v-for="(_, index) in splitBoundaryTimes" :key="index">
-              <span>{{ getSplitBoundaryLabel(index, splitPartCount) }}</span>
+            <div
+              v-for="(_, index) in splitBoundaryTimes"
+              :key="index"
+              class="split-boundary-field"
+            >
+              <label :for="`split-boundary-${index}`">
+                {{ getSplitBoundaryLabel(index, splitPartCount) }}
+              </label>
               <div class="split-time-entry">
                 <input
-                  v-model="splitBoundaryTimes[index]"
+                  :id="`split-boundary-${index}`"
+                  :value="splitBoundaryTimes[index]"
                   type="text"
                   inputmode="numeric"
+                  enterkeyhint="done"
                   maxlength="5"
-                  placeholder="HH:MM"
+                  placeholder="HHMM"
                   pattern="[0-2][0-9]:[0-5][0-9]"
                   autocomplete="off"
-                  :aria-label="`Godzina granicy ${index + 1} w formacie HH:MM`"
+                  :aria-label="`Godzina granicy ${index + 1}. Wpisz cztery cyfry w formacie HHMM`"
                   :disabled="isSaving"
+                  @input="handleSplitBoundaryInput(index, $event)"
                   @focus="keepSplitFieldVisible"
                   @blur="normalizeSplitBoundary(index)"
                 >
@@ -796,19 +920,58 @@
                   type="button"
                   :aria-label="`Wybierz godzinę granicy ${index + 1}`"
                   :disabled="isSaving"
-                  @click="openSplitBoundaryPicker(index, $event)"
-                >🕒</button>
+                  @click.prevent.stop="openSplitBoundaryPicker(index, $event)"
+                >
+                  <svg
+                    viewBox="0 0 24 24"
+                    fill="none"
+                    stroke="currentColor"
+                    stroke-width="2"
+                    stroke-linecap="round"
+                    stroke-linejoin="round"
+                    aria-hidden="true"
+                  >
+                    <circle cx="12" cy="12" r="9" />
+                    <path d="M12 7v5l3 2" />
+                  </svg>
+                </button>
               </div>
-            </label>
+            </div>
           </div>
           <div class="split-preview" aria-live="polite">
-            <strong>Powstaną części</strong>
-            <div v-if="splitPreviewSegments.length" class="split-preview-list">
+            <strong>{{ pendingSplitAssignment ? 'Podgląd podziału' : 'Powstaną części' }}</strong>
+            <div
+              v-if="pendingSplitAssignment && splitAssignmentPreview.employeeSegment"
+              class="split-assignment-preview"
+            >
+              <div class="split-assignment-part employee-part">
+                <span>{{ getEmployeeName(pendingSplitAssignment.candidate.employee) }}</span>
+                <strong>
+                  {{ splitAssignmentPreview.employeeSegment.from }}–{{ splitAssignmentPreview.employeeSegment.to }}
+                </strong>
+              </div>
+              <div class="split-assignment-part vacancy-part">
+                <span>Pozostały wakat</span>
+                <strong>
+                  {{ splitAssignmentPreview.vacancySegment.from }}–{{ splitAssignmentPreview.vacancySegment.to }}
+                </strong>
+              </div>
+            </div>
+            <div v-else-if="splitPreviewSegments.length" class="split-preview-list">
               <span v-for="segment in splitPreviewSegments" :key="segment.id">
                 {{ segment.from }}–{{ segment.to }}
               </span>
             </div>
             <p v-else>Wprowadź pełne godziny granic w formacie HH:MM.</p>
+          </div>
+          <div
+            v-if="pendingSplitAssignment && splitAssignmentPreview.candidate?.warnings?.length"
+            class="assignment-warnings"
+          >
+            <span
+              v-for="warning in splitAssignmentPreview.candidate.warnings"
+              :key="warning"
+            >{{ warning }}</span>
           </div>
           <div v-if="splitError || splitPreviewError" class="modal-error">
             {{ splitError || splitPreviewError }}
@@ -816,7 +979,12 @@
         </div>
         <div class="app-dialog-actions split-shift-actions">
           <button class="app-dialog-button app-dialog-cancel" type="button" :disabled="isSaving" @click="closeSplitShiftModal">Anuluj</button>
-          <button class="app-dialog-button app-dialog-ok" type="button" :disabled="isSaving || !splitPreviewSegments.length" @click="confirmSplitShift">{{ isSaving ? 'Zapisywanie...' : 'Podziel' }}</button>
+          <button
+            class="app-dialog-button app-dialog-ok"
+            type="button"
+            :disabled="isSaving || !splitPreviewSegments.length"
+            @click="confirmSplitShift"
+          >{{ splitConfirmLabel }}</button>
         </div>
       </div>
     </div>
@@ -1195,8 +1363,11 @@ import {
   moveScheduleEmployee,
   sortScheduleEmployees
 } from '../../utils/scheduleEmployeeOrder.js'
+import { sortEmployeeVacancyOptions } from '../../utils/scheduleVacancyPresentation.js'
+import { getAvailabilityEdgeSplitProposal } from '../../utils/scheduleAvailabilitySplit.js'
 import {
   createSplitTimePickerInteraction,
+  formatSplitBoundaryInput,
   getSplitBoundaryLabel
 } from '../../utils/scheduleSplitTimePicker.js'
 import {
@@ -1225,6 +1396,7 @@ const showSplitShiftModal = ref(false)
 const splitPartCount = ref(2)
 const splitBoundaryTimes = ref([])
 const splitError = ref('')
+const pendingSplitAssignment = ref(null)
 const showRestoreSplitModal = ref(false)
 const selectedSplitRequirement = ref(null)
 const selectedSplitDay = ref(null)
@@ -1242,6 +1414,7 @@ const saveState = ref('')
 const matrixScroll = ref(null)
 const timePickerDialog = ref(null)
 const extraMode = ref('template')
+const selectedExtraTemplate = ref(null)
 const extraTimeFrom = ref('00:00')
 const extraTimeTo = ref('00:00')
 const showTimePickerModal = ref(false)
@@ -1313,6 +1486,29 @@ const splitPreview = computed(() => {
 })
 const splitPreviewSegments = computed(() => splitPreview.value.segments)
 const splitPreviewError = computed(() => splitPreview.value.error)
+const splitAssignmentPreview = computed(() => {
+  if (!pendingSplitAssignment.value || splitPreviewSegments.value.length !== 2) {
+    return { employeeSegment: null, vacancySegment: null, candidate: null }
+  }
+
+  const assignedIndex = pendingSplitAssignment.value.assignedPart === 'first' ? 0 : 1
+  const employeeSegment = splitPreviewSegments.value[assignedIndex]
+  const vacancySegment = splitPreviewSegments.value[assignedIndex === 0 ? 1 : 0]
+  const candidate = getCandidateInfo(
+    pendingSplitAssignment.value.candidate.employee,
+    pendingSplitAssignment.value.day,
+    employeeSegment
+  )
+
+  return { employeeSegment, vacancySegment, candidate }
+})
+const splitConfirmLabel = computed(() => {
+  if (isSaving.value) return 'Zapisywanie...'
+  if (!pendingSplitAssignment.value) return 'Podziel'
+  return splitAssignmentPreview.value.candidate?.warnings?.length
+    ? 'Podziel i wstaw mimo ograniczeń'
+    : 'Podziel i wstaw'
+})
 const canRestoreSelectedSplit = computed(() => (
   Boolean(selectedSplitRequirement.value?.segments?.length) &&
   selectedSplitRequirement.value.segments.every(shift => !shift.employeeId)
@@ -1556,10 +1752,28 @@ const candidateList = computed(() => {
 })
 const employeeAvailableShifts = computed(() => {
   if (!selectedDay.value || !selectedEmployee.value) return []
-  return getUnfilledShifts(selectedDay.value)
+  const options = getUnfilledShifts(selectedDay.value)
     .filter(shift => getCompetencyStars(selectedEmployee.value, shift.positionId) >= 1)
-    .map(shift => ({ shift, candidate: getCandidateInfo(selectedEmployee.value, selectedDay.value, shift) }))
-    .sort((a, b) => compareCandidates(a.candidate, b.candidate) || a.shift.from.localeCompare(b.shift.from))
+    .map(shift => {
+      const candidate = getCandidateInfo(
+        selectedEmployee.value,
+        selectedDay.value,
+        shift
+      )
+      const availabilityRecord = availabilityByDateEmployee.value.get(
+        `${selectedDay.value.date}_${selectedEmployee.value.id}`
+      ) || null
+      const splitProposal = candidate.competency >= 1
+        ? getAvailabilityEdgeSplitProposal({
+            shift,
+            availabilityEntry: getEffectiveAvailability(availabilityRecord).entry
+          })
+        : null
+
+      return { shift, candidate, splitProposal }
+    })
+
+  return sortEmployeeVacancyOptions(options, compareCandidates)
 })
 const extraShiftTemplates = computed(() => {
   if (!selectedDay.value) return []
@@ -2385,9 +2599,59 @@ const normalizeTimeEntry = value => {
   if (hour > 23 || minute > 59) return null
   return `${String(hour).padStart(2, '0')}:${String(minute).padStart(2, '0')}`
 }
+const setExtraTime = (field, value) => {
+  if (field === 'from') extraTimeFrom.value = value
+  else extraTimeTo.value = value
+}
+const getExtraTime = field => (
+  field === 'from' ? extraTimeFrom.value : extraTimeTo.value
+)
+const handleExtraTimeInput = (field, event) => {
+  const formatted = formatSplitBoundaryInput(event?.target?.value)
+  setExtraTime(field, formatted)
+  if (event?.target && event.target.value !== formatted) {
+    event.target.value = formatted
+  }
+  editorError.value = ''
+  pendingAssignment.value = null
+}
+const normalizeExtraTime = field => {
+  const normalized = normalizeTimeEntry(getExtraTime(field))
+  if (normalized) {
+    setExtraTime(field, normalized)
+    editorError.value = ''
+  }
+}
+const getNormalizedExtraTimes = () => {
+  const from = normalizeTimeEntry(extraTimeFrom.value)
+  const to = normalizeTimeEntry(extraTimeTo.value)
+
+  if (!from || !to) {
+    editorError.value =
+      'Wpisz pełne, prawidłowe godziny rozpoczęcia i zakończenia.'
+    return null
+  }
+  if (from === to) {
+    editorError.value =
+      'Godzina rozpoczęcia i zakończenia muszą być różne.'
+    return null
+  }
+
+  extraTimeFrom.value = from
+  extraTimeTo.value = to
+  return { from, to }
+}
 const normalizeSplitBoundary = index => {
   const normalized = normalizeTimeEntry(splitBoundaryTimes.value[index])
   if (normalized) splitBoundaryTimes.value[index] = normalized
+  splitError.value = ''
+}
+const handleSplitBoundaryInput = (index, event) => {
+  const formatted = formatSplitBoundaryInput(event?.target?.value)
+  splitBoundaryTimes.value[index] = formatted
+  if (event?.target && event.target.value !== formatted) {
+    event.target.value = formatted
+  }
   splitError.value = ''
 }
 const keepSplitFieldVisible = async event => {
@@ -2410,20 +2674,46 @@ const resetSplitBoundaries = () => {
   splitError.value = ''
 }
 const openSplitShiftModal = () => {
+  pendingSplitAssignment.value = null
   splitPartCount.value = 2
   resetSplitBoundaries()
+  showSplitShiftModal.value = true
+}
+const openSplitAndAssign = item => {
+  if (
+    isSaving.value ||
+    !item?.splitProposal ||
+    !selectedEmployee.value ||
+    !selectedDay.value
+  ) return
+
+  selectedShift.value = item.shift
+  pendingSplitAssignment.value = {
+    candidate: item.candidate,
+    day: selectedDay.value,
+    shift: item.shift,
+    assignedPart: item.splitProposal.assignedPart
+  }
+  splitPartCount.value = 2
+  splitBoundaryTimes.value = [item.splitProposal.boundaryTime]
+  splitError.value = ''
   showSplitShiftModal.value = true
 }
 const closeSplitShiftModal = () => {
   if (isSaving.value) return
   showSplitShiftModal.value = false
   splitError.value = ''
+  pendingSplitAssignment.value = null
 }
 const openSplitBoundaryPicker = async (index, event) => {
   splitError.value = ''
   await splitTimePickerInteraction.open(index, event?.currentTarget || null)
 }
 const confirmSplitShift = async () => {
+  if (pendingSplitAssignment.value) {
+    await confirmSplitAndAssign()
+    return
+  }
   if (
     isSaving.value ||
     !schedule.value ||
@@ -2448,6 +2738,55 @@ const confirmSplitShift = async () => {
   } catch (error) {
     console.error('Błąd podziału wakatu:', error)
     splitError.value = error?.message || 'Nie udało się podzielić wakatu.'
+    setSaveState('error')
+  } finally {
+    isSaving.value = false
+  }
+}
+const confirmSplitAndAssign = async () => {
+  if (
+    isSaving.value ||
+    !schedule.value ||
+    !selectedDay.value ||
+    !selectedShift.value ||
+    !pendingSplitAssignment.value ||
+    !splitAssignmentPreview.value.employeeSegment ||
+    !splitAssignmentPreview.value.candidate
+  ) return
+
+  const operation = pendingSplitAssignment.value
+  const candidate = splitAssignmentPreview.value.candidate
+  isSaving.value = true
+  splitError.value = ''
+  setSaveState('saving')
+  try {
+    await scheduleDraftsStore.splitAndAssignWorkingShift({
+      scheduleId: schedule.value.id,
+      dayId: selectedDay.value.id,
+      shiftId: selectedShift.value.id,
+      boundaryTime: splitBoundaryTimes.value[0],
+      assignedPart: operation.assignedPart,
+      employeeId: candidate.employee.id,
+      employeeNameSnapshot: getEmployeeName(candidate.employee),
+      warnings: candidate.warnings,
+      decision: {
+        competency: candidate.competency,
+        availabilityType: candidate.availabilityType,
+        availabilitySource: candidate.availabilitySource,
+        availabilityLabel: candidate.statusLabel
+      },
+      expectedScheduleRevision: schedule.value.workingRevision,
+      expectedDayRevision: selectedDay.value.workingRevision
+    })
+    await reevaluateEmployeeAssignments([candidate.employee.id])
+    showSplitShiftModal.value = false
+    pendingSplitAssignment.value = null
+    closeEditorModalAfterSave()
+    setSaveState('saved')
+  } catch (error) {
+    console.error('Błąd podziału i przypisania wakatu:', error)
+    splitError.value = error?.message ||
+      'Nie udało się podzielić zmiany i przypisać pracownika.'
     setSaveState('error')
   } finally {
     isSaving.value = false
@@ -2582,32 +2921,50 @@ const openEmployeeDay = (employee, day) => {
   showCandidates.value = false; editorMode.value = 'employeeDay'
 }
 const openExtraShift = (employee, day) => {
-  const firstTemplate = (day.workingShifts || []).find(
-    shift => !isExtraShift(shift)
-  )
-
   editorError.value = ''
   selectedEmployee.value = employee
   selectedDay.value = day
   selectedShift.value = null
   showCandidates.value = false
   extraMode.value = 'template'
-  extraTimeFrom.value = firstTemplate?.from || '00:00'
-  extraTimeTo.value = firstTemplate?.to || '00:00'
+  selectedExtraTemplate.value = null
+  extraTimeFrom.value = '00:00'
+  extraTimeTo.value = '00:00'
   editorMode.value = 'extra'
+}
+const setExtraMode = mode => {
+  if (isSaving.value || !['template', 'custom'].includes(mode)) return
+  extraMode.value = mode
+  editorError.value = ''
+  pendingAssignment.value = null
+  showOverrideConfirm.value = false
+  if (mode === 'custom') selectedExtraTemplate.value = null
+}
+const selectExtraTemplate = templateShift => {
+  if (isSaving.value || !templateShift) return
+  selectedExtraTemplate.value = templateShift
+  extraTimeFrom.value = templateShift.from
+  extraTimeTo.value = templateShift.to
+  editorError.value = ''
+  pendingAssignment.value = null
+  showOverrideConfirm.value = false
 }
 const closeEditorModal = () => {
   if (isSaving.value) return
   showSplitShiftModal.value = false; splitError.value = ''
   editorMode.value = null; selectedDay.value = null; selectedShift.value = null; selectedEmployee.value = null
   showCandidates.value = false; editorError.value = ''; extraMode.value = 'template'
+  selectedExtraTemplate.value = null
   showTimePickerModal.value = false; activeTimeField.value = null
+  pendingSplitAssignment.value = null
 }
 const closeEditorModalAfterSave = () => {
   showSplitShiftModal.value = false; splitError.value = ''
   editorMode.value = null; selectedDay.value = null; selectedShift.value = null; selectedEmployee.value = null
   showCandidates.value = false; editorError.value = ''; extraMode.value = 'template'
+  selectedExtraTemplate.value = null
   showTimePickerModal.value = false; activeTimeField.value = null
+  pendingSplitAssignment.value = null
 }
 const attemptAssignment = (candidate, day, shift) => {
   pendingAssignment.value = {
@@ -2619,26 +2976,43 @@ const attemptAssignment = (candidate, day, shift) => {
   if (candidate.warnings.length) showOverrideConfirm.value = true
   else saveAssignment(pendingAssignment.value)
 }
-const attemptExtraTemplate = templateShift => {
-  if (!selectedEmployee.value || !selectedDay.value) return
+const attemptExtraTemplate = () => {
+  if (
+    isSaving.value ||
+    !selectedEmployee.value ||
+    !selectedDay.value ||
+    !selectedExtraTemplate.value
+  ) return
+
+  const normalizedTimes = getNormalizedExtraTimes()
+  if (!normalizedTimes) return
+
+  const templateShift = selectedExtraTemplate.value
+  const virtualShift = {
+    ...templateShift,
+    from: normalizedTimes.from,
+    to: normalizedTimes.to,
+    employeeId: null,
+    employeeNameSnapshot: null
+  }
 
   const candidate = getCandidateInfo(
     selectedEmployee.value,
     selectedDay.value,
-    templateShift
+    virtualShift
   )
   const operation = {
     operation: 'extra',
     candidate,
     day: selectedDay.value,
-    shift: templateShift,
+    shift: virtualShift,
     extraData: {
       positionId: templateShift.positionId,
       positionNameSnapshot: getPositionName(templateShift),
       positionColorSnapshot:
         templateShift.positionColorSnapshot ?? null,
-      from: templateShift.from,
-      to: templateShift.to
+      from: normalizedTimes.from,
+      to: normalizedTimes.to
     }
   }
 
@@ -2651,20 +3025,17 @@ const attemptExtraTemplate = templateShift => {
   }
 }
 const attemptCustomExtra = () => {
-  if (!selectedEmployee.value || !selectedDay.value) return
+  if (isSaving.value || !selectedEmployee.value || !selectedDay.value) return
 
-  if (extraTimeFrom.value === extraTimeTo.value) {
-    editorError.value =
-      'Godzina rozpoczęcia i zakończenia muszą być różne.'
-    return
-  }
+  const normalizedTimes = getNormalizedExtraTimes()
+  if (!normalizedTimes) return
 
   const virtualShift = {
     id: 'custom-extra-preview',
     positionId: null,
     positionNameSnapshot: 'Bez stanowiska',
-    from: extraTimeFrom.value,
-    to: extraTimeTo.value,
+    from: normalizedTimes.from,
+    to: normalizedTimes.to,
     employeeId: null
   }
   const candidate = getCandidateInfo(
@@ -2680,8 +3051,8 @@ const attemptCustomExtra = () => {
     extraData: {
       positionId: null,
       positionNameSnapshot: 'Bez stanowiska',
-      from: extraTimeFrom.value,
-      to: extraTimeTo.value
+      from: normalizedTimes.from,
+      to: normalizedTimes.to
     }
   }
 
@@ -2941,6 +3312,39 @@ const formatDayMonth = key => {
     inset 0 2px #ef4444;
 }
 
+.schedule-workspace-screen .day-head.day-closed {
+  border-color: #fca5a5;
+  background: #fff1f2;
+}
+
+.schedule-workspace-screen .day-head .closed-day-label {
+  margin-top: 4px;
+  color: #991b1b;
+  font-size: 9px;
+  font-weight: 900;
+  line-height: 1.15;
+  text-transform: none;
+}
+
+.closed-day-cell-label {
+  display: grid;
+  min-height: 62px;
+  place-items: center;
+  padding: 6px;
+  border-radius: 9px;
+  border: 1px solid #fecaca;
+  color: #991b1b;
+  background: #fff1f2;
+  font-size: 10px;
+  font-weight: 900;
+  line-height: 1.25;
+  text-align: center;
+}
+
+.schedule-workspace-screen td.day-closed-cell {
+  background: #fff7f7;
+}
+
 .day-head.day-incomplete strong {
   color: #b91c1c;
 }
@@ -3011,7 +3415,8 @@ const formatDayMonth = key => {
 }
 
 .candidate-card > button.override-action,
-.employee-shift-card > button.override-action {
+.employee-shift-card > button.override-action,
+.employee-shift-actions button.override-action {
   color: #fecaca;
 }
 
@@ -3127,6 +3532,77 @@ const formatDayMonth = key => {
 
 .employee-shift-card > button {
   grid-column: 1;
+}
+
+.employee-shift-actions {
+  display: grid !important;
+  grid-column: 1;
+  grid-template-columns: 1fr;
+  gap: 8px !important;
+  margin-top: 4px;
+}
+
+.employee-shift-actions button {
+  width: 100%;
+  min-height: 42px;
+  border: 0;
+  border-radius: 12px;
+  color: #ffffff;
+  background: #2563eb;
+  font-size: 13px;
+  font-weight: 800;
+}
+
+.employee-shift-actions .split-and-assign-action {
+  border: 1px solid #93c5fd;
+  color: #1d4ed8;
+  background: #eff6ff;
+}
+
+.split-assignment-preview {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+  margin-top: 8px;
+}
+
+.split-assignment-part {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  gap: 4px;
+  padding: 10px;
+  border: 1px solid #cbd5e1;
+  border-radius: 11px;
+  background: #ffffff;
+}
+
+.split-assignment-part span {
+  color: #64748b;
+  font-size: 10px;
+  font-weight: 800;
+}
+
+.split-assignment-part strong {
+  color: #111827;
+  font-size: 14px;
+  white-space: nowrap;
+}
+
+.split-assignment-part.employee-part {
+  border-color: #86efac;
+  background: #f0fdf4;
+}
+
+.split-assignment-part.vacancy-part {
+  border-color: #fecaca;
+  background: #fff7f7;
+}
+
+@media (max-width: 430px) {
+  .split-assignment-preview {
+    grid-template-columns: 1fr;
+  }
 }
 
 .cell-add-actions {
@@ -4015,7 +4491,7 @@ label.publication-date-field > input[type="date"] {
 }
 
 .split-parts-field,
-.split-boundaries label {
+.split-boundary-field {
   display: flex;
   flex-direction: column;
   gap: 6px;
@@ -4069,6 +4545,11 @@ label.publication-date-field > input[type="date"] {
   color: #1d4ed8;
   background: #eff6ff;
   font-size: 19px;
+}
+
+.split-time-entry button svg {
+  width: 21px;
+  height: 21px;
 }
 
 .split-preview {
@@ -4427,6 +4908,101 @@ label.publication-date-field > input[type="date"] {
   margin-top: 5px;
   color: #7c2d12;
   font-size: 12px;
+}
+
+.extra-template-card.selected {
+  border-color: #60a5fa;
+  background: #eff6ff;
+  box-shadow: 0 0 0 2px rgba(37, 99, 235, 0.1);
+}
+
+.extra-template-card.selected > button {
+  color: #1d4ed8;
+  background: #dbeafe;
+}
+
+.extra-template-editor {
+  grid-column: 1 / -1;
+  width: 100%;
+  box-sizing: border-box;
+  margin-top: 14px;
+  padding: 0 12px 13px;
+  border: 1px solid #bfdbfe;
+  border-radius: 14px;
+  background: #f8fbff;
+}
+
+.extra-time-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.extra-time-field {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.extra-time-field > label {
+  color: #475569;
+  font-size: 12px;
+  font-weight: 850;
+  text-transform: uppercase;
+}
+
+.extra-time-entry {
+  display: grid;
+  min-width: 0;
+  grid-template-columns: minmax(0, 1fr) 48px;
+  gap: 7px;
+}
+
+.extra-time-entry input,
+.extra-time-entry button {
+  min-width: 0;
+  min-height: 48px;
+  box-sizing: border-box;
+  border: 1.5px solid #93c5fd;
+  border-radius: 12px;
+  color: #1d4ed8;
+  background: #ffffff;
+}
+
+.extra-time-entry input {
+  width: 100%;
+  padding: 0 10px;
+  font-size: 18px;
+  font-weight: 850;
+  text-align: center;
+}
+
+.extra-time-entry button {
+  display: grid;
+  width: 48px;
+  padding: 0;
+  place-items: center;
+  background: #eff6ff;
+}
+
+.extra-time-entry button svg {
+  width: 21px;
+  height: 21px;
+}
+
+.extra-template-note {
+  margin: 10px 0 0;
+  color: #64748b;
+  font-size: 11px;
+  font-weight: 650;
+  line-height: 1.4;
+}
+
+@media (max-width: 380px) {
+  .extra-time-grid {
+    grid-template-columns: 1fr;
+  }
 }
 
 @media (max-height: 620px) {

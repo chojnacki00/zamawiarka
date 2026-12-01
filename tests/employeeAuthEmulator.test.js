@@ -35,6 +35,7 @@ import {
   setDoc,
   Timestamp,
   updateDoc,
+  writeBatch,
   where
 } from 'firebase/firestore'
 import {
@@ -961,7 +962,13 @@ test('aktywacja zachowuje zaproszenie po utworzeniu niezweryfikowanego konta i k
   assert.equal((await getDoc(publicRef)).exists(), true)
 
   await sendEmailVerification(resumed.user)
-  await applyActionCode(auth, await getVerificationCode(email))
+  // Link z wiadomości może otworzyć się w Safari, podczas gdy właściwa sesja
+  // aktywacji pozostaje w osobnej instalacji PWA.
+  const verificationBrowser = createEmulatedClient()
+  await applyActionCode(
+    verificationBrowser.auth,
+    await getVerificationCode(email)
+  )
   await resumed.user.reload()
   await resumed.user.getIdToken(true)
   assert.equal(resumed.user.emailVerified, true)
@@ -978,6 +985,51 @@ test('aktywacja zachowuje zaproszenie po utworzeniu niezweryfikowanego konta i k
     db,
     `restaurants/restaurant-a/identityInvitationSlots/${slotId}`
   )
+
+  const rejectedBatch = writeBatch(db)
+  rejectedBatch.set(memberRef, {
+    authUid: resumed.user.uid,
+    restaurantId: 'restaurant-a',
+    employeeId: 'employee-resume',
+    permissionProfileId: 'profile-1',
+    invitationId: tokenHash,
+    role: 'employee',
+    status: 'active',
+    createdAt: serverTimestamp(),
+    acceptedAt: serverTimestamp()
+  })
+  rejectedBatch.set(sessionRef, {
+    deviceId: 'device-auth-emulator-resume',
+    restaurantId: 'restaurant-a',
+    employeeId: 'employee-resume',
+    authUid: resumed.user.uid,
+    deviceName: '',
+    platform: 'Auth Emulator',
+    authTime,
+    status: 'active',
+    addedAt: serverTimestamp(),
+    lastActiveAt: serverTimestamp(),
+    approvedAt: serverTimestamp(),
+    approvedByAuthUid: 'owner-auth',
+    invitationId: tokenHash,
+    disconnectedAt: null,
+    disconnectedByAuthUid: null
+  })
+  rejectedBatch.delete(privateRef)
+  rejectedBatch.delete(publicRef)
+  rejectedBatch.delete(slotRef)
+  await assert.rejects(rejectedBatch.commit(), error => (
+    String(error?.code || '').includes('permission-denied')
+  ))
+  const [privateAfterFailure, publicAfterFailure, slotAfterFailure] =
+    await readAsAdmin([
+      `identityInvitations/${tokenHash}`,
+      `activationInvitations/${tokenHash}`,
+      `restaurants/restaurant-a/identityInvitationSlots/${slotId}`
+    ])
+  assert.equal(privateAfterFailure.exists(), true)
+  assert.equal(publicAfterFailure.exists(), true)
+  assert.equal(slotAfterFailure.exists(), true)
 
   await runTransaction(db, async transaction => {
     const [privateInvitation, publicInvitation, slot, member, session] = await Promise.all([

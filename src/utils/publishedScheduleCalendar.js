@@ -5,6 +5,7 @@ import {
 } from './scheduleCreationValidation.js'
 import {
   PUBLIC_SCHEDULE_DAY_FIELDS,
+  PUBLIC_SCHEDULE_DAY_OPTIONAL_FIELDS,
   PUBLIC_SHIFT_FIELDS,
   PUBLIC_SHIFT_OPTIONAL_FIELDS,
   PUBLIC_SHIFT_TYPES
@@ -16,6 +17,10 @@ import {
   getSchedulePositionColorOption,
   normalizeSchedulePositionColor
 } from './schedulePositionColors.js'
+import {
+  compareEmployeeSelectItems,
+  getEmployeeSelectPresentation
+} from './employeeSelect.js'
 
 export const PUBLISHED_CALENDAR_WEEKDAYS = Object.freeze([
   'PN', 'WT', 'ŚR', 'CZ', 'PT', 'SB', 'ND'
@@ -242,9 +247,13 @@ export const mergePublishedCalendarMonth = ({
       Object.entries(day || {}).filter(([key]) => key !== 'documentId')
     )
 
+    if (!Object.hasOwn(publicDay, 'isClosed')) publicDay.isClosed = false
     assertExactFields({
       value: publicDay,
-      fields: PUBLIC_SCHEDULE_DAY_FIELDS
+      fields: [
+        ...PUBLIC_SCHEDULE_DAY_FIELDS,
+        ...PUBLIC_SCHEDULE_DAY_OPTIONAL_FIELDS
+      ]
     })
 
     const id = String(publicDay.id || '').trim()
@@ -322,14 +331,7 @@ export const getEmployeePublishedShifts = ({
 }
 
 const getCurrentEmployeeDisplayName = employee => {
-  const directName = String(
-    employee?.fullName || employee?.displayName || ''
-  ).trim()
-  if (directName) return directName
-  return [employee?.imie, employee?.nazwisko]
-    .map(value => String(value || '').trim())
-    .filter(Boolean)
-    .join(' ')
+  return getEmployeeSelectPresentation(employee).label
 }
 
 export const buildPublishedCalendarEmployeeOptions = ({
@@ -337,6 +339,11 @@ export const buildPublishedCalendarEmployeeOptions = ({
   daysByDate = {}
 } = {}) => {
   const optionsById = new Map()
+  const employeesById = new Map(
+    (Array.isArray(employees) ? employees : [])
+      .map(employee => [String(employee?.id || '').trim(), employee])
+      .filter(([id]) => id)
+  )
 
   ;(Array.isArray(employees) ? employees : [])
     .filter(employee => employee?.aktywny !== false)
@@ -344,7 +351,13 @@ export const buildPublishedCalendarEmployeeOptions = ({
       const id = String(employee?.id || '').trim()
       const displayName = getCurrentEmployeeDisplayName(employee)
       if (!id || !displayName) return
-      optionsById.set(id, { id, displayName, isHistorical: false })
+      optionsById.set(id, {
+        id,
+        displayName,
+        imie: employee?.imie,
+        nazwisko: employee?.nazwisko,
+        isHistorical: false
+      })
     })
 
   Object.values(daysByDate || {}).forEach(day => {
@@ -354,14 +367,23 @@ export const buildPublishedCalendarEmployeeOptions = ({
         shift?.employeeNameSnapshot || ''
       ).trim()
       if (!id || !displayName || optionsById.has(id)) return
-      optionsById.set(id, { id, displayName, isHistorical: true })
+      const employee = employeesById.get(id)
+      const currentDisplayName = employee
+        ? getCurrentEmployeeDisplayName(employee)
+        : ''
+      optionsById.set(id, {
+        id,
+        displayName: currentDisplayName || displayName,
+        imie: employee?.imie,
+        nazwisko: employee?.nazwisko,
+        isHistorical: true
+      })
     })
   })
 
-  return [...optionsById.values()].sort((first, second) => (
-    first.displayName.localeCompare(second.displayName, 'pl') ||
-    first.id.localeCompare(second.id)
-  ))
+  return [...optionsById.values()]
+    .sort(compareEmployeeSelectItems)
+    .map(({ imie, nazwisko, ...option }) => option)
 }
 
 const getShiftTypeOrder = shiftType => (
@@ -555,10 +577,13 @@ export const buildPublishedCalendarDayPresentation = ({
   return {
     isPublished,
     isInteractive: isPublished,
+    isClosed: day?.isClosed === true,
     employeeShifts: sortPublishedShiftsForDisplay(employeeShifts),
     shiftStack,
     ariaLabel: isPublished
-      ? buildPublishedDayAriaLabel({ dateKey, shifts: employeeShifts })
+      ? day?.isClosed === true
+        ? `${dateKey}, lokal nieczynny`
+        : buildPublishedDayAriaLabel({ dateKey, shifts: employeeShifts })
       : null
   }
 }

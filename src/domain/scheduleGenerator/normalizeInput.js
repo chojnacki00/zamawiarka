@@ -8,6 +8,9 @@ import {
 import {
   isCurrentPlanningEmployeeRecord
 } from '../../utils/schedulePlanningEmployees.js'
+import {
+  assertClosedScheduleDaysHaveNoShifts
+} from '../../utils/scheduleClosedDays.js'
 
 const clonePlain = value => {
   if (value === undefined) return null
@@ -119,6 +122,8 @@ export const normalizeScheduleGeneratorInput = input => {
   ).map(normalizeDay).sort(
     (first, second) => first.date.localeCompare(second.date)
   )
+
+  assertClosedScheduleDaysHaveNoShifts(days)
 
   days.flatMap(day => day.shifts).forEach(shift => {
     if (!shift.id || !shift.positionId ||

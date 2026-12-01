@@ -3,8 +3,9 @@
     <div class="invitation-entry-copy">
       <h2 id="invitation-entry-title">Aktywuj dostęp na tym urządzeniu</h2>
       <p v-if="isStandalone">
-        Aplikacja dodana do ekranu głównego wymaga osobnej aktywacji. Poproś
-        managera o nowe zaproszenie, a następnie wklej tutaj pełny link.
+        Aplikacja z ikonki ma osobną pamięć. Wklej tutaj otrzymany,
+        niewykorzystany link zaproszenia. Jeśli konto zostało już utworzone,
+        zaloguj się nim i dokończ aktywację — nie zakładaj kolejnego konta.
       </p>
       <p v-else>
         Masz zaproszenie dla tego urządzenia? Otwórz je bezpośrednio w tej

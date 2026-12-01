@@ -50,6 +50,17 @@ export const resolveActivationStepForUser = user => (
   user?.emailVerified ? 'device' : 'verify'
 )
 
+export const waitForActivationAuthState = async ({
+  authInstance,
+  persistenceReady = Promise.resolve()
+} = {}) => {
+  await persistenceReady
+  if (typeof authInstance?.authStateReady === 'function') {
+    await authInstance.authStateReady()
+  }
+  return authInstance?.currentUser || null
+}
+
 export const validateActivationPasswords = ({
   password,
   confirmation

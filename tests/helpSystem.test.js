@@ -202,7 +202,7 @@ test('tematy są automatycznie odkrywane, a Pomoc znajduje się tylko w menu gł
   const routerSource = await readFile(resolve('src/router.js'), 'utf8')
   const topics = createHelpCatalog(modules)
 
-  assert.equal(topics.length, 18)
+  assert.equal(topics.length, 20)
   const ownerStart = topics.find(topic => (
     topic.id === 'rozpoczecie-pracy-wlasciciela'
   ))
@@ -215,6 +215,44 @@ test('tematy są automatycznie odkrywane, a Pomoc znajduje się tylko w menu gł
   assert.doesNotMatch(zamawiarkaSource, /ZamawiarkaPomocView|nowyWidok.*pomoc/u)
   assert.match(routerSource, /resolveHelpArticleAccess/u)
   assert.match(routerSource, /to\.name === 'PomocArtykul'/u)
+})
+
+test('pomoc o instalacji rozdziela instrukcję pracownika i zarządzanie zaproszeniami', async () => {
+  const topicsDirectory = resolve('src/help/topics')
+  const files = (await readdir(topicsDirectory)).filter(file => file.endsWith('.md'))
+  const modules = Object.fromEntries(await Promise.all(files.map(async file => [
+    `./topics/${file}`,
+    await readFile(resolve(topicsDirectory, file), 'utf8')
+  ])))
+  const topics = createHelpCatalog(modules)
+  const employeeTopic = topics.find(topic => (
+    topic.id === 'instalacja-i-aktywacja-urzadzenia'
+  ))
+  const managerTopic = topics.find(topic => (
+    topic.id === 'zaproszenia-na-urzadzenia-pracownikow'
+  ))
+
+  assert.deepEqual(employeeTopic?.access, ['authenticated'])
+  assert.equal(canAccessHelpTopic(employeeTopic, context()), true)
+  assert.match(employeeTopic?.body || '', /1\. Wybierz \*\*Skopiuj link zaproszenia\*\*/u)
+  assert.match(employeeTopic?.body || '', /2\. Dodaj aplikację do ekranu głównego/u)
+  assert.match(employeeTopic?.body || '', /4\. Wybierz \*\*Użyj linku zaproszenia\*\* i wklej ten sam niewykorzystany link/u)
+  assert.match(employeeTopic?.body || '', /Safari i aplikacja uruchomiona z ikonki przechowują dostęp, sesję i lokalny PIN osobno/u)
+  assert.match(employeeTopic?.body || '', /\*\*Użyj linku zaproszenia\*\*/u)
+  assert.match(employeeTopic?.body || '', /ten sam niewykorzystany link/u)
+  assert.match(employeeTopic?.body || '', /Jeśli masz już konto, zaloguj się hasłem/u)
+  assert.match(employeeTopic?.body || '', /\*\*Mam już konto\*\*/u)
+
+  assert.deepEqual(managerTopic?.access, ['can_manage_employees'])
+  assert.equal(canAccessHelpTopic(managerTopic, context()), false)
+  assert.equal(canAccessHelpTopic(managerTopic, context({
+    permissions: { can_manage_employees: true }
+  })), true)
+  assert.equal(canAccessHelpTopic(managerTopic, context({
+    principal: ACCESS_PRINCIPALS.OWNER
+  })), true)
+  assert.match(managerTopic?.body || '', /przygotuj nowe zaproszenie/u)
+  assert.match(managerTopic?.body || '', /Nie musisz automatycznie odłączać wcześniej zatwierdzonego urządzenia/u)
 })
 
 test('pomoc o kopii danych jest dostępna wyłącznie właścicielowi', async () => {
@@ -326,6 +364,16 @@ test('pomoc opisuje tworzenie, uzupełnianie i publikowanie grafiku zgodnie z in
   assert.match(pdfTopic?.body || '', /Opcja \*\*Wszyscy\*\* obejmuje także osoby bez przypisanej grupy/u)
   assert.match(pdfTopic?.body || '', /Nieobsadzone wakaty pojawiają się tylko przy opcji \*\*Wszyscy\*\*/u)
   assert.doesNotMatch(pdfTopic?.body || '', /chwili eksportu|Filtr wybiera osoby/u)
+  assert.deepEqual(fillingTopic?.access, ['can_manage_schedule'])
+  assert.match(
+    fillingTopic?.body || '',
+    /W kalendarzu zmian i kalendarzu dyspozycji możesz wyszukać pracownika/u
+  )
+  assert.match(
+    fillingTopic?.body || '',
+    /Strzałka rozwija całą listę bez otwierania klawiatury telefonu/u
+  )
+  assert.match(fillingTopic?.body || '', /opcja \*\*Wszyscy\*\*/u)
   assert.equal(topics.some(topic => [
     'grupy-w-eksporcie-pdf',
     'wakaty-w-eksporcie-pdf',
@@ -342,6 +390,18 @@ test('pomoc opisuje tworzenie, uzupełnianie i publikowanie grafiku zgodnie z in
     /jednym lub kilkoma przygotowanymi okresami dyspozycji/u
   )
   assert.match(creationTopic?.body || '', /ilu pracowników, na jakich stanowiskach i w jakich godzinach/u)
+  assert.match(
+    creationTopic?.body || '',
+    /Wybierz osobno \*\*Datę od\*\* i \*\*Datę do\*\*/u
+  )
+  assert.match(
+    creationTopic?.body || '',
+    /Nowy formularz nie podpowiada zakresu automatycznie/u
+  )
+  assert.match(
+    creationTopic?.body || '',
+    /Wyczyszczenie jednej z dat usuwa wybór zamkniętych dni/u
+  )
   assert.match(creationTopic?.body || '', /\*\*Przygotuj dane generatora\*\*/u)
   assert.match(creationTopic?.body || '', /\*\*Utwórz grafik\*\*/u)
   assert.match(
@@ -375,6 +435,62 @@ test('pomoc opisuje tworzenie, uzupełnianie i publikowanie grafiku zgodnie z in
     /\*\*Otwórz dyspozycje\*\*/u
   )
   assert.match(availabilityPeriodsTopic?.body || '', /\*\*Wstrzymaj\*\*/u)
+  assert.match(
+    availabilityPeriodsTopic?.body || '',
+    /\*\*Zapisz i wstrzymaj\*\*/u
+  )
+  assert.match(
+    availabilityPeriodsTopic?.body || '',
+    /Nie musisz usuwać ani ponownie otwierać okresu po zmianie zespołu/u
+  )
+  assert.match(
+    availabilityPeriodsTopic?.body || '',
+    /Nowy\s+pracownik po otrzymaniu dostępu widzi otwarty okres/u
+  )
+  assert.match(
+    availabilityPeriodsTopic?.body || '',
+    /\*\*Usuń dyspozycje managera\*\*/u
+  )
+  assert.match(
+    availabilityPeriodsTopic?.body || '',
+    /Własne dyspozycje pracownika[\s\S]*ponownie zaczynają obowiązywać/u
+  )
+  assert.match(
+    availabilityPeriodsTopic?.body || '',
+    /Dodanie pracownikowi stanowiska nie usuwa jego wcześniejszych dyspozycji/u
+  )
+  assert.match(
+    availabilityPeriodsTopic?.body || '',
+    /Grafiki utworzone wcześniej pozostają bez\s+zmian/u
+  )
+  assert.match(
+    availabilityPeriodsTopic?.body || '',
+    /Listę \*\*Dni wyłączonych z dyspozycji\*\* możesz zmienić w szkicu, podczas\s+otwartego okresu i po jego wstrzymaniu/u
+  )
+  assert.match(
+    availabilityPeriodsTopic?.body || '',
+    /Dotychczasowe wpisy pracowników i managera pozostają zachowane/u
+  )
+  assert.match(
+    availabilityPeriodsTopic?.body || '',
+    /nie oznacza, że lokal jest nieczynny/u
+  )
+  assert.match(
+    availabilityPeriodsTopic?.body || '',
+    /Po pierwszym otwarciu nazwa, model zapotrzebowania oraz daty \*\*od–do\*\* są\s+zablokowane/u
+  )
+  assert.match(
+    availabilityPeriodsTopic?.body || '',
+    /W selektorze dni wybierz \*\*Zapisz\*\*, aby przenieść wybór do formularza/u
+  )
+  assert.match(
+    availabilityPeriodsTopic?.body || '',
+    /\*\*Wyjdź\*\* zamyka formularz\s+bez zapisywania/u
+  )
+  assert.match(
+    availabilityPeriodsTopic?.body || '',
+    /\*\*Zapisz i otwórz ponownie\*\*/u
+  )
   assert.match(
     availabilityPeriodsTopic?.body || '',
     /\*\*Otwórz mimo nieobsadzonych\*\*/u
@@ -430,6 +546,22 @@ test('pomoc opisuje tworzenie, uzupełnianie i publikowanie grafiku zgodnie z in
   assert.match(
     generatorSettingsTopic?.body || '',
     /\*\*Grafik → Ustawienia → Reguły generatora automatycznego\*\*/u
+  )
+  assert.match(
+    generatorSettingsTopic?.body || '',
+    /\*\*Zarządzanie grafikiem i dyspozycyjnością pracowników\*\*/u
+  )
+  assert.match(
+    generatorSettingsTopic?.body || '',
+    /nie\s+daje dostępu do zarządzania zespołem ani profilami uprawnień/u
+  )
+  assert.match(
+    generatorSettingsTopic?.body || '',
+    /Do ustawień wejdziesz z menu \*\*Grafik → Ustawienia\*\*/u
+  )
+  assert.doesNotMatch(
+    generatorSettingsTopic?.body || '',
+    /Ustawienia aplikacji → Ustawienia Grafiku/u
   )
   assert.match(generatorSettingsTopic?.body || '', /\*\*Twarda zasada\*\*/u)
   assert.match(generatorSettingsTopic?.body || '', /\*\*Sugestia\*\*/u)
@@ -542,6 +674,15 @@ test('pomoc opisuje tworzenie, uzupełnianie i publikowanie grafiku zgodnie z in
   assert.match(fillingTopic?.body || '', /ocenę kompetencji od 1 do 5 gwiazdek/u)
   assert.match(fillingTopic?.body || '', /zielony oznacza „Mogę”/u)
   assert.match(fillingTopic?.body || '', /podzielić na 2, 3 lub 4 części/u)
+  assert.match(
+    fillingTopic?.body || '',
+    /części są pokazane obok siebie w kolejności godzinowej/u
+  )
+  assert.match(fillingTopic?.body || '', /\*\*Wstaw i podziel zmianę\*\*/u)
+  assert.match(
+    fillingTopic?.body || '',
+    /Część pasująca do pracownika zostanie mu przypisana, a pozostała część pozostanie wakatem/u
+  )
   assert.match(fillingTopic?.body || '', /Wcześniejsze przypisania automatyczne zostaną przeliczone/u)
   assert.match(fillingTopic?.body || '', /\*\*Zastosuj propozycję\*\*/u)
   assert.match(fillingTopic?.body || '', /\*\*Publikacja do\*\*/u)

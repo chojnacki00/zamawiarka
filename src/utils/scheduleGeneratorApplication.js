@@ -6,6 +6,9 @@ import {
   isExtraShift,
   isManualAssignment
 } from './scheduleAssignments.js'
+import {
+  assertClosedScheduleDaysHaveNoShifts
+} from './scheduleClosedDays.js'
 
 export const GENERATOR_APPLICATION_ERROR_CODES = Object.freeze({
   STALE_PROPOSAL: 'schedule-generator/stale-proposal',
@@ -76,6 +79,9 @@ export const buildGeneratorApplicationPlan = ({
   sourceDays = [],
   proposalDays = []
 } = {}) => {
+  assertClosedScheduleDaysHaveNoShifts(sourceDays)
+  assertClosedScheduleDaysHaveNoShifts(proposalDays)
+
   const proposalByDate = new Map(
     proposalDays.map(day => [getDayKey(day), day])
   )

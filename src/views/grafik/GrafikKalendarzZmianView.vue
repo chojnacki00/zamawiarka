@@ -16,7 +16,7 @@
           v-if="access.canSelectEmployee"
           class="employee-selector"
         >
-          <AppSelectDropdown
+          <EmployeeSearchSelect
             v-model="selectedEmployeeId"
             aria-label="Pracownik"
             :options="selectableEmployeeOptions"
@@ -88,6 +88,7 @@
               outside: !day.isCurrentMonth,
               inactive: !day.isPublished,
               published: day.isPublished,
+              closed: day.isClosed,
               selected: selectedDateKey === day.dateKey
             }"
             :role="day.isInteractive ? 'button' : undefined"
@@ -105,8 +106,13 @@
               :class="{ today: day.isToday }"
               aria-hidden="true"
             >{{ day.dayNumber }}</span>
+            <span
+              v-if="day.isClosed"
+              class="published-closed-label"
+              aria-hidden="true"
+            >Lokal nieczynny</span>
             <div
-              v-if="day.shiftStack.cards.length"
+              v-if="!day.isClosed && day.shiftStack.cards.length"
               class="shift-card-stack"
               aria-hidden="true"
             >
@@ -210,8 +216,12 @@
             </div>
             <p v-else class="day-details-empty">
               {{ access.canSelectEmployee
-                ? 'Wybrany pracownik nie ma zmiany.'
-                : 'Nie masz zmiany' }}
+                ? selectedPublicDay?.isClosed
+                  ? 'Lokal nieczynny'
+                  : 'Wybrany pracownik nie ma zmiany.'
+                : selectedPublicDay?.isClosed
+                  ? 'Lokal nieczynny'
+                  : 'Nie masz zmiany' }}
             </p>
 
             <section
@@ -267,7 +277,9 @@
               </article>
             </div>
             <p v-else class="day-details-empty">
-              W tym dniu nie ma opublikowanych zmian.
+              {{ selectedPublicDay?.isClosed
+                ? 'Lokal nieczynny'
+                : 'W tym dniu nie ma opublikowanych zmian.' }}
             </p>
           </template>
         </div>
@@ -286,7 +298,7 @@ import {
   watch
 } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import AppSelectDropdown from '../../components/common/AppSelectDropdown.vue'
+import EmployeeSearchSelect from '../../components/common/EmployeeSearchSelect.vue'
 import { useEmployeeAuthStore } from '../../stores/employeeAuthStore.js'
 import { useAuthorizationStore } from '../../stores/authorizationStore.js'
 import { useScheduleEmployeesStore as useEmployeesStore } from '../../stores/scheduleEmployeesStore.js'
@@ -295,6 +307,7 @@ import {
   usePublishedScheduleCalendarStore
 } from '../../stores/publishedScheduleCalendarStore.js'
 import { getEmployeeFullName } from '../../utils/employeeAssignments.js'
+import { buildEmployeeSelectOptions } from '../../utils/employeeSelect.js'
 import {
   PUBLISHED_CALENDAR_WEEKDAYS,
   buildPublishedDayRoster,
@@ -375,11 +388,12 @@ const selectableEmployees = computed(() => (
   })
 ))
 const selectableEmployeeOptions = computed(() => [
-  { value: '', label: 'Wybierz pracownika' },
-  ...selectableEmployees.value.map(employee => ({
-    value: employee.id,
-    label: employee.displayName
-  }))
+  {
+    value: '',
+    label: 'Wybierz pracownika',
+    searchTerms: ['wybierz pracownika']
+  },
+  ...buildEmployeeSelectOptions(selectableEmployees.value)
 ])
 const publishedMonthKeys = computed(() => (
   calendarStore.calendarIndex.publishedMonthKeys || []
@@ -757,7 +771,9 @@ onUnmounted(() => {
   font-weight: 750;
 }
 
-.employee-selector :deep(.app-select-dropdown-trigger) {
+.employee-selector :deep(.employee-search-select-control),
+.employee-selector :deep(.employee-search-select-input),
+.employee-selector :deep(.employee-search-select-toggle) {
   height: 44px;
   min-height: 44px;
 }
@@ -878,6 +894,30 @@ onUnmounted(() => {
 
 .calendar-day.published.selected {
   background: #f8fbff;
+}
+
+.calendar-day.published.closed {
+  background: #fff1f2;
+  box-shadow: inset 0 0 0 1px #fecaca;
+}
+
+.calendar-day.outside.published.closed {
+  background: #fffafa;
+  box-shadow: inset 0 0 0 1px #fee2e2;
+}
+
+.calendar-day.outside.published.closed .published-closed-label {
+  color: #b45353;
+}
+
+.published-closed-label {
+  display: block;
+  margin: 5px 3px 0;
+  color: #991b1b;
+  font-size: clamp(7px, 1.9vw, 10px);
+  font-weight: 900;
+  line-height: 1.1;
+  text-align: center;
 }
 
 .day-number {

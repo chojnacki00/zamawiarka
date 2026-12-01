@@ -8,6 +8,7 @@ access: can_manage_schedule
 # Zapisywanie i drukowanie grafiku PDF
 
 PDF zawiera aktualnie zapisany grafik, pełne godziny zmian i stanowiska.
+Kolumny dni oznaczonych jako **Lokal nieczynny** są wyróżnione i opisane tekstem.
 
 1. Wejdź w **Grafik → Grafiki**.
 2. Wybierz ikonę PDF przy właściwym grafiku.

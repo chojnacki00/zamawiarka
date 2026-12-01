@@ -5,12 +5,14 @@ import {
   buildAvailabilityEntryCleanup,
   buildAvailabilityPeriodDeletePlan,
   buildEmployeeAvailabilityWrite,
+  buildManagerAvailabilityRemoval,
   buildManagerAvailabilityWrite,
   canEditAvailabilityDate,
   findAvailabilityPeriodForDate,
   getAvailabilityDocumentId,
   getAvailabilityEntriesForDate,
   getAvailabilityEntry,
+  getManagerAvailabilityRemovalDateKeys,
   isDateInAvailabilityPeriod,
   removeAvailabilityEntry
 } from '../src/utils/scheduleAvailability.js'
@@ -162,6 +164,79 @@ test('czyszczenie obu warstw usuwa dokument dyspozycji', () => {
     clearEmployeeEntries: true,
     clearManagerEntries: true
   }), { type: 'delete' })
+})
+
+test('usunięcie wpisu managera przywraca pełny wpis pracownika', () => {
+  const employeeEntry = {
+    periodId: 'period-employee',
+    type: 'partial',
+    timeFrom: '09:00',
+    timeTo: '15:30',
+    note: 'Wpis pracownika'
+  }
+  const removal = buildManagerAvailabilityRemoval({
+    entry: {
+      employeeId: 'employee-1',
+      date: '2027-01-15',
+      periodId: 'period-manager',
+      type: 'unavailable',
+      effectiveSource: 'manager',
+      employeeEntry,
+      managerEntry: { type: 'unavailable' }
+    },
+    updatedAt: 'timestamp-testowy'
+  })
+
+  assert.equal(removal.type, 'set')
+  assert.deepEqual(removal.data, {
+    employeeId: 'employee-1',
+    date: '2027-01-15',
+    periodId: 'period-employee',
+    type: 'partial',
+    timeFrom: '09:00',
+    timeTo: '15:30',
+    note: 'Wpis pracownika',
+    effectiveSource: 'employee',
+    employeeEntry,
+    updatedAt: 'timestamp-testowy'
+  })
+})
+
+test('usunięcie wpisu managera usuwa dokument bez wpisu pracownika i pomija puste dni', () => {
+  assert.deepEqual(buildManagerAvailabilityRemoval({
+    entry: {
+      employeeId: 'employee-1',
+      date: '2027-01-16',
+      managerEntry: { type: 'unavailable' }
+    },
+    updatedAt: 'timestamp-testowy'
+  }), { type: 'delete' })
+
+  assert.equal(buildManagerAvailabilityRemoval({
+    entry: {
+      employeeId: 'employee-1',
+      date: '2027-01-17',
+      employeeEntry: { type: 'preferred_off' }
+    },
+    updatedAt: 'timestamp-testowy'
+  }), null)
+})
+
+test('wielodniowy wybór obejmuje wyłącznie zaznaczone dni z wpisem managera', () => {
+  assert.deepEqual(getManagerAvailabilityRemovalDateKeys({
+    dateKeys: [
+      '2027-01-17',
+      '2027-01-15',
+      '2027-01-16',
+      '2027-01-15'
+    ],
+    recordsByDate: {
+      '2027-01-15': { managerEntry: { type: 'unavailable' } },
+      '2027-01-16': { employeeEntry: { type: 'preferred_off' } },
+      '2027-01-17': { managerEntry: { type: 'partial' } },
+      '2027-01-18': { managerEntry: { type: 'unavailable' } }
+    }
+  }), ['2027-01-15', '2027-01-17'])
 })
 
 test('usunięcie pustego okresu usuwa wyłącznie okres', () => {

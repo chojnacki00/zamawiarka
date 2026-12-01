@@ -143,6 +143,112 @@ test('A2: manager Grafiku odczytuje wyłącznie bezpieczną projekcję pracownik
   await assertFails(getDoc(projection.ref))
 })
 
+test('zamknięty dzień grafiku pozostaje pusty i nie można zmienić jego statusu po utworzeniu', async () => {
+  await seedEmployeeAccess({
+    permissions: {
+      can_view_schedule: true,
+      can_manage_schedule: true
+    }
+  })
+  const db = context({
+    uid: 'employee-auth',
+    email: 'employee@example.com'
+  }).firestore()
+  const closedRef = doc(db, 'users/restaurant-a/grafik_dni/2026-12-24')
+  const openRef = doc(db, 'users/restaurant-a/grafik_dni/2026-12-23')
+  const legacyOpenRef = doc(db, 'users/restaurant-a/grafik_dni/2026-12-22')
+  const base = {
+    scheduleId: 'schedule-closed-days',
+    employeeIds: [],
+    positionIds: [],
+    workingShifts: [],
+    publishedShifts: [],
+    workingRevision: 1,
+    publishedRevision: 0
+  }
+
+  await assertSucceeds(setDoc(closedRef, {
+    ...base,
+    id: '2026-12-24',
+    date: '2026-12-24',
+    isClosed: true
+  }))
+  await assertFails(updateDoc(closedRef, {
+    workingShifts: [{ id: 'forbidden', from: '10:00', to: '18:00' }]
+  }))
+
+  await assertSucceeds(setDoc(openRef, {
+    ...base,
+    id: '2026-12-23',
+    date: '2026-12-23',
+    isClosed: false
+  }))
+  await assertFails(updateDoc(openRef, { isClosed: true }))
+
+  await assertSucceeds(setDoc(legacyOpenRef, {
+    ...base,
+    id: '2026-12-22',
+    date: '2026-12-22'
+  }))
+  await assertSucceeds(updateDoc(legacyOpenRef, {
+    workingRevision: 2
+  }))
+})
+
+test('publiczny zamknięty dzień nie może zawierać zmiany', async () => {
+  await seedEmployeeAccess({
+    permissions: {
+      can_view_schedule: true,
+      can_manage_schedule: true
+    }
+  })
+  const db = context({
+    uid: 'employee-auth',
+    email: 'employee@example.com'
+  }).firestore()
+  const publicDayRef = doc(
+    db,
+    'users/restaurant-a/grafik_opublikowane_dni/2026-12-24'
+  )
+  const base = {
+    id: '2026-12-24',
+    date: '2026-12-24',
+    scheduleId: 'schedule-closed-days',
+    publishedRevision: 1,
+    employeeIds: [],
+    schemaVersion: 1,
+    publishedAt: now(),
+    updatedAt: now()
+  }
+
+  await assertFails(setDoc(publicDayRef, {
+    ...base,
+    isClosed: true,
+    employeeIds: ['employee-1'],
+    shifts: [{
+      id: 'forbidden',
+      employeeId: 'employee-1',
+      from: '10:00',
+      to: '18:00'
+    }]
+  }))
+  await assertSucceeds(setDoc(publicDayRef, {
+    ...base,
+    isClosed: true,
+    shifts: []
+  }))
+
+  await assertSucceeds(setDoc(doc(
+    db,
+    'users/restaurant-a/grafik_opublikowane_dni/2026-12-23'
+  ), {
+    ...base,
+    id: '2026-12-23',
+    date: '2026-12-23',
+    shifts: []
+  }))
+})
+
 test('A2: pełny pracownik i projekcja są zapisywane atomowo', async () => {
   await seedEmployeeAccess({
     permissions: { can_manage_employees: true }
@@ -2360,6 +2466,190 @@ test('manager grafiku może odczytać dyspozycję wybranego pracownika', async (
   }))
 })
 
+test('manager usuwa zaznaczone wpisy managera bez naruszania wpisu pracownika, a obce konta są odrzucane', async () => {
+  const firstDate = '2026-09-07'
+  const secondDate = '2026-09-08'
+  const emptyDate = '2026-09-09'
+  await seedEmployeeAccess({
+    uid: 'schedule-manager-auth',
+    employeeId: 'schedule-manager',
+    profileId: 'schedule-manager-profile',
+    permissions: {
+      can_view_schedule: true,
+      can_manage_schedule: true
+    }
+  })
+  await seedEmployeeAccess({
+    uid: 'ordinary-auth',
+    employeeId: 'ordinary',
+    profileId: 'ordinary-profile',
+    permissions: { can_view_schedule: true }
+  })
+  await seedEmployeeAccess({
+    restaurantId: 'restaurant-b',
+    uid: 'foreign-manager-auth',
+    employeeId: 'foreign-manager',
+    profileId: 'foreign-manager-profile',
+    permissions: {
+      can_view_schedule: true,
+      can_manage_schedule: true
+    }
+  })
+
+  const employeeEntry = {
+    periodId: 'period-employee',
+    type: 'partial',
+    timeFrom: '10:00',
+    timeTo: '18:00',
+    note: 'Wpis pracownika',
+    enteredById: 'employee-target',
+    enteredByName: 'Pracownik',
+    enteredAt: now()
+  }
+  const managerEntry = {
+    periodId: 'period-manager',
+    type: 'unavailable',
+    timeFrom: null,
+    timeTo: null,
+    note: '',
+    enteredById: 'schedule-manager',
+    enteredByName: 'Manager',
+    enteredAt: now()
+  }
+  await seed([
+    [`users/restaurant-a/grafik_dyspozycyjnosc/employee-target_${firstDate}`, {
+      employeeId: 'employee-target',
+      date: firstDate,
+      periodId: 'period-manager',
+      type: 'unavailable',
+      timeFrom: null,
+      timeTo: null,
+      note: '',
+      effectiveSource: 'manager',
+      employeeEntry,
+      managerEntry,
+      updatedAt: now()
+    }],
+    [`users/restaurant-a/grafik_dyspozycyjnosc/employee-target_${secondDate}`, {
+      employeeId: 'employee-target',
+      date: secondDate,
+      periodId: 'period-manager',
+      type: 'unavailable',
+      timeFrom: null,
+      timeTo: null,
+      note: '',
+      effectiveSource: 'manager',
+      managerEntry,
+      updatedAt: now()
+    }],
+    [`users/restaurant-a/grafik_dyspozycyjnosc/employee-target_${emptyDate}`, {
+      employeeId: 'employee-target',
+      date: emptyDate,
+      periodId: 'period-employee',
+      type: 'preferred_off',
+      timeFrom: null,
+      timeTo: null,
+      note: '',
+      effectiveSource: 'employee',
+      employeeEntry: {
+        ...employeeEntry,
+        periodId: 'period-employee',
+        type: 'preferred_off',
+        timeFrom: null,
+        timeTo: null
+      },
+      updatedAt: now()
+    }],
+    [`users/restaurant-a/grafik_dyspozycyjnosc_wersje/${firstDate}`, {
+      date: firstDate,
+      version: 1,
+      updatedAt: now()
+    }],
+    [`users/restaurant-a/grafik_dyspozycyjnosc_wersje/${secondDate}`, {
+      date: secondDate,
+      version: 1,
+      updatedAt: now()
+    }]
+  ])
+
+  const managerDb = context({
+    uid: 'schedule-manager-auth',
+    email: 'manager@example.com'
+  }).firestore()
+  const firstRef = doc(
+    managerDb,
+    `users/restaurant-a/grafik_dyspozycyjnosc/employee-target_${firstDate}`
+  )
+  const secondRef = doc(
+    managerDb,
+    `users/restaurant-a/grafik_dyspozycyjnosc/employee-target_${secondDate}`
+  )
+  const firstVersionRef = doc(
+    managerDb,
+    `users/restaurant-a/grafik_dyspozycyjnosc_wersje/${firstDate}`
+  )
+  const secondVersionRef = doc(
+    managerDb,
+    `users/restaurant-a/grafik_dyspozycyjnosc_wersje/${secondDate}`
+  )
+
+  await assertSucceeds(runTransaction(managerDb, async transaction => {
+    const [firstVersion, secondVersion] = await Promise.all([
+      transaction.get(firstVersionRef),
+      transaction.get(secondVersionRef)
+    ])
+    transaction.set(firstRef, {
+      employeeId: 'employee-target',
+      date: firstDate,
+      periodId: employeeEntry.periodId,
+      type: employeeEntry.type,
+      timeFrom: employeeEntry.timeFrom,
+      timeTo: employeeEntry.timeTo,
+      note: employeeEntry.note,
+      effectiveSource: 'employee',
+      employeeEntry,
+      updatedAt: now()
+    })
+    transaction.delete(secondRef)
+    transaction.set(firstVersionRef, {
+      date: firstDate,
+      version: firstVersion.data().version + 1,
+      updatedAt: now()
+    })
+    transaction.set(secondVersionRef, {
+      date: secondDate,
+      version: secondVersion.data().version + 1,
+      updatedAt: now()
+    })
+  }))
+
+  assert.equal((await getDoc(firstRef)).data().effectiveSource, 'employee')
+  assert.equal((await getDoc(firstRef)).data().managerEntry, undefined)
+  assert.equal((await getDoc(secondRef)).exists(), false)
+  assert.equal((await getDoc(doc(
+    managerDb,
+    `users/restaurant-a/grafik_dyspozycyjnosc/employee-target_${emptyDate}`
+  ))).data().type, 'preferred_off')
+
+  const ordinaryDb = context({
+    uid: 'ordinary-auth',
+    email: 'ordinary@example.com'
+  }).firestore()
+  await assertFails(deleteDoc(doc(
+    ordinaryDb,
+    `users/restaurant-a/grafik_dyspozycyjnosc/employee-target_${emptyDate}`
+  )))
+
+  const foreignDb = context({
+    uid: 'foreign-manager-auth',
+    email: 'foreign-manager@example.com'
+  }).firestore()
+  await assertFails(deleteDoc(doc(
+    foreignDb,
+    `users/restaurant-a/grafik_dyspozycyjnosc/employee-target_${emptyDate}`
+  )))
+})
+
 test('pracownik nie omija backendu bezpośrednim zapisem własnej dyspozycji', async () => {
   const dateKey = '2026-09-20'
   const availabilityId = `employee-1_${dateKey}`
@@ -2775,6 +3065,91 @@ test('can_manage_schedule wymaga również podstawowego can_view_schedule', asyn
     db,
     'users/restaurant-a/grafiki/schedule-1'
   ), { name: 'Niedozwolony' }))
+})
+
+test('manager Grafiku odczytuje i zapisuje ustawienia bez zarządzania zespołem lub rolami', async () => {
+  await seedEmployeeAccess({
+    permissions: {
+      can_view_schedule: true,
+      can_manage_schedule: true,
+      can_manage_employees: false,
+      can_manage_roles: false
+    }
+  })
+  const db = context({
+    uid: 'employee-auth',
+    email: 'employee@example.com'
+  }).firestore()
+  const settingsRef = doc(
+    db,
+    'users/restaurant-a/grafik_ustawienia/generator'
+  )
+
+  const missingSettings = await assertSucceeds(getDoc(settingsRef))
+  assert.equal(missingSettings.exists(), false)
+  await assertSucceeds(setDoc(settingsRef, {
+    schemaVersion: 1,
+    useEmploymentProfiles: true,
+    updatedAt: now(),
+    updatedBy: 'employee-1'
+  }))
+  await assertSucceeds(updateDoc(settingsRef, {
+    useEmploymentProfiles: false,
+    updatedAt: now()
+  }))
+  const storedSettings = await assertSucceeds(getDoc(settingsRef))
+  assert.equal(storedSettings.data().useEmploymentProfiles, false)
+})
+
+test('pracownik bez zarządzania Grafikiem nie odczytuje ani nie zapisuje ustawień', async () => {
+  await seedEmployeeAccess({
+    permissions: { can_view_schedule: true }
+  })
+  await seed([[
+    'users/restaurant-a/grafik_ustawienia/generator',
+    { schemaVersion: 1, useEmploymentProfiles: true }
+  ]])
+  const db = context({
+    uid: 'employee-auth',
+    email: 'employee@example.com'
+  }).firestore()
+  const settingsRef = doc(
+    db,
+    'users/restaurant-a/grafik_ustawienia/generator'
+  )
+
+  await assertFails(getDoc(settingsRef))
+  await assertFails(setDoc(settingsRef, {
+    schemaVersion: 1,
+    useEmploymentProfiles: false
+  }))
+})
+
+test('manager Grafiku nie odczytuje ani nie zapisuje ustawień obcej restauracji', async () => {
+  await seedEmployeeAccess({
+    permissions: {
+      can_view_schedule: true,
+      can_manage_schedule: true
+    }
+  })
+  await seed([[
+    'users/restaurant-b/grafik_ustawienia/generator',
+    { schemaVersion: 1, useEmploymentProfiles: true }
+  ]])
+  const db = context({
+    uid: 'employee-auth',
+    email: 'employee@example.com'
+  }).firestore()
+  const foreignSettingsRef = doc(
+    db,
+    'users/restaurant-b/grafik_ustawienia/generator'
+  )
+
+  await assertFails(getDoc(foreignSettingsRef))
+  await assertFails(setDoc(foreignSettingsRef, {
+    schemaVersion: 1,
+    useEmploymentProfiles: false
+  }))
 })
 
 test('administrator zarządza profilami zatrudnienia', async () => {

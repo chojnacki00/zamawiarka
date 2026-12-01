@@ -11,6 +11,14 @@ Wejdź w **Grafik → Ustawienia → Reguły generatora automatycznego**. Te
 ustawienia dotyczą wyłącznie automatycznego układania grafiku. Nie zmieniają
 zasad ręcznego przypisywania pracowników.
 
+## Kto ma dostęp
+
+Ustawienia Grafiku może otworzyć właściciel oraz osoba z uprawnieniem
+**Zarządzanie grafikiem i dyspozycyjnością pracowników**. To uprawnienie nie
+daje dostępu do zarządzania zespołem ani profilami uprawnień.
+
+Do ustawień wejdziesz z menu **Grafik → Ustawienia**.
+
 ## Tryby zasad
 
 Każda zasada pobierana z profilu zatrudnienia może mieć jeden z trzech trybów:

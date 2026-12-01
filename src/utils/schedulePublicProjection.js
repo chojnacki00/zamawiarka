@@ -37,6 +37,10 @@ export const PUBLIC_SCHEDULE_DAY_FIELDS = Object.freeze([
   'updatedAt'
 ])
 
+export const PUBLIC_SCHEDULE_DAY_OPTIONAL_FIELDS = Object.freeze([
+  'isClosed'
+])
+
 export const PUBLIC_SHIFT_FIELDS = Object.freeze([
   'id',
   'shiftGroupId',
@@ -75,6 +79,7 @@ const PUBLIC_DAY_STATE_FIELDS = Object.freeze([
   'id',
   'date',
   'scheduleId',
+  'isClosed',
   'publishedRevision',
   'employeeIds',
   'shifts',
@@ -278,6 +283,7 @@ export const buildPublicScheduleDay = ({
       day?.scheduleId,
       'Identyfikator grafiku publicznego dnia'
     ),
+    isClosed: day?.isClosed === true,
     publishedRevision,
     employeeIds,
     shifts,
@@ -289,6 +295,7 @@ export const buildPublicScheduleDay = ({
   assertOnlyAllowedFields({
     value: publicDay,
     allowedFields: PUBLIC_SCHEDULE_DAY_FIELDS,
+    optionalFields: PUBLIC_SCHEDULE_DAY_OPTIONAL_FIELDS,
     label: 'Publiczny dzień grafiku'
   })
   publicDay.shifts.forEach(shift => assertOnlyAllowedFields({
@@ -362,6 +369,7 @@ export const assertPublicProjectionShape = ({
     assertOnlyAllowedFields({
       value: day,
       allowedFields: PUBLIC_SCHEDULE_DAY_FIELDS,
+      optionalFields: PUBLIC_SCHEDULE_DAY_OPTIONAL_FIELDS,
       label: 'Publiczny dzień grafiku'
     })
     ;(Array.isArray(day.shifts) ? day.shifts : []).forEach(shift => {
@@ -431,11 +439,12 @@ export const assertExpectedPublicScheduleDay = ({
   assertOnlyAllowedFields({
     value: existingDay,
     allowedFields: PUBLIC_SCHEDULE_DAY_FIELDS,
+    optionalFields: PUBLIC_SCHEDULE_DAY_OPTIONAL_FIELDS,
     label: 'Istniejący publiczny dzień grafiku'
   })
 
   if (!valuesAreEqual(
-    pickFields(existingDay, PUBLIC_DAY_STATE_FIELDS),
+    pickFields({ isClosed: false, ...existingDay }, PUBLIC_DAY_STATE_FIELDS),
     pickFields(expectedDay, PUBLIC_DAY_STATE_FIELDS)
   )) {
     if (existingDay?.scheduleId !== expectedDay?.scheduleId) {

@@ -216,6 +216,35 @@ test('przekazuje MANUAL i MANUAL_EXTRA, a AUTO pozostawia solverowi do przelicze
   assert.equal(input.days[0].shifts[2].assignmentSource, 'AUTO')
 })
 
+test('podgląd generatora zachowuje oznaczenie zamkniętego dnia', () => {
+  const sourceDays = [{
+    ...days()[0],
+    isClosed: true,
+    workingShifts: []
+  }]
+  const input = buildScheduleGeneratorPreviewInput({
+    schedule: schedule(),
+    days: sourceDays,
+    planningContext: planningContext()
+  })
+  const model = buildScheduleGeneratorPreviewModel({
+    input,
+    result: {
+      assignments: [],
+      protectedAssignments: [],
+      unfilled: [],
+      warnings: [],
+      limitations: [],
+      employeeSummaries: [],
+      diagnostics: { searchLimitReached: false }
+    }
+  })
+
+  assert.equal(input.days[0].isClosed, true)
+  assert.equal(model.workspaceDays[0].isClosed, true)
+  assert.deepEqual(model.workspaceDays[0].workingShifts, [])
+})
+
 test('rzeczywisty publiczny solver tworzy podgląd bez mutacji grafiku i snapshotu', () => {
   const sourceSchedule = schedule()
   const sourceDays = [{
@@ -943,7 +972,7 @@ test('widok grupuje części w niebieskiej ramce i zachowuje ich osobne statusy'
   assert.match(view, /if \(includeSplitCopyAssignments\.value\)/)
   assert.match(view, /copySplitWorkingShift/)
   assert.match(view, /Najpierw usuń przydziały ze wszystkich części/)
-  assert.match(view, /type="text"[\s\S]*placeholder="HH:MM"/)
+  assert.match(view, /type="text"[\s\S]*placeholder="HHMM"/)
   assert.doesNotMatch(view, /v-model="splitBoundaryTimes\[index\]" type="time"/)
   assert.match(view, /Powstaną części/)
   assert.doesNotMatch(view, /class="split-segment-accent">Podzielona/)
@@ -972,7 +1001,7 @@ test('edytor i podgląd używają jednego pełnozakresowego obszaru roboczego', 
   assert.match(view, /Rozwiń listę wakatów/)
   assert.match(view, /Zwiń listę wakatów/)
   assert.match(view, /@click="!isGeneratorPreview && openShift\(day, shift\)"/)
-  assert.match(view, /v-if="!isGeneratorPreview && shouldShowQuickAdd/)
+  assert.match(view, /v-if="!day\.isClosed && !isGeneratorPreview && shouldShowQuickAdd/)
   assert.match(view, /<ScheduleGeneratorPreviewBar/)
   assert.match(previewBarSource, /Podgląd propozycji — zmiany nie są zapisane/)
   assert.match(view, /Wróć bez zmian/)

@@ -93,7 +93,12 @@ const click = async (node, root = null) => {
   assert.ok(node, `Nie znaleziono elementu do kliknięcia.${root ? ` Render: ${getNodeText(root)}` : ''}`)
   const handler = node.props?.onClick
   assert.equal(typeof handler, 'function', 'Element nie ma aktywnej obsługi kliknięcia.')
-  await handler({ currentTarget: node, target: node })
+  await handler({
+    currentTarget: node,
+    target: node,
+    preventDefault () {},
+    stopPropagation () {}
+  })
   await nextTick()
 }
 
@@ -136,7 +141,6 @@ const renderer = createRenderer({
     return [node, node]
   }
 })
-
 const compileClientRender = (source, filename, id) => {
   const { descriptor } = parse(source, { filename })
   const script = compileScript(descriptor, { id })
@@ -148,7 +152,7 @@ const compileClientRender = (source, filename, id) => {
   return new Function('Vue', compiled.code)(Vue)
 }
 
-test('GrafikRoboczyView uruchamia setup i pozwala wybrać granicę w modalach', async () => {
+test('GrafikRoboczyView pozwala ustawić godzinę bez dwukropka i zatwierdzić podział', async () => {
   const vite = await createServer({
     appType: 'custom',
     server: { middlewareMode: true }
@@ -227,6 +231,10 @@ test('GrafikRoboczyView uruchamia setup i pozwala wybrać granicę w modalach', 
     scheduleStore.fetchSchedule = async () => true
     scheduleStore.fetchScheduleDays = async () => scheduleStore.currentDays
     scheduleStore.fetchPlanningContext = async () => null
+    let splitRequest = null
+    scheduleStore.splitWorkingShift = async request => {
+      splitRequest = request
+    }
 
     const authorizationStore = useAuthorizationStore(pinia)
     authorizationStore.hasPermission = permission => permission === 'can_manage_schedule'
@@ -282,6 +290,13 @@ test('GrafikRoboczyView uruchamia setup i pozwala wybrać granicę w modalach', 
       node.tag === 'button' &&
       node.props?.['aria-label'] === 'Wybierz godzinę granicy 1'
     ))
+    for (let ancestor = clockButton?.parent; ancestor; ancestor = ancestor.parent) {
+      assert.notEqual(
+        ancestor.tag,
+        'label',
+        'Przycisk zegara nie może aktywować pola przez nadrzędny element label.'
+      )
+    }
     await click(clockButton)
     assert.ok(findByClass(root, 'split-shift-overlay'))
     assert.ok(findByClass(root, 'time-picker-overlay'))
@@ -295,9 +310,15 @@ test('GrafikRoboczyView uruchamia setup i pozwala wybrać granicę w modalach', 
     assert.ok(findByClass(root, 'split-shift-overlay'))
     const boundaryInput = findNode(root, node => (
       node.tag === 'input' &&
-      node.props?.['aria-label'] === 'Godzina granicy 1 w formacie HH:MM'
+      String(node.props?.['aria-label'] || '').startsWith('Godzina granicy 1.')
     ))
     assert.equal(boundaryInput?.value, '16:30')
+    await boundaryInput.props?.onInput?.({
+      currentTarget: boundaryInput,
+      target: { value: '1745' }
+    })
+    await nextTick()
+    assert.equal(boundaryInput?.value, '17:45')
 
     const partCountSelect = findNode(splitModal, node => node.tag === 'select')
     await partCountSelect.props?.['onUpdate:modelValue']?.(4)
@@ -315,6 +336,29 @@ test('GrafikRoboczyView uruchamia setup i pozwala wybrać granicę w modalach', 
       String(node.props?.class || '').split(/\s+/).includes('split-preview-list')
     ))[0]
     assert.equal(findNodes(previewList, node => node.tag === 'span').length, 4)
+
+    await partCountSelect.props?.['onUpdate:modelValue']?.(2)
+    await partCountSelect.props?.onChange?.({ currentTarget: partCountSelect })
+    await nextTick()
+    const finalBoundaryInput = findNode(splitModal, node => (
+      node.tag === 'input' &&
+      String(node.props?.['aria-label'] || '').startsWith('Godzina granicy 1.')
+    ))
+    await finalBoundaryInput.props?.onInput?.({
+      currentTarget: finalBoundaryInput,
+      target: { value: '1630' }
+    })
+    await nextTick()
+    assert.equal(finalBoundaryInput?.value, '16:30')
+    await click(findButton(splitModal, 'Podziel'))
+    assert.deepEqual(splitRequest, {
+      scheduleId: 'schedule-1',
+      dayId: '2026-10-01',
+      shiftId: 'cook-slot',
+      boundaryTimes: ['16:30'],
+      expectedScheduleRevision: 1,
+      expectedDayRevision: 1
+    })
   } finally {
     app?.unmount()
     await vite.close()

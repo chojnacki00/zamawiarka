@@ -148,7 +148,7 @@
     <div
       v-if="showCreateModal"
       class="app-dialog-overlay"
-      @click.self="closeCreateModal"
+      @click.self="requestCloseCreateModal"
     >
       <div
         class="app-dialog-card availability-period-form-dialog floating-actions-content"
@@ -170,11 +170,11 @@
         <div class="app-dialog-message">
           {{
             isEditingPeriodEffectivelyOpen
-              ? 'Zakres i model są zablokowane. Możesz przedłużyć termin albo zamknąć okres.'
+              ? 'Nazwa, model i zakres dat są zablokowane. Możesz zmienić termin oraz dni wyłączone albo wstrzymać okres.'
               : editingPeriodStatus === 'open'
-                ? 'Termin wprowadzania zmian minął. Możesz otworzyć okres ponownie.'
+                ? 'Nazwa, model i zakres dat są zablokowane. Możesz zmienić termin oraz dni wyłączone albo otworzyć okres ponownie.'
               : editingPeriodStatus === 'closed'
-                ? 'Okres został zamknięty. Możesz otworzyć go ponownie, dopóki jego zakres nie minął.'
+                ? 'Nazwa, model i zakres dat są zablokowane. Możesz zmienić termin oraz dni wyłączone albo otworzyć okres ponownie.'
               : editingPeriodId
                 ? 'Zmień ustawienia zapisanego szkicu.'
                 : 'Podaj nazwę oraz zakres dat. Nowy okres zostanie zapisany jako szkic.'
@@ -356,7 +356,7 @@
             aria-label="Anuluj"
             title="Anuluj"
             :disabled="periodsStore.isSaving"
-            @click="closeCreateModal"
+            @click="requestCloseCreateModal"
           >
             ×
           </button>
@@ -375,15 +375,29 @@
 
         <div
           v-else
-          class="app-dialog-actions"
+          class="app-dialog-actions availability-period-edit-actions"
         >
           <button
             class="app-dialog-button app-dialog-cancel"
             type="button"
             :disabled="periodsStore.isSaving"
-            @click="closeCreateModal"
+            @click="requestCloseCreateModal"
           >
-            Zamknij
+            Wyjdź
+          </button>
+
+          <button
+            v-if="hasUnsavedPeriodChanges"
+            class="app-dialog-button app-dialog-ok"
+            type="button"
+            :disabled="periodsStore.isSaving"
+            @click="saveExistingPeriodChanges"
+          >
+            {{
+              periodsStore.isSaving
+                ? 'Zapisywanie...'
+                : 'Zapisz zmiany'
+            }}
           </button>
         </div>
 
@@ -417,24 +431,26 @@
 
         <div
   v-if="isEditingPeriodEffectivelyOpen"
-  class="app-dialog-actions"
+  class="app-dialog-actions availability-period-state-actions"
 >
-  <button
-    class="app-dialog-button app-dialog-ok"
-    type="button"
-    :disabled="periodsStore.isSaving"
-    @click="extendCurrentPeriod"
-  >
-    Zmień termin
-  </button>
-
   <button
     class="app-dialog-button app-dialog-delete"
     type="button"
     :disabled="periodsStore.isSaving"
-    @click="closeCurrentPeriod"
+    :title="hasUnsavedPeriodChanges ? 'Zapisz i wstrzymaj okres' : 'Wstrzymaj okres'"
+    @click="
+      hasUnsavedPeriodChanges
+        ? saveAndCloseCurrentPeriod()
+        : closeCurrentPeriod()
+    "
   >
-    Wstrzymaj
+    {{
+      periodsStore.isSaving
+        ? 'Zapisywanie...'
+        : hasUnsavedPeriodChanges
+          ? 'Zapisz i wstrzymaj'
+          : 'Wstrzymaj'
+    }}
   </button>
 </div>
 
@@ -445,7 +461,11 @@
           :disabled="periodsStore.isSaving"
           @click="reopenCurrentPeriod"
         >
-          Otwórz ponownie
+          {{
+            hasUnsavedPeriodChanges
+              ? 'Zapisz i otwórz ponownie'
+              : 'Otwórz ponownie'
+          }}
         </button>
 
 
@@ -666,7 +686,7 @@
             {{
               periodsStore.isSaving
                 ? 'Zapisywanie...'
-                : 'Wybierz'
+                : 'Zapisz'
             }}
           </button>
         </div>
@@ -921,6 +941,20 @@
       </div>
     </div>
 
+    <Teleport to="body">
+      <AppConfirmationDialog
+        class="availability-period-discard-confirmation"
+        :open="showDiscardChangesConfirmation"
+        title="Odrzucić niezapisane zmiany?"
+        message="Zmiany w formularzu okresu nie zostały zapisane. Możesz kontynuować edycję albo odrzucić zmiany."
+        confirm-label="Odrzuć zmiany"
+        cancel-label="Kontynuuj edycję"
+        :danger="true"
+        @cancel="showDiscardChangesConfirmation = false"
+        @confirm="discardChangesAndClose"
+      />
+    </Teleport>
+
 
   </main>
 </template>
@@ -942,6 +976,7 @@ import { useScheduleDemandModelsStore } from '../../stores/scheduleDemandModelsS
 import { useEmployeeAuthStore } from '../../stores/employeeAuthStore.js'
 import { useAuthStore } from '../../stores/authStore.js'
 import { useAccountSessionStore } from '../../stores/accountSessionStore.js'
+import AppConfirmationDialog from '../../components/common/AppConfirmationDialog.vue'
 import { isPeriodEffectivelyOpen } from '../../utils/scheduleCreationValidation.js'
 import {
   getNextAvailabilityDeadline
@@ -982,6 +1017,8 @@ const isPeriodDeadlineManuallyChanged = ref(false)
 const newPeriodBlockedDates = ref([])
 const createError = ref('')
 const loadError = ref('')
+const initialPeriodFormState = ref(null)
+const showDiscardChangesConfirmation = ref(false)
 
 const showDeleteModal = ref(false)
 const periodToDelete = ref(null)
@@ -1054,6 +1091,24 @@ const canSavePeriod = computed(() => {
     newPeriodClosesOn.value
   )
 })
+
+const getPeriodFormState = () => JSON.stringify({
+  name: newPeriodName.value,
+  demandModelId: newPeriodDemandModelId.value,
+  dateFrom: newPeriodDateFrom.value,
+  dateTo: newPeriodDateTo.value,
+  closesOn: newPeriodClosesOn.value,
+  blockedDates: [...newPeriodBlockedDates.value].sort()
+})
+
+const captureInitialPeriodFormState = () => {
+  initialPeriodFormState.value = getPeriodFormState()
+}
+
+const hasUnsavedPeriodChanges = computed(() => (
+  initialPeriodFormState.value !== null &&
+  initialPeriodFormState.value !== getPeriodFormState()
+))
 
 const calendarMonthLabel = computed(() => {
   return new Intl.DateTimeFormat('pl-PL', {
@@ -1214,6 +1269,7 @@ const openCreateModal = () => {
   createError.value = ''
 
   setDefaultPeriodDates()
+  captureInitialPeriodFormState()
 
   showCreateModal.value = true
 }
@@ -1246,6 +1302,7 @@ const openEditModal = (period) => {
   ]
 
   createError.value = ''
+  captureInitialPeriodFormState()
   showCreateModal.value = true
 }
 
@@ -1259,7 +1316,27 @@ const closeCreateModal = () => {
   editingPeriodStatus.value = null
   isPeriodDeadlineManuallyChanged.value = false
   newPeriodBlockedDates.value = []
+  initialPeriodFormState.value = null
+  showDiscardChangesConfirmation.value = false
   createError.value = ''
+}
+
+const requestCloseCreateModal = () => {
+  if (periodsStore.isSaving) {
+    return
+  }
+
+  if (hasUnsavedPeriodChanges.value) {
+    showDiscardChangesConfirmation.value = true
+    return
+  }
+
+  closeCreateModal()
+}
+
+const discardChangesAndClose = () => {
+  showDiscardChangesConfirmation.value = false
+  closeCreateModal()
 }
 
 const closeScheduleConflictModal = () => {
@@ -1589,15 +1666,11 @@ const isSelectedCalendarDay = (day) => {
 }
 
 const canEditBlockedDates = computed(() => {
-  if (!editingPeriodId.value) {
-    return true
-  }
-
-  if (editingPeriodStatus.value === 'draft') {
-    return true
-  }
-
-  return isEditingPeriodEffectivelyOpen.value
+  return Boolean(
+    !editingPeriodId.value ||
+    editingPeriodStatus.value === 'draft' ||
+    hasAvailabilityPeriodBeenOpened(editingPeriod.value)
+  )
 })
 
 const datePickerTitle = computed(() => {
@@ -1750,7 +1823,7 @@ const toggleBlockedDate = (day) => {
   blockedDatesDraft.value.splice(dateIndex, 1)
 }
 
-const confirmBlockedDates = async () => {
+const confirmBlockedDates = () => {
   if (
     !canEditBlockedDates.value ||
     periodsStore.isSaving
@@ -1763,28 +1836,10 @@ const confirmBlockedDates = async () => {
   const selectedBlockedDates =
     [...blockedDatesDraft.value].sort()
 
-  try {
-    if (isEditingPeriodEffectivelyOpen.value) {
-      const savedBlockedDates =
-        await periodsStore.updateBlockedDates(
-          editingPeriodId.value,
-          selectedBlockedDates,
-          currentEditor.value
-        )
+  newPeriodBlockedDates.value =
+    selectedBlockedDates
 
-      newPeriodBlockedDates.value =
-        savedBlockedDates
-    } else {
-      newPeriodBlockedDates.value =
-        selectedBlockedDates
-    }
-
-    closeBlockedDatesPicker()
-  } catch (error) {
-    blockedDatesError.value =
-      error?.message ||
-      'Nie udało się zapisać wyłączonych dni.'
-  }
+  closeBlockedDatesPicker()
 }
 
 
@@ -2137,10 +2192,11 @@ const closeCurrentPeriod = async () => {
   }
 }
 
-const extendCurrentPeriod = async () => {
+const saveExistingPeriodChanges = async () => {
   if (
     !editingPeriodId.value ||
     !newPeriodClosesOn.value ||
+    !hasUnsavedPeriodChanges.value ||
     periodsStore.isSaving
   ) {
     return
@@ -2149,9 +2205,48 @@ const extendCurrentPeriod = async () => {
   createError.value = ''
 
   try {
-    await periodsStore.extendPeriodDeadline(
+    const savedSettings =
+      await periodsStore.updatePeriodAvailabilitySettings(
       editingPeriodId.value,
-      newPeriodClosesOn.value,
+      {
+        closesOn: newPeriodClosesOn.value,
+        blockedDates: newPeriodBlockedDates.value
+      },
+      currentEditor.value
+    )
+
+    newPeriodClosesOn.value = savedSettings.closesOn
+    newPeriodBlockedDates.value = [
+      ...savedSettings.blockedDates
+    ]
+    captureInitialPeriodFormState()
+    closeCreateModal()
+  } catch (error) {
+    createError.value =
+      error?.message ||
+      'Nie udało się zapisać zmian okresu.'
+  }
+}
+
+const saveAndCloseCurrentPeriod = async () => {
+  if (
+    !editingPeriodId.value ||
+    !newPeriodClosesOn.value ||
+    !hasUnsavedPeriodChanges.value ||
+    periodsStore.isSaving
+  ) {
+    return
+  }
+
+  createError.value = ''
+
+  try {
+    await periodsStore.updatePeriodAvailabilitySettingsAndClose(
+      editingPeriodId.value,
+      {
+        closesOn: newPeriodClosesOn.value,
+        blockedDates: newPeriodBlockedDates.value
+      },
       currentEditor.value
     )
 
@@ -2159,7 +2254,7 @@ const extendCurrentPeriod = async () => {
   } catch (error) {
     createError.value =
       error?.message ||
-      'Nie udało się zmienić terminu.'
+      'Nie udało się zapisać zmian i wstrzymać okresu.'
   }
 }
 
@@ -2178,7 +2273,8 @@ const reopenCurrentPeriod = async () => {
     await periodsStore.reopenPeriod(
       editingPeriodId.value,
       newPeriodClosesOn.value,
-      currentEditor.value
+      currentEditor.value,
+      newPeriodBlockedDates.value
     )
 
     closeCreateModal()
@@ -2195,6 +2291,19 @@ const reopenCurrentPeriod = async () => {
 </script>
 
 <style scoped>
+.availability-period-discard-confirmation {
+  z-index: 11000;
+}
+
+.availability-period-edit-actions,
+.availability-period-state-actions {
+  gap: 12px;
+}
+
+.availability-period-state-actions {
+  margin-top: 12px;
+}
+
 .availability-period-open-hint {
   margin: 10px 0 0;
   color: #64748b;
@@ -2242,5 +2351,16 @@ const reopenCurrentPeriod = async () => {
 
 .availability-coverage-warning-list li + li {
   margin-top: 8px;
+}
+
+@media (max-width: 420px) {
+  .availability-period-edit-actions,
+  .availability-period-state-actions {
+    gap: 10px;
+  }
+
+  .availability-period-state-actions {
+    margin-top: 14px;
+  }
 }
 </style>

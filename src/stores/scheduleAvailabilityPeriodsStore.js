@@ -673,11 +673,11 @@ export const useScheduleAvailabilityPeriodsStore = defineStore(
 
       const canEditBlockedDates =
         period.status === 'draft' ||
-        isPeriodEffectivelyOpen(period)
+        hasAvailabilityPeriodBeenOpened(period)
 
       if (!canEditBlockedDates) {
         throw new Error(
-          'Wyłączone dni można zmieniać tylko w szkicu lub otwartym okresie.'
+          'Nie można zmienić wyłączonych dni w tym okresie.'
         )
       }
 
@@ -715,12 +715,15 @@ export const useScheduleAvailabilityPeriodsStore = defineStore(
           }
         )
 
-        if (isPeriodEffectivelyOpen(period)) {
+        if (hasAvailabilityPeriodBeenOpened(period)) {
           addAvailabilityDaysToBatch({
             batch,
             restaurantId,
             period,
-            availabilityStatus: 'open',
+            availabilityStatus:
+              isPeriodEffectivelyOpen(period)
+                ? 'open'
+                : 'closed',
             closesAt: period.closesAt,
             blockedDates: normalizedBlockedDates,
             editorData
@@ -1602,10 +1605,236 @@ export const useScheduleAvailabilityPeriodsStore = defineStore(
       }
     }
 
+    const updatePeriodAvailabilitySettings = async (
+      periodId,
+      {
+        closesOn,
+        blockedDates
+      },
+      editorData
+    ) => {
+      useAuthorizationStore().requirePermission('can_manage_schedule')
+      const restaurantId = await getRestaurantId()
+
+      if (!restaurantId || !periodId || !closesOn) {
+        throw new Error(
+          'Brakuje danych potrzebnych do zapisania zmian okresu.'
+        )
+      }
+
+      const period = periods.value.find(
+        item => item.id === periodId
+      )
+
+      if (
+        !period ||
+        period.status === 'draft' ||
+        !hasAvailabilityPeriodBeenOpened(period)
+      ) {
+        throw new Error(
+          'Te zmiany można zapisać dopiero po pierwszym otwarciu okresu.'
+        )
+      }
+
+      const todayDateKey = formatLocalDateKey(new Date())
+      const currentClosesOn = formatLocalDateKey(
+        new Date(getTimestampMilliseconds(period.closesAt))
+      )
+
+      if (
+        closesOn > period.dateTo ||
+        (
+          closesOn < todayDateKey &&
+          closesOn !== currentClosesOn
+        )
+      ) {
+        throw new Error(
+          'Termin musi przypadać od dzisiaj do końca okresu.'
+        )
+      }
+
+      const normalizedBlockedDates = normalizeBlockedDates(
+        blockedDates,
+        period.dateFrom,
+        period.dateTo
+      )
+      const newClosesAt = getEndOfDayTimestamp(closesOn)
+      const availabilityStatus = isPeriodEffectivelyOpen(period)
+        ? 'open'
+        : 'closed'
+
+      isSaving.value = true
+
+      try {
+        const batch = writeBatch(db)
+
+        batch.update(
+          doc(
+            db,
+            'users',
+            restaurantId,
+            'grafik_okresy_dyspozycji',
+            periodId
+          ),
+          {
+            closesAt: newClosesAt,
+            blockedDates: normalizedBlockedDates,
+            availabilitySettingsUpdatedById:
+              editorData?.id || null,
+            availabilitySettingsUpdatedByName:
+              editorData?.name || '',
+            availabilitySettingsUpdatedAt:
+              serverTimestamp(),
+            updatedById: editorData?.id || null,
+            updatedByName: editorData?.name || '',
+            updatedAt: serverTimestamp()
+          }
+        )
+
+        addAvailabilityDaysToBatch({
+          batch,
+          restaurantId,
+          period,
+          availabilityStatus,
+          closesAt: newClosesAt,
+          blockedDates: normalizedBlockedDates,
+          editorData
+        })
+
+        await batch.commit()
+
+        return {
+          closesOn,
+          blockedDates: normalizedBlockedDates
+        }
+      } catch (error) {
+        console.error(
+          'Błąd zapisu zmian okresu dyspozycji:',
+          error
+        )
+
+        throw error
+      } finally {
+        isSaving.value = false
+      }
+    }
+
+    const updatePeriodAvailabilitySettingsAndClose = async (
+      periodId,
+      {
+        closesOn,
+        blockedDates
+      },
+      editorData
+    ) => {
+      useAuthorizationStore().requirePermission('can_manage_schedule')
+      const restaurantId = await getRestaurantId()
+
+      if (!restaurantId || !periodId || !closesOn) {
+        throw new Error(
+          'Brakuje danych potrzebnych do zapisania i wstrzymania okresu.'
+        )
+      }
+
+      const period = periods.value.find(
+        item => item.id === periodId
+      )
+
+      if (!period || !isPeriodEffectivelyOpen(period)) {
+        throw new Error(
+          'Można zapisać i wstrzymać wyłącznie aktualnie otwarty okres.'
+        )
+      }
+
+      const todayDateKey = formatLocalDateKey(new Date())
+      const currentClosesOn = formatLocalDateKey(
+        new Date(getTimestampMilliseconds(period.closesAt))
+      )
+
+      if (
+        closesOn > period.dateTo ||
+        (
+          closesOn < todayDateKey &&
+          closesOn !== currentClosesOn
+        )
+      ) {
+        throw new Error(
+          'Termin musi przypadać od dzisiaj do końca okresu.'
+        )
+      }
+
+      const normalizedBlockedDates = normalizeBlockedDates(
+        blockedDates,
+        period.dateFrom,
+        period.dateTo
+      )
+      const newClosesAt = getEndOfDayTimestamp(closesOn)
+
+      isSaving.value = true
+
+      try {
+        const batch = writeBatch(db)
+
+        batch.update(
+          doc(
+            db,
+            'users',
+            restaurantId,
+            'grafik_okresy_dyspozycji',
+            periodId
+          ),
+          {
+            status: 'closed',
+            closesAt: newClosesAt,
+            blockedDates: normalizedBlockedDates,
+            availabilitySettingsUpdatedById:
+              editorData?.id || null,
+            availabilitySettingsUpdatedByName:
+              editorData?.name || '',
+            availabilitySettingsUpdatedAt:
+              serverTimestamp(),
+            closedById: editorData?.id || null,
+            closedByName: editorData?.name || '',
+            closedAt: serverTimestamp(),
+            updatedById: editorData?.id || null,
+            updatedByName: editorData?.name || '',
+            updatedAt: serverTimestamp()
+          }
+        )
+
+        addAvailabilityDaysToBatch({
+          batch,
+          restaurantId,
+          period,
+          availabilityStatus: 'closed',
+          closesAt: newClosesAt,
+          blockedDates: normalizedBlockedDates,
+          editorData
+        })
+
+        await batch.commit()
+
+        return {
+          closesOn,
+          blockedDates: normalizedBlockedDates
+        }
+      } catch (error) {
+        console.error(
+          'Błąd zapisu zmian i wstrzymywania okresu dyspozycji:',
+          error
+        )
+
+        throw error
+      } finally {
+        isSaving.value = false
+      }
+    }
+
     const reopenPeriod = async (
       periodId,
       closesOn,
-      editorData
+      editorData,
+      blockedDates = null
     ) => {
       useAuthorizationStore().requirePermission('can_manage_schedule')
       const restaurantId = await getRestaurantId()
@@ -1671,6 +1900,14 @@ export const useScheduleAvailabilityPeriodsStore = defineStore(
         )
       }
 
+      const normalizedBlockedDates = normalizeBlockedDates(
+        Array.isArray(blockedDates)
+          ? blockedDates
+          : period.blockedDates,
+        period.dateFrom,
+        period.dateTo
+      )
+
       const conflictingPeriod = periods.value.find(
         otherPeriod => {
           return (
@@ -1728,6 +1965,7 @@ export const useScheduleAvailabilityPeriodsStore = defineStore(
           {
             status: 'open',
             closesAt: newClosesAt,
+            blockedDates: normalizedBlockedDates,
             reopenedById: editorData?.id || null,
             reopenedByName: editorData?.name || '',
             reopenedAt: serverTimestamp(),
@@ -1745,7 +1983,7 @@ export const useScheduleAvailabilityPeriodsStore = defineStore(
           period,
           availabilityStatus: 'open',
           closesAt: newClosesAt,
-          blockedDates: period.blockedDates,
+          blockedDates: normalizedBlockedDates,
           editorData
         })
         batch.set(
@@ -1800,6 +2038,8 @@ export const useScheduleAvailabilityPeriodsStore = defineStore(
       openPeriod,
       closePeriod,
       extendPeriodDeadline,
+      updatePeriodAvailabilitySettings,
+      updatePeriodAvailabilitySettingsAndClose,
       reopenPeriod,
       clearSensitiveData
     }

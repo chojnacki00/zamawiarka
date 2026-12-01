@@ -29,8 +29,13 @@ Przycisk **Sprawdź zakres** wskaże nieprawidłowe daty, brak okresu dyspozycji
 
 1. Wejdź w **Grafik → Grafiki**.
 2. Wybierz **+ Utwórz grafik**.
-3. Wskaż daty i wybierz **Sprawdź zakres**.
-4. Wybierz **Przygotuj dane generatora**. Aplikacja pobierze dyspozycje, kompetencje i wymagane wakaty dla wybranego zakresu.
-5. Wpisz własną nazwę grafiku lub pozostaw proponowaną, a następnie wybierz **Utwórz grafik**.
+3. Wybierz osobno **Datę od** i **Datę do**. Nowy formularz nie podpowiada zakresu automatycznie. Dopiero po wybraniu poprawnego zakresu możesz użyć **Lokal nieczynny**, zaznaczyć dni w kalendarzu i zatwierdzić je przyciskiem **Zapisz**.
+4. Wybierz **Sprawdź zakres**.
+5. Wybierz **Przygotuj dane generatora**. Aplikacja pobierze dyspozycje, kompetencje i wymagane wakaty dla wybranego zakresu.
+6. Wpisz własną nazwę grafiku lub pozostaw proponowaną, a następnie wybierz **Utwórz grafik**.
+
+Dzień oznaczony jako **Lokal nieczynny** należy tylko do tego grafiku. Nie ma w nim zmian ani wakatów. Oznaczenie zobaczysz także w podglądzie generatora, opublikowanym kalendarzu i PDF. Nie zmienia ono okresu dyspozycji, modelu zapotrzebowania ani zapisanych dyspozycji.
+
+Jeśli zmienisz zakres, aplikacja zachowa tylko wybrane dni zamknięcia, które nadal się w nim mieszczą. Wyczyszczenie jednej z dat usuwa wybór zamkniętych dni i ponownie blokuje ich selektor do czasu wskazania pełnego zakresu.
 
 Po utworzeniu przejdź do artykułu [„Uzupełnianie i publikowanie grafiku”](/pomoc/uzupelnianie-i-publikowanie-grafiku).

@@ -2115,13 +2115,32 @@ service cloud.firestore {
         allow read: if canManageSchedule(restaurantId);
         allow delete: if backupRestoreNotRunning(restaurantId) &&
           canManageSchedule(restaurantId);
-        allow create, update: if backupRestoreNotRunning(restaurantId) &&
+        allow create: if backupRestoreNotRunning(restaurantId) &&
           canManageSchedule(restaurantId) &&
           scheduleDayId.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$') &&
           request.resource.data.id == scheduleDayId &&
           request.resource.data.date == scheduleDayId &&
           request.resource.data.scheduleId is string &&
-          request.resource.data.scheduleId.size() > 0;
+          request.resource.data.scheduleId.size() > 0 &&
+          request.resource.data.get('isClosed', false) is bool &&
+          (!request.resource.data.get('isClosed', false) ||
+            (request.resource.data.workingShifts is list &&
+              request.resource.data.workingShifts.size() == 0 &&
+              request.resource.data.publishedShifts is list &&
+              request.resource.data.publishedShifts.size() == 0));
+        allow update: if backupRestoreNotRunning(restaurantId) &&
+          canManageSchedule(restaurantId) &&
+          scheduleDayId.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$') &&
+          request.resource.data.id == scheduleDayId &&
+          request.resource.data.date == scheduleDayId &&
+          request.resource.data.scheduleId == resource.data.scheduleId &&
+          request.resource.data.get('isClosed', false) ==
+            resource.data.get('isClosed', false) &&
+          (!request.resource.data.get('isClosed', false) ||
+            (request.resource.data.workingShifts is list &&
+              request.resource.data.workingShifts.size() == 0 &&
+              request.resource.data.publishedShifts is list &&
+              request.resource.data.publishedShifts.size() == 0));
       }
 
       match /grafiki_opublikowane/{scheduleId} {
@@ -2188,6 +2207,7 @@ service cloud.firestore {
             'id',
             'date',
             'scheduleId',
+            'isClosed',
             'publishedRevision',
             'employeeIds',
             'shifts',
@@ -2210,6 +2230,9 @@ service cloud.firestore {
           request.resource.data.date == dateKey &&
           request.resource.data.scheduleId is string &&
           request.resource.data.scheduleId.size() > 0 &&
+          request.resource.data.get('isClosed', false) is bool &&
+          (!request.resource.data.get('isClosed', false) ||
+            request.resource.data.shifts.size() == 0) &&
           request.resource.data.publishedRevision is int &&
           request.resource.data.publishedRevision > 0 &&
           request.resource.data.employeeIds is list &&

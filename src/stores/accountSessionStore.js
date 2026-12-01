@@ -37,6 +37,7 @@ import {
   resolveEmployeeInvitationTarget
 } from '../utils/identityInvitations.js'
 import {
+  assertLocalDeviceStorageAvailable,
   buildDeviceSessionDocument,
   buildReactivatedDeviceSessionDocument,
   clearLocalApprovedDevice,
@@ -1270,93 +1271,121 @@ export const useAccountSessionStore = defineStore(
       )
       let createdDevice = null
 
-      await runTransaction(db, async transaction => {
-        const [
-          privateSnapshot,
-          publicSnapshot,
-          slotSnapshot,
-          memberSnapshot,
-          sessionSnapshot
-        ] = await Promise.all([
-          transaction.get(invitationRef),
-          transaction.get(publicInvitationRef),
-          transaction.get(slotRef),
-          transaction.get(memberRef),
-          transaction.get(sessionRef)
-        ])
+      // Zaproszenie jest jednorazowe. Zanim atomowa transakcja je zużyje,
+      // sprawdzamy, czy ta instalacja może zachować lokalne powiązanie
+      // zatwierdzonego urządzenia. Próba nie zapisuje tokenu zaproszenia.
+      assertLocalDeviceStorageAvailable()
 
-        if (!privateSnapshot.exists() || !publicSnapshot.exists()) {
-          throw new Error('Zaproszenie jest nieważne lub zostało już wykorzystane.')
-        }
-        const invitation = privateSnapshot.data()
-        assertPrivateInvitationForAccount({
-          invitation,
-          authUser: user,
-          purpose: invitation.purpose
-        })
-        if (!slotSnapshot.exists() || slotSnapshot.data().tokenHash !== tokenHash) {
-          throw new Error('To zaproszenie zostało zastąpione nowszym.')
-        }
-        if (
-          sessionSnapshot.exists() &&
-          sessionSnapshot.data().status !== 'disconnected'
-        ) {
-          throw new Error('Ta sesja urządzenia została już zatwierdzona.')
-        }
+      try {
+        await runTransaction(db, async transaction => {
+          const [
+            privateSnapshot,
+            publicSnapshot,
+            slotSnapshot,
+            memberSnapshot,
+            sessionSnapshot
+          ] = await Promise.all([
+            transaction.get(invitationRef),
+            transaction.get(publicInvitationRef),
+            transaction.get(slotRef),
+            transaction.get(memberRef),
+            transaction.get(sessionRef)
+          ])
 
-        if (invitation.purpose === INVITATION_PURPOSES.ACCOUNT_ACTIVATION) {
-          if (memberSnapshot.exists()) {
-            throw new Error('To konto ma już członkostwo w restauracji.')
+          if (!privateSnapshot.exists() || !publicSnapshot.exists()) {
+            throw new Error('Zaproszenie jest nieważne lub zostało już wykorzystane.')
           }
-          transaction.set(memberRef, buildMembershipDocument({
+          const invitation = privateSnapshot.data()
+          assertPrivateInvitationForAccount({
+            invitation,
+            authUser: user,
+            purpose: invitation.purpose
+          })
+          if (!slotSnapshot.exists() || slotSnapshot.data().tokenHash !== tokenHash) {
+            throw new Error('To zaproszenie zostało zastąpione nowszym.')
+          }
+          if (
+            sessionSnapshot.exists() &&
+            sessionSnapshot.data().status !== 'disconnected'
+          ) {
+            throw new Error('Ta sesja urządzenia została już zatwierdzona.')
+          }
+
+          if (invitation.purpose === INVITATION_PURPOSES.ACCOUNT_ACTIVATION) {
+            if (memberSnapshot.exists()) {
+              throw new Error('To konto ma już członkostwo w restauracji.')
+            }
+            transaction.set(memberRef, buildMembershipDocument({
+              authUid: user.uid,
+              restaurantId: invitation.restaurantId,
+              employeeId: invitation.employeeId,
+              permissionProfileId: invitation.permissionProfileId,
+              invitationId: tokenHash,
+              createdAt: serverTimestamp()
+            }))
+          } else if (
+            !memberSnapshot.exists() ||
+            memberSnapshot.data().status !== 'active' ||
+            memberSnapshot.data().employeeId !== invitation.employeeId ||
+            invitation.targetAuthUid !== user.uid
+          ) {
+            throw new Error('Zaproszenie urządzenia nie pasuje do tego konta.')
+          }
+
+          const approvalTimestamp = serverTimestamp()
+          const deviceData = {
             authUid: user.uid,
             restaurantId: invitation.restaurantId,
             employeeId: invitation.employeeId,
-            permissionProfileId: invitation.permissionProfileId,
-            invitationId: tokenHash,
-            createdAt: serverTimestamp()
-          }))
-        } else if (
-          !memberSnapshot.exists() ||
-          memberSnapshot.data().status !== 'active' ||
-          memberSnapshot.data().employeeId !== invitation.employeeId ||
-          invitation.targetAuthUid !== user.uid
-        ) {
-          throw new Error('Zaproszenie urządzenia nie pasuje do tego konta.')
-        }
-
-        const approvalTimestamp = serverTimestamp()
-        const deviceData = {
-          authUid: user.uid,
-          restaurantId: invitation.restaurantId,
-          employeeId: invitation.employeeId,
-          deviceName,
-          platform: getPlatformDescription(),
-          authTime,
-          approvedByAuthUid: invitation.createdByAuthUid,
-          invitationId: tokenHash
-        }
-        if (sessionSnapshot.exists()) {
-          if (invitation.purpose !== INVITATION_PURPOSES.DEVICE_ENROLLMENT) {
-            throw new Error('Ta sesja urządzenia nie może zostać ponownie zatwierdzona.')
+            deviceName,
+            platform: getPlatformDescription(),
+            authTime,
+            approvedByAuthUid: invitation.createdByAuthUid,
+            invitationId: tokenHash
           }
-          createdDevice = buildReactivatedDeviceSessionDocument({
-            ...deviceData,
-            existingSession: sessionSnapshot.data(),
-            reactivatedAt: approvalTimestamp
-          })
-          transaction.update(sessionRef, createdDevice)
-        } else {
-          createdDevice = buildDeviceSessionDocument({
-            ...deviceData,
-            createdAt: approvalTimestamp
-          })
-          transaction.set(sessionRef, createdDevice)
-        }
-        transaction.delete(invitationRef)
-        transaction.delete(publicInvitationRef)
-        transaction.delete(slotRef)
-      })
+          if (sessionSnapshot.exists()) {
+            if (invitation.purpose !== INVITATION_PURPOSES.DEVICE_ENROLLMENT) {
+              throw new Error('Ta sesja urządzenia nie może zostać ponownie zatwierdzona.')
+            }
+            createdDevice = buildReactivatedDeviceSessionDocument({
+              ...deviceData,
+              existingSession: sessionSnapshot.data(),
+              reactivatedAt: approvalTimestamp
+            })
+            transaction.update(sessionRef, createdDevice)
+          } else {
+            createdDevice = buildDeviceSessionDocument({
+              ...deviceData,
+              createdAt: approvalTimestamp
+            })
+            transaction.set(sessionRef, createdDevice)
+          }
+          transaction.delete(invitationRef)
+          transaction.delete(publicInvitationRef)
+          transaction.delete(slotRef)
+        })
+      } catch (transactionError) {
+        // Przy utracie połączenia odpowiedź transakcji może nie dotrzeć mimo
+        // zatwierdzenia zapisu. Potwierdzamy wyłącznie własną bieżącą sesję;
+        // nie pozwala to ponownie wykorzystać tokenu ani zaakceptować obcego
+        // urządzenia.
+        let confirmedData = null
+        try {
+          const confirmedSession = await getDoc(sessionRef)
+          confirmedData = confirmedSession.exists()
+            ? confirmedSession.data()
+            : null
+        } catch {}
+        if (
+          confirmedData?.status !== 'active' ||
+          confirmedData.authUid !== user.uid ||
+          confirmedData.restaurantId !== initialInvitation.restaurantId ||
+          confirmedData.employeeId !== initialInvitation.employeeId ||
+          confirmedData.invitationId !== tokenHash ||
+          Number(confirmedData.authTime) !== authTime
+        ) throw transactionError
+        createdDevice = confirmedData
+      }
 
       saveLocalApprovedDevice({
         authUid: user.uid,

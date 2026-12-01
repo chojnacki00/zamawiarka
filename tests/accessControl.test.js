@@ -195,6 +195,33 @@ test('router odrzuca bezpośredni adres ekranu bez uprawnienia', () => {
   assert.equal(accessContextCanOpenRoute(context, '/grafik/grafiki/abc'), false)
 })
 
+test('manager Grafiku otwiera ustawienia bez zarządzania zespołem i rolami', () => {
+  const context = resolveEmployee({
+    can_view_schedule: true,
+    can_manage_schedule: true,
+    can_manage_employees: false,
+    can_manage_roles: false
+  })
+
+  assert.equal(accessContextCanOpenRoute(context, '/grafik/ustawienia'), true)
+  assert.equal(
+    accessContextCanOpenRoute(context, '/grafik/ustawienia/reguly'),
+    true
+  )
+  assert.equal(accessContextCanOpenRoute(context, '/zespol'), false)
+  assert.equal(accessContextCanOpenRoute(context, '/profile-uprawnien'), false)
+})
+
+test('pracownik bez zarządzania Grafikiem nie otwiera jego ustawień', () => {
+  const context = resolveEmployee({ can_view_schedule: true })
+
+  assert.equal(accessContextCanOpenRoute(context, '/grafik/ustawienia'), false)
+  assert.equal(
+    accessContextCanOpenRoute(context, '/grafik/ustawienia/reguly'),
+    false
+  )
+})
+
 test('ustawienia własne otwiera wyłącznie administrator, nie manager aplikacji', () => {
   const ownerContext = resolveAccessContext({
     firebaseAuthUid: 'auth-owner',

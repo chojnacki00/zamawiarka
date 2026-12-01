@@ -347,7 +347,8 @@ test('formularz konta zachowuje pojedynczy wybór oraz bezpieczny powrót', asyn
   assert.doesNotMatch(register, />Mam już konto</)
   assert.match(backHandler, /step\.value = 'choice'/)
   assert.doesNotMatch(backHandler, /token\s*=|email\.value\s*=/)
-  assert.match(source, /Konto z tym adresem e-mail już istnieje\. Wróć i wybierz „Mam już konto”\./)
+  assert.match(source, /auth\/email-already-in-use[\s\S]*step\.value = 'login'/)
+  assert.match(source, /Konto z tym adresem już istnieje\. Zaloguj się, aby dokończyć aktywację tym samym zaproszeniem\./)
 })
 
 test('normalny ekran weryfikacji wraca do otwartej aplikacji bez wylogowania', async () => {

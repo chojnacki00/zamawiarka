@@ -7,6 +7,8 @@
       <p v-if="isLoading" class="status">Sprawdzanie zaproszenia…</p>
 
       <template v-else-if="invitation">
+        <EmployeeActivationInstallGuide :invitation-link="invitationLink" />
+
         <div class="invitation-summary">
           <strong>{{ invitation.restaurantNameSnapshot }}</strong>
           <span>E-mail: {{ invitation.maskedEmail }}</span>
@@ -94,7 +96,8 @@ import {
   classifyActivationInvitationError,
   createActivationFlowError,
   resolveActivationStepForUser,
-  validateActivationPasswords
+  validateActivationPasswords,
+  waitForActivationAuthState
 } from '../utils/activationFlow.js'
 import {
   assertEmailMatchesPublicInvitation,
@@ -105,6 +108,7 @@ import {
 } from '../utils/identityInvitations.js'
 import { suggestDeviceName } from '../utils/deviceAccess.js'
 import PasswordRequirements from '../components/common/PasswordRequirements.vue'
+import EmployeeActivationInstallGuide from '../components/EmployeeActivationInstallGuide.vue'
 import {
   EMAIL_VERIFICATION_RESEND_COOLDOWN_MS,
   getVerificationResendSeconds
@@ -143,6 +147,13 @@ const resendVerificationLabel = computed(() => (
     ? `Wyślij wiadomość ponownie (${resendCooldownSeconds.value} s)`
     : 'Wyślij wiadomość ponownie'
 ))
+const invitationLink = computed(() => {
+  try {
+    return token ? buildActivationUrl({ token }) : ''
+  } catch {
+    return ''
+  }
+})
 
 const updateResendCooldown = () => {
   resendCooldownSeconds.value = getVerificationResendSeconds({
@@ -169,7 +180,10 @@ const formatDate = value => {
     : date.toLocaleString('pl-PL')
 }
 
-const runAction = async (action, { loginAttempt = false } = {}) => {
+const runAction = async (
+  action,
+  { loginAttempt = false, resolveErrorMessage = null } = {}
+) => {
   isBusy.value = true
   errorMessage.value = ''
   message.value = ''
@@ -177,7 +191,13 @@ const runAction = async (action, { loginAttempt = false } = {}) => {
     await action()
   } catch (error) {
     console.error('Błąd aktywacji:', error?.code || error?.message || 'activation/failed')
-    errorMessage.value = getActivationErrorMessage(error, { loginAttempt })
+    try {
+      errorMessage.value = typeof resolveErrorMessage === 'function'
+        ? await resolveErrorMessage(error)
+        : getActivationErrorMessage(error, { loginAttempt })
+    } catch {
+      errorMessage.value = getActivationErrorMessage(error, { loginAttempt })
+    }
   } finally {
     isBusy.value = false
   }
@@ -283,9 +303,12 @@ const register = () => {
       message.value = 'Wysłaliśmy wiadomość weryfikacyjną.'
     } catch (error) {
       if (error?.code === 'auth/email-already-in-use') {
-        throw new Error(
-          'Konto z tym adresem e-mail już istnieje. Wróć i wybierz „Mam już konto”.'
-        )
+        step.value = 'login'
+        password.value = ''
+        passwordConfirmation.value = ''
+        message.value =
+          'Konto z tym adresem już istnieje. Zaloguj się, aby dokończyć aktywację tym samym zaproszeniem.'
+        return
       }
       throw error
     }
@@ -339,6 +362,18 @@ const checkVerification = () => runAction(async () => {
   if (step.value === 'verify') throw new Error('Adres e-mail nie jest jeszcze potwierdzony.')
 })
 
+const getDeviceActivationError = async error => {
+  try {
+    const tokenHash = await hashIdentityValue(token)
+    const snapshot = await getDoc(doc(db, 'activationInvitations', tokenHash))
+    if (snapshot.exists()) {
+      buildSafePublicInvitationPreview({ invitation: snapshot.data() })
+      return 'Nie udało się dokończyć aktywacji. Zaproszenie nie zostało wykorzystane — spróbuj ponownie. Jeśli konto zostało już utworzone, zaloguj się nim zamiast zakładać nowe.'
+    }
+  } catch {}
+  return getActivationErrorMessage(error)
+}
+
 const activate = () => runAction(async () => {
   await sessionStore.acceptIdentityInvitation({
     token,
@@ -346,7 +381,7 @@ const activate = () => runAction(async () => {
   })
   message.value = 'Urządzenie zostało zatwierdzone.'
   await router.replace('/konto')
-})
+}, { resolveErrorMessage: getDeviceActivationError })
 
 const changeAccount = () => runAction(async () => {
   await signOut(auth)
@@ -366,6 +401,10 @@ const initializeActivation = async () => {
   invitationEmailHash.value = ''
 
   try {
+    await waitForActivationAuthState({
+      authInstance: auth,
+      persistenceReady: authPersistenceReady
+    })
     await loadInvitation()
   } catch (error) {
     const state = classifyActivationInvitationError(error)

@@ -59,6 +59,28 @@ test('ustawienia jednoznacznie dotyczą wyłącznie generatora automatycznego', 
   assert.doesNotMatch(generatorRules, /Przerwy w trakcie pracy/)
 })
 
+test('manager Grafiku widzi wejście wyłącznie w menu Grafiku', async () => {
+  const [home, applicationSettings, scheduleSettings] = await Promise.all([
+    readSource('../src/views/grafik/GrafikHomeView.vue'),
+    readSource('../src/views/UstawieniaView.vue'),
+    readSource('../src/views/grafik/GrafikUstawieniaView.vue')
+  ])
+
+  assert.match(
+    home,
+    /v-if="isManagerOrHasPermission"[\s\S]*goTo\('ustawienia'\)/
+  )
+  assert.doesNotMatch(
+    applicationSettings,
+    /router\.push\('\/grafik\/ustawienia'\)|Ustawienia Grafiku/
+  )
+  assert.match(scheduleSettings, /Reguły generatora automatycznego/)
+  assert.doesNotMatch(
+    scheduleSettings,
+    /can_manage_employees|can_manage_roles/
+  )
+})
+
 test('brakujące i nieprawidłowe tryby wracają do domyślnych wartości każdej reguły', () => {
   const normalized = normalizeGeneratorSettings({
     profileRules: {

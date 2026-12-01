@@ -1,6 +1,7 @@
 import { generateDeviceId } from './identityInvitations.js'
 
 const DEVICE_STORAGE_PREFIX = 'gm_approved_device_v1'
+const DEVICE_STORAGE_PROBE_KEY = `${DEVICE_STORAGE_PREFIX}:storage-probe`
 
 const storageKey = ({ authUid, restaurantId }) => (
   `${DEVICE_STORAGE_PREFIX}:${String(authUid || '').trim()}:${String(restaurantId || '').trim()}`
@@ -118,6 +119,35 @@ export const saveLocalApprovedDevice = ({
   deviceId,
   sessionId
 }))
+
+export const assertLocalDeviceStorageAvailable = ({
+  storage = globalThis.localStorage
+} = {}) => {
+  if (!storage) {
+    throw new Error(
+      'Pamięć tej aplikacji jest niedostępna. Sprawdź ustawienia przeglądarki i spróbuj ponownie.'
+    )
+  }
+
+  let previous = null
+  try {
+    previous = storage.getItem(DEVICE_STORAGE_PROBE_KEY)
+    storage.setItem(DEVICE_STORAGE_PROBE_KEY, 'ok')
+    if (storage.getItem(DEVICE_STORAGE_PROBE_KEY) !== 'ok') {
+      throw new Error('Nie udało się potwierdzić zapisu w pamięci aplikacji.')
+    }
+  } catch {
+    throw new Error(
+      'Pamięć tej aplikacji jest niedostępna. Sprawdź ustawienia przeglądarki i spróbuj ponownie.'
+    )
+  } finally {
+    try {
+      if (previous === null) storage.removeItem(DEVICE_STORAGE_PROBE_KEY)
+      else storage.setItem(DEVICE_STORAGE_PROBE_KEY, previous)
+    } catch {}
+  }
+  return true
+}
 
 export const readLocalApprovedDevice = ({
   authUid,

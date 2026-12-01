@@ -1,5 +1,14 @@
 import assert from 'node:assert/strict'
+import { webcrypto } from 'node:crypto'
 import { test } from 'node:test'
+import {
+  assertLocalDeviceStorageAvailable,
+  readLocalApprovedDevice
+} from '../src/utils/deviceAccess.js'
+import {
+  hasLocalPin,
+  verifyLocalPin
+} from '../src/utils/localPinLock.js'
 import {
   appendLocalPinDigit,
   getLocalPinAccessFailure,
@@ -34,6 +43,61 @@ const validContext = (overrides = {}) => ({
 
 test('aktywny kontekst konta, członkostwa, sesji urządzenia i PIN-u pozwala odblokować aplikację', () => {
   assert.equal(getLocalPinAccessFailure(validContext()), null)
+})
+
+test('aktualizacja zachowuje zatwierdzone urządzenie i PIN zapisane przez poprzednią wersję', async () => {
+  const entries = new Map([
+    [
+      'gm_approved_device_v1:auth-1:restaurant-1',
+      JSON.stringify({ deviceId: 'device-1', sessionId: '1700000000' })
+    ],
+    [
+      'gm_local_pin_v2:auth-1:device-1',
+      JSON.stringify({
+        version: 2,
+        salt: 'AAECAwQFBgcICQoLDA0ODw==',
+        verifier: '3A48FeWwD1qezK4V8NYPNtepAYjOijdVVeoBLl2tGow=',
+        iterations: 1000,
+        failedAttempts: 0,
+        blockedUntil: 0
+      })
+    ]
+  ])
+  const storage = {
+    getItem: key => entries.get(key) ?? null,
+    setItem: (key, value) => entries.set(key, String(value)),
+    removeItem: key => entries.delete(key)
+  }
+  const before = new Map(entries)
+
+  assert.equal(assertLocalDeviceStorageAvailable({ storage }), true)
+  assert.deepEqual(readLocalApprovedDevice({
+    authUid: 'auth-1',
+    restaurantId: 'restaurant-1',
+    storage
+  }), {
+    deviceId: 'device-1',
+    sessionId: '1700000000'
+  })
+  assert.equal(hasLocalPin({
+    authUid: 'auth-1',
+    deviceId: 'device-1',
+    storage
+  }), true)
+  assert.equal(getLocalPinAccessFailure(validContext()), null)
+  assert.deepEqual(await verifyLocalPin({
+    authUid: 'auth-1',
+    deviceId: 'device-1',
+    pin: '0302',
+    storage,
+    cryptoImpl: webcrypto
+  }), { ok: true, retryAfterMs: 0 })
+
+  assert.equal(entries.has('gm_approved_device_v1:storage-probe'), false)
+  assert.equal(
+    entries.get('gm_approved_device_v1:auth-1:restaurant-1'),
+    before.get('gm_approved_device_v1:auth-1:restaurant-1')
+  )
 })
 
 test('PIN nie otwiera aplikacji bez sesji Firebase', () => {

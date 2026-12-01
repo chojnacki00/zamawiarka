@@ -287,7 +287,8 @@ export const buildSchedulePdfModel = ({
       date: day.date,
       dateLabel: formatSchedulePdfDate(day.date, { withYear: false }),
       weekdayLabel: formatSchedulePdfWeekday(day.date),
-      isWeekend: isSchedulePdfWeekend(day.date)
+      isWeekend: isSchedulePdfWeekend(day.date),
+      isClosed: day?.isClosed === true
     })),
     employeeRows,
     vacancyRow,

@@ -46,7 +46,9 @@
               :disabled="isAnalyzing"
               @click="openDatePicker('from')"
             >
-              <span>{{ formatDate(dateFrom) }}</span>
+              <span :class="{ 'schedule-date-placeholder': !dateFrom }">
+                {{ formatDate(dateFrom, 'Wybierz datę od') }}
+              </span>
               <span class="availability-period-date-button-icon">📅</span>
             </button>
           </div>
@@ -65,16 +67,44 @@
               :disabled="isAnalyzing"
               @click="openDatePicker('to')"
             >
-              <span>{{ formatDate(dateTo) }}</span>
+              <span :class="{ 'schedule-date-placeholder': !dateTo }">
+                {{ formatDate(dateTo, 'Wybierz datę do') }}
+              </span>
               <span class="availability-period-date-button-icon">📅</span>
             </button>
           </div>
         </div>
 
+        <div class="schedule-closed-days-field">
+          <button
+            class="schedule-closed-days-button"
+            type="button"
+            :disabled="isAnalyzing || !scheduleDateKeys.length"
+            @click="openClosedDatesPicker"
+          >
+            <svg
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              stroke-width="2"
+              stroke-linecap="round"
+              stroke-linejoin="round"
+              aria-hidden="true"
+            >
+              <rect x="3" y="5" width="18" height="16" rx="2" />
+              <path d="M16 3v4M8 3v4M3 10h18" />
+            </svg>
+            <span>Lokal nieczynny</span>
+          </button>
+          <p class="schedule-closed-days-summary" aria-live="polite">
+            {{ closedDatesSummary }}
+          </p>
+        </div>
+
         <button
           class="schedule-create-primary-button"
           type="button"
-          :disabled="isAnalyzing || !dateFrom || !dateTo"
+          :disabled="isAnalyzing || !hasValidScheduleRange"
           @click="analyzeRange"
         >
           {{ isAnalyzing ? 'Sprawdzanie...' : 'Sprawdź zakres' }}
@@ -571,11 +601,123 @@
 
         <div class="app-dialog-actions availability-period-calendar-actions">
           <button
+            class="app-dialog-button schedule-date-clear-button"
+            type="button"
+            :disabled="
+              datePickerTarget === 'from'
+                ? !dateFrom
+                : !dateTo
+            "
+            @click="clearSelectedDate"
+          >
+            Wyczyść datę
+          </button>
+
+          <button
             class="app-dialog-button app-dialog-cancel"
             type="button"
             @click="closeDatePicker"
           >
             Anuluj
+          </button>
+        </div>
+      </div>
+    </div>
+
+    <div
+      v-if="showClosedDatesModal"
+      class="app-dialog-overlay availability-period-calendar-overlay"
+      @click.self="closeClosedDatesPicker"
+    >
+      <div class="app-dialog-card availability-period-calendar-dialog">
+        <div class="availability-period-calendar-title">
+          Lokal nieczynny
+        </div>
+
+        <div class="availability-period-calendar-subtitle">
+          Zaznacz dni zamknięcia w zakresie grafiku
+        </div>
+
+        <div class="availability-period-calendar-header">
+          <button
+            class="availability-period-calendar-arrow"
+            type="button"
+            title="Poprzedni miesiąc"
+            @click="changeCalendarMonth(-1)"
+          >
+            ‹
+          </button>
+
+          <div class="availability-period-calendar-month">
+            {{ calendarMonthLabel }}
+          </div>
+
+          <button
+            class="availability-period-calendar-arrow"
+            type="button"
+            title="Następny miesiąc"
+            @click="changeCalendarMonth(1)"
+          >
+            ›
+          </button>
+        </div>
+
+        <div class="availability-period-calendar-weekdays">
+          <div
+            v-for="weekDay in calendarWeekDays"
+            :key="weekDay"
+            class="availability-period-calendar-weekday"
+          >
+            {{ weekDay }}
+          </div>
+        </div>
+
+        <div class="availability-period-calendar-grid">
+          <button
+            v-for="(day, index) in calendarDays"
+            :key="day ? `closed-${formatDateKey(day)}` : `closed-empty-${index}`"
+            class="availability-period-calendar-day schedule-closed-calendar-day"
+            :class="{
+              empty: !day,
+              weekend: day && isWeekend(day),
+              today: day && isToday(day),
+              'closed-date-outside-range': day && !isDayInsideScheduleRange(day),
+              'closed-date-selected': day && isClosedDateDraftSelected(day)
+            }"
+            type="button"
+            :disabled="!day || !isDayInsideScheduleRange(day)"
+            :aria-pressed="day ? isClosedDateDraftSelected(day) : undefined"
+            @click="toggleClosedDateDraft(day)"
+          >
+            {{ day ? day.getDate() : '' }}
+          </button>
+        </div>
+
+        <div class="schedule-closed-calendar-actions-secondary">
+          <button
+            type="button"
+            :disabled="!closedDateKeysDraft.length"
+            @click="clearClosedDateDraft"
+          >
+            Wyczyść wybór
+          </button>
+        </div>
+
+        <div class="app-dialog-actions availability-period-calendar-actions">
+          <button
+            class="app-dialog-button app-dialog-cancel"
+            type="button"
+            @click="closeClosedDatesPicker"
+          >
+            Anuluj
+          </button>
+
+          <button
+            class="app-dialog-button app-dialog-ok"
+            type="button"
+            @click="confirmClosedDates"
+          >
+            Zapisz
           </button>
         </div>
       </div>
@@ -768,7 +910,7 @@
 </template>
 
 <script setup>
-import { computed, onMounted, ref } from 'vue'
+import { computed, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import {
   collection,
@@ -792,6 +934,11 @@ import {
 import {
   getDemandModelFromDaySnapshot
 } from '../../utils/schedulePeriodDemandLifecycle.js'
+import {
+  doesScheduleShiftOverlapClosedDate,
+  formatScheduleClosedDatesSummary,
+  normalizeScheduleClosedDateKeys
+} from '../../utils/scheduleClosedDays.js'
 
 const router = useRouter()
 const authorizationStore = useAuthorizationStore()
@@ -801,6 +948,9 @@ const scheduleDraftsStore = useScheduleDraftsStore()
 
 const dateFrom = ref('')
 const dateTo = ref('')
+const closedDateKeys = ref([])
+const closedDateKeysDraft = ref([])
+const showClosedDatesModal = ref(false)
 const isAnalyzing = ref(false)
 const analysisError = ref('')
 const analysisResult = ref(null)
@@ -855,6 +1005,85 @@ const calendarMonthLabel = computed(() => {
   }).format(calendarDisplayedMonth.value)
 })
 
+const scheduleDateKeys = computed(() => (
+  isValidDateRange(dateFrom.value, dateTo.value)
+    ? getDateKeysInRange(dateFrom.value, dateTo.value)
+    : []
+))
+
+const hasValidScheduleRange = computed(() => (
+  isValidDateRange(dateFrom.value, dateTo.value)
+))
+
+const closedDatesSummary = computed(() => (
+  hasValidScheduleRange.value
+    ? formatScheduleClosedDatesSummary(closedDateKeys.value)
+    : 'Najpierw wybierz zakres grafiku'
+))
+
+const isDayInsideScheduleRange = day => {
+  if (!day || !scheduleDateKeys.value.length) return false
+  const dateKey = formatDateKey(day)
+  return dateKey >= dateFrom.value && dateKey <= dateTo.value
+}
+
+const isClosedDateDraftSelected = day => (
+  Boolean(day) && closedDateKeysDraft.value.includes(formatDateKey(day))
+)
+
+const openClosedDatesPicker = () => {
+  if (!hasValidScheduleRange.value) return
+  closedDateKeysDraft.value = [...closedDateKeys.value]
+  const firstSelectedDate = getDateFromKey(dateFrom.value)
+  calendarDisplayedMonth.value = new Date(
+    firstSelectedDate.getFullYear(),
+    firstSelectedDate.getMonth(),
+    1
+  )
+  showClosedDatesModal.value = true
+}
+
+const closeClosedDatesPicker = () => {
+  showClosedDatesModal.value = false
+  closedDateKeysDraft.value = []
+}
+
+const toggleClosedDateDraft = day => {
+  if (!isDayInsideScheduleRange(day)) return
+  const dateKey = formatDateKey(day)
+  if (closedDateKeysDraft.value.includes(dateKey)) {
+    closedDateKeysDraft.value = closedDateKeysDraft.value.filter(
+      selectedDateKey => selectedDateKey !== dateKey
+    )
+    return
+  }
+  closedDateKeysDraft.value = [...closedDateKeysDraft.value, dateKey].sort()
+}
+
+const clearClosedDateDraft = () => {
+  closedDateKeysDraft.value = []
+}
+
+const confirmClosedDates = () => {
+  const nextDateKeys = normalizeScheduleClosedDateKeys({
+    dateFrom: dateFrom.value,
+    dateTo: dateTo.value,
+    dateKeys: closedDateKeysDraft.value
+  })
+  const selectionChanged = JSON.stringify(nextDateKeys) !==
+    JSON.stringify(closedDateKeys.value)
+  closedDateKeys.value = nextDateKeys
+  closeClosedDatesPicker()
+  if (selectionChanged) invalidateAnalysis()
+}
+
+const pruneClosedDatesToScheduleRange = () => {
+  const allowedDateKeys = new Set(scheduleDateKeys.value)
+  closedDateKeys.value = closedDateKeys.value.filter(dateKey => (
+    allowedDateKeys.has(dateKey)
+  ))
+}
+
 const calendarDays = computed(() => {
   const year = calendarDisplayedMonth.value.getFullYear()
   const month = calendarDisplayedMonth.value.getMonth()
@@ -884,15 +1113,6 @@ const datePickerTitle = computed(() => {
     : 'Wybierz datę końcową'
 })
 
-onMounted(() => {
-  const now = new Date()
-  const firstDay = new Date(now.getFullYear(), now.getMonth(), 1)
-  const lastDay = new Date(now.getFullYear(), now.getMonth() + 1, 0)
-
-  dateFrom.value = formatDateKey(firstDay)
-  dateTo.value = formatDateKey(lastDay)
-})
-
 const getRestaurantId = () => {
   return Promise.resolve(authorizationStore.requireRestaurantId())
 }
@@ -900,8 +1120,7 @@ const getRestaurantId = () => {
 const analyzeRange = async () => {
   if (
     isAnalyzing.value ||
-    !dateFrom.value ||
-    !dateTo.value
+    !hasValidScheduleRange.value
   ) {
     return
   }
@@ -950,7 +1169,8 @@ const analyzeRange = async () => {
       getDocs(daysQuery),
       scheduleDraftsStore.getCreationSafety({
         dateFrom: dateFrom.value,
-        dateTo: dateTo.value
+        dateTo: dateTo.value,
+        closedDateKeys: closedDateKeys.value
       })
     ])
 
@@ -978,7 +1198,10 @@ const analyzeRange = async () => {
     const missingDates = []
     const datesByModelId = new Map()
 
+    const closedDates = new Set(closedDateKeys.value)
     allDates.forEach(dateKey => {
+      if (closedDates.has(dateKey)) return
+
       const dayDocument = dayDocumentsByDate.get(dateKey)
       const demandModel = getDemandModelFromDaySnapshot(dayDocument)
       const modelId = demandModel?.id || null
@@ -1179,7 +1402,8 @@ const buildDayInputSummary = ({
   dateKey,
   demandModel,
   availabilityByEmployee,
-  activeEmployees
+  activeEmployees,
+  closedDateKeys = []
 }) => {
   const dayKey = getDemandDayKey(dateKey)
   const vacancies = Array.isArray(demandModel.days?.[dayKey])
@@ -1196,6 +1420,13 @@ const buildDayInputSummary = ({
     ) {
       return
     }
+
+    if (doesScheduleShiftOverlapClosedDate({
+      date: dateKey,
+      from: vacancy.from,
+      to: vacancy.to,
+      closedDateKeys
+    })) return
 
     const requiredPeople = getRequiredPeople(vacancy)
     const shiftGroupId =
@@ -1492,6 +1723,22 @@ const prepareGeneratorInput = async () => {
       dateTo.value
     )
     const daySummaries = allDates.map(dateKey => {
+      if (closedDateKeys.value.includes(dateKey)) {
+        return {
+          date: dateKey,
+          isClosed: true,
+          modelId: null,
+          modelName: 'Lokal nieczynny',
+          slotsCount: 0,
+          matchedCount: 0,
+          hardMatchedCount: 0,
+          shortageCount: 0,
+          preferredOffNeededCount: 0,
+          shiftGroups: [],
+          status: 'closed'
+        }
+      }
+
       const dayDocument =
         analyzedDayDocumentsByDate.get(dateKey)
       const demandModel = getDemandModelFromDaySnapshot(dayDocument)
@@ -1507,7 +1754,8 @@ const prepareGeneratorInput = async () => {
         demandModel,
         availabilityByEmployee:
           availabilityByDate[dateKey] || {},
-        activeEmployees
+        activeEmployees,
+        closedDateKeys: closedDateKeys.value
       })
     })
 
@@ -1555,7 +1803,7 @@ const openDatePicker = target => {
   const selectedDateKey =
     target === 'from'
       ? dateFrom.value
-      : dateTo.value
+      : dateTo.value || dateFrom.value
 
   const selectedDate = getDateFromKey(selectedDateKey) || new Date()
 
@@ -1572,6 +1820,21 @@ const closeDatePicker = () => {
   showDatePickerModal.value = false
   datePickerTarget.value = null
   datePickerError.value = ''
+}
+
+const clearSelectedDate = () => {
+  if (datePickerTarget.value === 'from') {
+    dateFrom.value = ''
+  } else if (datePickerTarget.value === 'to') {
+    dateTo.value = ''
+  } else {
+    return
+  }
+
+  closedDateKeys.value = []
+  closedDateKeysDraft.value = []
+  invalidateAnalysis()
+  closeDatePicker()
 }
 
 const changeCalendarMonth = offset => {
@@ -1592,10 +1855,11 @@ const selectCalendarDate = day => {
   if (datePickerTarget.value === 'from') {
     dateFrom.value = selectedDateKey
 
-    if (!dateTo.value || dateTo.value < selectedDateKey) {
-      dateTo.value = selectedDateKey
+    if (dateTo.value && dateTo.value < selectedDateKey) {
+      dateTo.value = ''
     }
 
+    pruneClosedDatesToScheduleRange()
     invalidateAnalysis()
     closeDatePicker()
     return
@@ -1608,6 +1872,7 @@ const selectCalendarDate = day => {
   }
 
   dateTo.value = selectedDateKey
+  pruneClosedDatesToScheduleRange()
   invalidateAnalysis()
   closeDatePicker()
 }
@@ -1714,6 +1979,7 @@ const persistSchedule = async continuityWarningAcknowledged => {
       dateFrom: dateFrom.value,
       dateTo: dateTo.value,
       daySummaries: generatorInputResult.value.daySummaries,
+      closedDateKeys: closedDateKeys.value,
       continuityWarningAcknowledged
     })
 
@@ -1740,6 +2006,7 @@ const createSchedule = async () => {
   if (
     scheduleDraftsStore.isCreating ||
     isValidatingCreation.value ||
+    !hasValidScheduleRange.value ||
     !generatorInputResult.value ||
     !draftName.value
   ) {
@@ -1830,11 +2097,11 @@ const getDateKeysInRange = (rangeFrom, rangeTo) => {
   return dates
 }
 
-const formatDate = dateKey => {
+const formatDate = (dateKey, emptyLabel = 'Wybierz datę') => {
   const date = getDateFromKey(dateKey)
 
   if (!date) {
-    return 'Wybierz datę'
+    return emptyLabel
   }
 
   return new Intl.DateTimeFormat('pl-PL', {
@@ -1974,6 +2241,10 @@ const formatManagerCorrectionWord = count => {
 }
 
 const getDayInputStatusLabel = day => {
+  if (day.status === 'closed') {
+    return 'Lokal nieczynny'
+  }
+
   if (day.status === 'empty') {
     return 'Brak zapotrzebowania'
   }
@@ -2055,6 +2326,111 @@ const isSelectedCalendarDay = day => {
   display: grid;
   grid-template-columns: 1fr 1fr;
   gap: 12px;
+}
+
+.schedule-date-placeholder {
+  color: #64748b;
+  font-weight: 650;
+}
+
+.schedule-date-clear-button {
+  border: 1px solid #cbd5e1;
+  color: #475569;
+  background: #f8fafc;
+}
+
+.schedule-date-clear-button:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+.schedule-closed-days-field {
+  display: grid;
+  grid-template-columns: minmax(0, auto) minmax(0, 1fr);
+  align-items: center;
+  gap: 10px 14px;
+  margin-top: 16px;
+}
+
+.schedule-closed-days-button {
+  display: inline-flex;
+  min-height: 46px;
+  align-items: center;
+  justify-content: center;
+  gap: 9px;
+  padding: 9px 14px;
+  border: 1px solid #fecaca;
+  border-radius: 13px;
+  color: #991b1b;
+  background: #fff7f7;
+  font: inherit;
+  font-weight: 800;
+  cursor: pointer;
+}
+
+.schedule-closed-days-button svg {
+  width: 21px;
+  height: 21px;
+  flex: 0 0 auto;
+}
+
+.schedule-closed-days-button:disabled {
+  cursor: not-allowed;
+  opacity: 0.55;
+}
+
+.schedule-closed-days-summary {
+  min-width: 0;
+  margin: 0;
+  color: #475569;
+  font-size: 13px;
+  font-weight: 700;
+  line-height: 1.35;
+}
+
+.availability-period-calendar-day.schedule-closed-calendar-day.closed-date-selected {
+  border-color: #f87171;
+  color: #991b1b;
+  background: #fee2e2;
+  box-shadow: inset 0 0 0 1px #fecaca;
+}
+
+.availability-period-calendar-day.schedule-closed-calendar-day.closed-date-outside-range {
+  color: #cbd5e1;
+  background: #f8fafc;
+  box-shadow: none;
+}
+
+.schedule-closed-calendar-actions-secondary {
+  display: flex;
+  justify-content: flex-end;
+  margin-top: 12px;
+}
+
+.schedule-closed-calendar-actions-secondary button {
+  min-height: 40px;
+  padding: 8px 12px;
+  border: 1px solid #fecaca;
+  border-radius: 11px;
+  color: #991b1b;
+  background: #fff7f7;
+  font: inherit;
+  font-size: 13px;
+  font-weight: 800;
+}
+
+.schedule-closed-calendar-actions-secondary button:disabled {
+  opacity: 0.45;
+}
+
+@media (max-width: 520px) {
+  .schedule-closed-days-field {
+    grid-template-columns: 1fr;
+  }
+
+  .schedule-closed-days-button {
+    width: 100%;
+  }
 }
 
 .schedule-create-primary-button {

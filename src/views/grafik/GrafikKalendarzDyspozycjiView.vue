@@ -67,7 +67,7 @@
       Wybierz pracownika
     </label>
 
-    <AppSelectDropdown
+    <EmployeeSearchSelect
       v-model="selectedEmployeeId"
       aria-label="Wybierz pracownika"
       :options="availabilityEmployeeOptions"
@@ -431,6 +431,22 @@
 
 <div
   v-if="!isLoadingTeamAvailability"
+  class="schedule-team-employee-filter"
+>
+  <label class="schedule-team-position-filter-label">
+    Pracownik
+  </label>
+
+  <EmployeeSearchSelect
+    v-model="selectedTeamEmployeeFilter"
+    aria-label="Filtr pracownika"
+    :options="teamEmployeeFilterOptions"
+    placeholder="Wszyscy"
+  />
+</div>
+
+<div
+  v-if="!isLoadingTeamAvailability"
   class="schedule-team-position-filter"
 >
   <label class="schedule-team-position-filter-label">
@@ -714,6 +730,24 @@
       ? selectedDatesLabel
       : selectedDateLabel
   }}
+</div>
+
+<div
+  v-if="
+    canManageSchedule &&
+    selectedViewMode === 'employee' &&
+    selectedDateKeys.length > 0
+  "
+>
+  <ScheduleManagerAvailabilityRemovalAction
+    :employee-name="selectedAvailabilityEmployeeName"
+    :entries-count="selectedManagerEntriesCount"
+    :pending="managerEntriesRemoval.pending"
+    :error="managerEntriesRemoval.error"
+    @open="openManagerEntriesRemovalConfirmation"
+    @cancel="closeManagerEntriesRemovalConfirmation"
+    @confirm="confirmManagerEntriesRemoval"
+  />
 </div>
 
 <div
@@ -1253,7 +1287,6 @@
   </div>
 </div>
 
-
   <div
   v-if="isTeamAvailabilityEditOpen && editingTeamEmployee"
   class="schedule-team-edit-modal-overlay"
@@ -1462,6 +1495,8 @@ import {
 } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import AppSelectDropdown from '../../components/common/AppSelectDropdown.vue'
+import EmployeeSearchSelect from '../../components/common/EmployeeSearchSelect.vue'
+import ScheduleManagerAvailabilityRemovalAction from '../../components/schedule/ScheduleManagerAvailabilityRemovalAction.vue'
 import { useEmployeeAuthStore } from '../../stores/employeeAuthStore.js'
 import { useAuthorizationStore } from '../../stores/authorizationStore.js'
 import { useScheduleEmployeesStore as useEmployeesStore } from '../../stores/scheduleEmployeesStore.js'
@@ -1473,13 +1508,19 @@ import { collection, doc, getDoc, getDocs, onSnapshot, query, runTransaction, se
 import { db } from '../../firebase.js'
 import { getCompetencyStars } from '../../utils/employeeAssignments.js'
 import {
+  buildEmployeeSelectOptions,
+  compareEmployeeSelectItems
+} from '../../utils/employeeSelect.js'
+import {
   isPeriodEffectivelyOpen as isAvailabilityPeriodEffectivelyOpen
 } from '../../utils/scheduleCreationValidation.js'
 import {
+  buildManagerAvailabilityRemoval,
   buildManagerAvailabilityWrite,
   canEditAvailabilityDate,
   findAvailabilityPeriodForDate,
-  getAvailabilityDocumentId
+  getAvailabilityDocumentId,
+  getManagerAvailabilityRemovalDateKeys
 } from '../../utils/scheduleAvailability.js'
 import {
   createScheduleListenerSlot,
@@ -1847,6 +1888,41 @@ const showSaveResultModal = (
 }
 const availabilityRecords = ref({})
 const isLoadingAvailability = ref(false)
+const managerEntriesRemoval = ref({
+  pending: false,
+  error: '',
+  employeeId: null,
+  dateKeys: []
+})
+
+const selectedManagerEntryDateKeys = computed(() => {
+  if (
+    !canManageSchedule.value ||
+    selectedViewMode.value !== 'employee' ||
+    !availabilityEmployeeId.value
+  ) {
+    return []
+  }
+
+  return getManagerAvailabilityRemovalDateKeys({
+    dateKeys: datesSelectedForAvailability.value,
+    recordsByDate: availabilityRecords.value
+  })
+})
+
+const selectedManagerEntriesCount = computed(() => (
+  selectedManagerEntryDateKeys.value.length
+))
+
+const selectedAvailabilityEmployeeName = computed(() => {
+  const employee = selectedAvailabilityEmployee.value
+
+  return (
+    `${employee?.imie || ''} ${employee?.nazwisko || ''}`.trim() ||
+    'wybranego pracownika'
+  )
+})
+
 const teamAvailabilityRecords = ref({})
 const isLoadingTeamAvailability = ref(false)
 const monthAvailabilityRecords = ref({})
@@ -1860,6 +1936,7 @@ const monthAvailabilityListenerSlot = createScheduleListenerSlot(
   'month-availability'
 )
 const expandedTeamEmployeeId = ref(null)
+const selectedTeamEmployeeFilter = ref('')
 const selectedPositionFilter = ref('')
 const isDemandDetailsExpanded = ref(false)
 const editingTeamEmployee = ref(null)
@@ -3158,6 +3235,7 @@ const clearManagerScheduleAvailabilityData = () => {
   teamAvailabilityRecords.value = {}
   monthAvailabilityRecords.value = {}
   expandedTeamEmployeeId.value = null
+  selectedTeamEmployeeFilter.value = ''
   selectedPositionFilter.value = ''
   isDemandDetailsExpanded.value = false
   isTeamAvailabilityEditOpen.value = false
@@ -3804,6 +3882,179 @@ const getDemandModelName = period => {
   return model?.name || ''
 }
 
+function formatManagerEntriesCount (count) {
+  if (count === 1) return '1 wpis'
+
+  if (
+    count % 10 >= 2 &&
+    count % 10 <= 4 &&
+    (count % 100 < 12 || count % 100 > 14)
+  ) {
+    return `${count} wpisy`
+  }
+
+  return `${count} wpisów`
+}
+
+const resetManagerEntriesRemoval = () => {
+  managerEntriesRemoval.value = {
+    pending: false,
+    error: '',
+    employeeId: null,
+    dateKeys: []
+  }
+}
+
+const openManagerEntriesRemovalConfirmation = () => {
+  if (
+    !canManageSchedule.value ||
+    !availabilityEmployeeId.value ||
+    selectedManagerEntryDateKeys.value.length === 0
+  ) {
+    return
+  }
+
+  managerEntriesRemoval.value = {
+    pending: false,
+    error: '',
+    employeeId: availabilityEmployeeId.value,
+    dateKeys: [...selectedManagerEntryDateKeys.value]
+  }
+}
+
+const closeManagerEntriesRemovalConfirmation = () => {
+  if (managerEntriesRemoval.value.pending) return
+  resetManagerEntriesRemoval()
+}
+
+const getManagerEntriesRemovalError = error => {
+  if (isAvailabilityDayConflict(error)) {
+    return 'Dyspozycje w zaznaczonych dniach uległy zmianie. Sprawdź je i spróbuj ponownie.'
+  }
+
+  if (error?.code === 'permission-denied') {
+    return 'Nie masz uprawnień do usuwania dyspozycji managera.'
+  }
+
+  return 'Nie udało się usunąć dyspozycji managera. Spróbuj ponownie.'
+}
+
+const commitManagerEntriesRemoval = async ({
+  restaurantId,
+  employeeId,
+  dateKeys
+}) => runTransaction(db, async transaction => {
+  const uniqueDateKeys = [...new Set(dateKeys)]
+  const availabilityRefs = uniqueDateKeys.map(dateKey => doc(
+    db,
+    'users',
+    restaurantId,
+    'grafik_dyspozycyjnosc',
+    getAvailabilityDocumentId(employeeId, dateKey)
+  ))
+  const versionRefs = uniqueDateKeys.map(dateKey => (
+    getAvailabilityDayVersionRef(restaurantId, dateKey)
+  ))
+  const [availabilitySnapshots, versionSnapshots] = await Promise.all([
+    Promise.all(availabilityRefs.map(ref => transaction.get(ref))),
+    Promise.all(versionRefs.map(ref => transaction.get(ref)))
+  ])
+  const updatedAt = serverTimestamp()
+  let removedCount = 0
+
+  availabilitySnapshots.forEach((snapshot, index) => {
+    if (!snapshot.exists()) return
+
+    const entry = snapshot.data()
+    if (
+      entry.employeeId !== employeeId ||
+      entry.date !== uniqueDateKeys[index] ||
+      !entry.managerEntry
+    ) {
+      return
+    }
+
+    const removal = buildManagerAvailabilityRemoval({
+      entry,
+      updatedAt
+    })
+
+    if (removal.type === 'delete') {
+      transaction.delete(availabilityRefs[index])
+    } else {
+      transaction.set(availabilityRefs[index], removal.data)
+    }
+
+    const currentVersion = versionSnapshots[index].exists()
+      ? Number(versionSnapshots[index].data()?.version || 0)
+      : 0
+    transaction.set(versionRefs[index], {
+      date: uniqueDateKeys[index],
+      version: currentVersion + 1,
+      updatedAt
+    })
+    removedCount += 1
+  })
+
+  return removedCount
+})
+
+const confirmManagerEntriesRemoval = async () => {
+  if (managerEntriesRemoval.value.pending) return
+
+  const restaurantId = availabilityRestaurantId.value
+  const employeeId = managerEntriesRemoval.value.employeeId
+  const requestedDateKeys = [
+    ...new Set(managerEntriesRemoval.value.dateKeys)
+  ]
+
+  if (
+    !canManageSchedule.value ||
+    !restaurantId ||
+    !employeeId ||
+    requestedDateKeys.length === 0
+  ) {
+    managerEntriesRemoval.value.error =
+      'Brakuje danych potrzebnych do usunięcia dyspozycji managera.'
+    return
+  }
+
+  managerEntriesRemoval.value.pending = true
+  managerEntriesRemoval.value.error = ''
+
+  try {
+    const removedCount = await commitManagerEntriesRemoval({
+      restaurantId,
+      employeeId,
+      dateKeys: requestedDateKeys
+    })
+
+    if (removedCount === 0) {
+      managerEntriesRemoval.value.error =
+        'W zaznaczonych dniach nie ma już dyspozycji managera do usunięcia.'
+      return
+    }
+    resetManagerEntriesRemoval()
+    selectedDateKeys.value = []
+    isMultiSelectMode.value = false
+    await loadAvailability()
+
+    showSaveResultModal(
+      'success',
+      `Usunięto ${formatManagerEntriesCount(removedCount)} managera.`
+    )
+  } catch (error) {
+    console.error(
+      'Błąd usuwania zaznaczonych dyspozycji managera:',
+      error
+    )
+    managerEntriesRemoval.value.error =
+      getManagerEntriesRemovalError(error)
+  } finally {
+    managerEntriesRemoval.value.pending = false
+  }
+}
+
 const removeManagerAvailability = async (
   employeeId,
   dateKey,
@@ -4194,27 +4445,17 @@ const calendarDays = computed(() => {
 const activeEmployees = computed(() => {
   return [...(employeesStore.employees || [])]
     .filter(employee => employee.aktywny !== false)
-    .sort((a, b) => {
-      const lastNameA = (a.nazwisko || '').toLowerCase()
-      const lastNameB = (b.nazwisko || '').toLowerCase()
-
-      if (lastNameA !== lastNameB) {
-        return lastNameA.localeCompare(lastNameB, 'pl')
-      }
-
-      return (a.imie || '').localeCompare(
-        b.imie || '',
-        'pl'
-      )
-    })
+    .sort(compareEmployeeSelectItems)
 })
 
 const availabilityEmployeeOptions = computed(() => (
-  activeEmployees.value.map(employee => ({
-    value: employee.id,
-    label: `${employee.nazwisko || ''} ${employee.imie || ''}`.trim()
-  }))
+  buildEmployeeSelectOptions(activeEmployees.value)
 ))
+
+const teamEmployeeFilterOptions = computed(() => [
+  { value: '', label: 'Wszyscy', searchTerms: ['wszyscy'] },
+  ...availabilityEmployeeOptions.value
+])
 
 const positionFilterOptions = computed(() => [
   { value: '', label: 'Wszystkie stanowiska' },
@@ -4434,6 +4675,12 @@ const teamAvailabilityForSelectedDay = computed(() => {
         teamAvailabilityRecords.value[employee.id] || null
     }
   })
+
+  if (selectedTeamEmployeeFilter.value) {
+    employees = employees.filter(
+      employee => employee.id === selectedTeamEmployeeFilter.value
+    )
+  }
 
   if (!selectedPositionFilter.value) {
     return employees

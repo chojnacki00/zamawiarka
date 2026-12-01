@@ -127,6 +127,7 @@ export const buildScheduleGeneratorPreviewInput = ({
     days: clone(days).map(day => ({
       id: day.id || day.date,
       date: day.date,
+      isClosed: day.isClosed === true,
       workingRevision: Number(day.workingRevision) || 0,
       shifts: Array.isArray(day.workingShifts) ? day.workingShifts : []
     })),

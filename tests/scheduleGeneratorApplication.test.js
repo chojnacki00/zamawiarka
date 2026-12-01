@@ -191,6 +191,7 @@ test('store zapisuje całą propozycję i trwałe cofnięcie w jednej transakcji
   assert.match(view, /Cofnij ostatnie generowanie/)
   assert.match(view, /expectedDayRevisions/)
   assert.match(store, /const splitWorkingShift = async/)
+  assert.match(store, /const splitAndAssignWorkingShift = async/)
   assert.match(store, /const restoreSplitWorkingShift = async/)
   assert.match(store, /assertShiftSplitRevision/)
   assert.match(view, /Podziel zmianę/)
@@ -204,6 +205,22 @@ test('store zapisuje całą propozycję i trwałe cofnięcie w jednej transakcji
   assert.match(splitFlow, /transaction\.update\(dayRef/)
   assert.match(splitFlow, /transaction\.update\(scheduleRef/)
   assert.doesNotMatch(splitFlow, /publishedShifts|grafik_opublikowane_dni/)
+
+  const splitAndAssignFlow = store.slice(
+    store.indexOf('const splitAndAssignWorkingShift = async'),
+    store.indexOf('const restoreSplitWorkingShift = async')
+  )
+  assert.match(splitAndAssignFlow, /requirePermission\('can_manage_schedule'\)/)
+  assert.match(splitAndAssignFlow, /runTransaction/)
+  assert.match(splitAndAssignFlow, /assertShiftSplitRevision/)
+  assert.match(splitAndAssignFlow, /splitAndAssignRegularVacancy/)
+  assert.match(splitAndAssignFlow, /dayData\.isClosed === true/)
+  assert.match(splitAndAssignFlow, /transaction\.update\(dayRef/)
+  assert.match(splitAndAssignFlow, /transaction\.update\(scheduleRef/)
+  assert.doesNotMatch(
+    splitAndAssignFlow,
+    /publishedShifts|grafik_opublikowane_dni/
+  )
 
   const restoreSplitFlow = store.slice(
     store.indexOf('const restoreSplitWorkingShift = async'),

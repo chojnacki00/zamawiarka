@@ -7,7 +7,8 @@ import {
   INVALID_ACTIVATION_INVITATION_MESSAGE,
   resolveActivationStepForUser,
   TECHNICAL_ACTIVATION_INVITATION_MESSAGE,
-  validateActivationPasswords
+  validateActivationPasswords,
+  waitForActivationAuthState
 } from '../src/utils/activationFlow.js'
 
 test('ponowna walidacja zachowuje prywatny hash poza bezpiecznym podglądem', () => {
@@ -29,6 +30,30 @@ test('ponowna walidacja zachowuje prywatny hash poza bezpiecznym podglądem', ()
 test('niezweryfikowane konto wznawia ekran potwierdzenia, a zweryfikowane przechodzi do urządzenia', () => {
   assert.equal(resolveActivationStepForUser({ emailVerified: false }), 'verify')
   assert.equal(resolveActivationStepForUser({ emailVerified: true }), 'device')
+})
+
+test('aktywacja czeka na odtworzenie sesji PWA przed wyborem dalszego kroku', async () => {
+  const calls = []
+  const restoredUser = {
+    uid: 'employee-auth',
+    email: 'employee@example.test',
+    emailVerified: true
+  }
+  const authInstance = {
+    currentUser: null,
+    async authStateReady () {
+      calls.push('auth')
+      this.currentUser = restoredUser
+    }
+  }
+  const user = await waitForActivationAuthState({
+    authInstance,
+    persistenceReady: Promise.resolve().then(() => calls.push('persistence'))
+  })
+
+  assert.deepEqual(calls, ['persistence', 'auth'])
+  assert.equal(user, restoredUser)
+  assert.equal(resolveActivationStepForUser(user), 'device')
 })
 
 test('błąd techniczny nie jest prezentowany jako wygaśnięcie zaproszenia', () => {

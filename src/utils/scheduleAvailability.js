@@ -201,6 +201,50 @@ export const buildAvailabilityEntryCleanup = ({
   }
 }
 
+export const buildManagerAvailabilityRemoval = ({
+  entry,
+  updatedAt
+}) => {
+  if (!entry?.managerEntry) {
+    return null
+  }
+
+  const employeeEntry = entry.employeeEntry || null
+
+  if (!employeeEntry) {
+    return { type: 'delete' }
+  }
+
+  return {
+    type: 'set',
+    data: {
+      employeeId: entry.employeeId,
+      date: entry.date,
+      periodId: employeeEntry.periodId || null,
+      type: employeeEntry.type,
+      timeFrom: employeeEntry.type === 'partial'
+        ? employeeEntry.timeFrom ?? null
+        : null,
+      timeTo: employeeEntry.type === 'partial'
+        ? employeeEntry.timeTo ?? null
+        : null,
+      note: employeeEntry.note || '',
+      effectiveSource: 'employee',
+      employeeEntry,
+      updatedAt
+    }
+  }
+}
+
+export const getManagerAvailabilityRemovalDateKeys = ({
+  dateKeys,
+  recordsByDate
+}) => (
+  [...new Set(Array.isArray(dateKeys) ? dateKeys : [])]
+    .filter(dateKey => Boolean(recordsByDate?.[dateKey]?.managerEntry))
+    .sort()
+)
+
 export const isDateInAvailabilityPeriod = (
   period,
   dateKey

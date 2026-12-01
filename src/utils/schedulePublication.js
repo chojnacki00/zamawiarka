@@ -5,6 +5,9 @@ import {
 } from './scheduleCreationValidation.js'
 import { FIRESTORE_ATOMIC_WRITE_LIMIT } from './scheduleStructure.js'
 import { normalizeSchedulePositionColor } from './schedulePositionColors.js'
+import {
+  assertClosedScheduleDaysHaveNoShifts
+} from './scheduleClosedDays.js'
 
 export const PUBLICATION_STATUSES = Object.freeze({
   UNPUBLISHED: 'unpublished',
@@ -305,6 +308,7 @@ export const prepareSchedulePublication = ({
   expectedPublishedRevision,
   expectedDayRevisions
 } = {}) => {
+  assertClosedScheduleDaysHaveNoShifts(days)
   const dateKeys = getPublicationDateKeys({ schedule, publishUntil })
   assertAtomicPublicationSize(dateKeys.length)
 
@@ -437,6 +441,7 @@ export const prepareSchedulePublicationChanges = ({
   expectedPublishedRevision,
   expectedDayRevisions
 } = {}) => {
+  assertClosedScheduleDaysHaveNoShifts(days)
   if (![
     PUBLICATION_STATUSES.PARTIALLY_PUBLISHED,
     PUBLICATION_STATUSES.PUBLISHED

@@ -4,6 +4,7 @@ import fs from 'node:fs'
 import { ref } from 'vue'
 import {
   createSplitTimePickerInteraction,
+  formatSplitBoundaryInput,
   getSplitBoundaryLabel
 } from '../src/utils/scheduleSplitTimePicker.js'
 
@@ -75,6 +76,15 @@ test('etykiety granic opisują jeden lub kolejne podziały', () => {
   assert.equal(getSplitBoundaryLabel(0, 3), 'Pierwszy podział o godzinie')
   assert.equal(getSplitBoundaryLabel(1, 3), 'Drugi podział o godzinie')
   assert.equal(getSplitBoundaryLabel(2, 4), 'Trzeci podział o godzinie')
+})
+
+test('cztery cyfry z klawiatury numerycznej tworzą godzinę bez wpisywania dwukropka', () => {
+  assert.equal(formatSplitBoundaryInput('1'), '1')
+  assert.equal(formatSplitBoundaryInput('15'), '15')
+  assert.equal(formatSplitBoundaryInput('153'), '153')
+  assert.equal(formatSplitBoundaryInput('1530'), '15:30')
+  assert.equal(formatSplitBoundaryInput('09:45'), '09:45')
+  assert.equal(formatSplitBoundaryInput('09a45'), '09:45')
 })
 
 test('widok stosuje lokalną kolejność warstw i obsługę klawiatury', () => {

@@ -2,6 +2,21 @@ import { nextTick } from 'vue'
 
 const normalizePickerPart = value => String(value || '').padStart(2, '0')
 
+export const formatSplitBoundaryInput = value => {
+  const rawValue = String(value || '').trim()
+  const colonIndex = rawValue.indexOf(':')
+
+  if (colonIndex >= 0) {
+    const hour = rawValue.slice(0, colonIndex).replace(/\D/g, '').slice(0, 2)
+    const minute = rawValue.slice(colonIndex + 1).replace(/\D/g, '').slice(0, 2)
+    return `${hour}:${minute}`
+  }
+
+  const digits = rawValue.replace(/\D/g, '').slice(0, 4)
+  if (digits.length < 4) return digits
+  return `${digits.slice(0, 2)}:${digits.slice(2)}`
+}
+
 export const getSplitBoundaryLabel = (index, partCount) => {
   if (Number(partCount) === 2) return 'Podziel o godzinie'
   return [

@@ -280,8 +280,14 @@ export const validateSchedulePeriodDemandCoverage = ({
   dateTo,
   periods = [],
   availabilityDays = [],
+  ignoredDateKeys = [],
   nowMs = Date.now()
 }) => {
+  const ignoredDates = new Set(
+    (Array.isArray(ignoredDateKeys) ? ignoredDateKeys : [])
+      .map(value => String(value || '').trim())
+      .filter(Boolean)
+  )
   const dayByDate = new Map(
     availabilityDays.map(day => [day?.date || day?.id, day])
   )
@@ -294,6 +300,8 @@ export const validateSchedulePeriodDemandCoverage = ({
   }
 
   getDateKeysInRange(dateFrom, dateTo).forEach(dateKey => {
+    if (ignoredDates.has(dateKey)) return
+
     const period = getCoveringPeriod(periods, dateKey)
     if (!period) {
       issues.missingPeriodDates.push(dateKey)

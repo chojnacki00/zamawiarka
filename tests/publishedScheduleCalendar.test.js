@@ -645,14 +645,42 @@ test('lista pracowników zachowuje historyczną osobę wyłącznie ze snapshotu'
 
   assert.deepEqual(options, [
     {
-      id: 'employee-current',
-      displayName: 'Anna Nowak',
-      isHistorical: false
-    },
-    {
       id: 'employee-removed',
       displayName: 'Kasia Test',
       isHistorical: true
+    },
+    {
+      id: 'employee-current',
+      displayName: 'Nowak Anna',
+      isHistorical: false
     }
   ])
+})
+
+test('lista korzysta z zapisanych pól imienia i nazwiska także dla osoby historycznej', () => {
+  const options = buildPublishedCalendarEmployeeOptions({
+    employees: [
+      { id: 'employee-active', imie: 'Anna', nazwisko: 'Żak', aktywny: true },
+      { id: 'employee-inactive', imie: 'Łukasz', nazwisko: 'Ćwik', aktywny: false }
+    ],
+    daysByDate: {
+      '2026-09-01': {
+        shifts: [{
+          id: 'shift-history',
+          employeeId: 'employee-inactive',
+          employeeNameSnapshot: 'Dawna nazwa'
+        }]
+      }
+    }
+  })
+
+  assert.deepEqual(options, [{
+    id: 'employee-inactive',
+    displayName: 'Ćwik Łukasz',
+    isHistorical: true
+  }, {
+    id: 'employee-active',
+    displayName: 'Żak Anna',
+    isHistorical: false
+  }])
 })

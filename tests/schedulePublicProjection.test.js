@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import {
   PUBLIC_SCHEDULE_DAY_FIELDS,
+  PUBLIC_SCHEDULE_DAY_OPTIONAL_FIELDS,
   PUBLIC_SCHEDULE_HEADER_FIELDS,
   PUBLIC_SHIFT_FIELDS,
   buildPublicScheduleDay,
@@ -247,7 +248,10 @@ test('publiczny dzień zawiera wyłącznie dozwolone pola', () => {
 
   assert.deepEqual(
     sortedKeys(publicDay),
-    [...PUBLIC_SCHEDULE_DAY_FIELDS].sort()
+    [
+      ...PUBLIC_SCHEDULE_DAY_FIELDS,
+      ...PUBLIC_SCHEDULE_DAY_OPTIONAL_FIELDS
+    ].sort()
   )
   assert.equal('workingShifts' in publicDay, false)
   assert.equal('hasUnpublishedChanges' in publicDay, false)

@@ -173,8 +173,9 @@ test('aktywacja pozwala wybrać istniejące konto i przypomnieć hasło bez nazw
   assert.doesNotMatch(template, />[^<]*Firebase/)
   assert.match(
     source,
-    /Konto z tym adresem e-mail już istnieje\. Wróć i wybierz „Mam już konto”\./
+    /Konto z tym adresem już istnieje\. Zaloguj się, aby dokończyć aktywację tym samym zaproszeniem\./
   )
+  assert.match(source, /auth\/email-already-in-use[\s\S]*step\.value = 'login'/)
   assert.match(
     source,
     /runAction\(async \(\) => \{[\s\S]*signInWithEmailAndPassword[\s\S]*\}, \{ loginAttempt: true \}\)/

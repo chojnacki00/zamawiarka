@@ -130,7 +130,12 @@ export const createSchedulePdfPageElement = (page, layout) => {
         justifyContent: 'center',
         flexDirection: 'column',
         borderLeft: '1px solid #cbd5e1',
-        background: date.isWeekend ? '#fff7ed' : '#f8fafc',
+        background: date.isClosed
+          ? '#fef2f2'
+          : date.isWeekend ? '#fff7ed' : '#f8fafc',
+        boxShadow: date.isClosed
+          ? 'inset 0 0 0 1px #64748b'
+          : 'none',
         fontSize: `${layout.headerFontSize}px`,
         lineHeight: '1.12'
       })
@@ -142,6 +147,21 @@ export const createSchedulePdfPageElement = (page, layout) => {
         marginTop: '1px',
         fontWeight: '800'
       })
+      if (date.isClosed) {
+        appendText(cell, 'span', 'Lokal nieczynny', {
+          width: 'calc(100% - 4px)',
+          marginTop: '2px',
+          paddingTop: '1px',
+          borderTop: '1px solid #64748b',
+          boxSizing: 'border-box',
+          color: '#7f1d1d',
+          fontSize: `${Math.max(7, layout.headerFontSize - 1)}px`,
+          fontWeight: '900',
+          lineHeight: '1.05',
+          textAlign: 'center',
+          whiteSpace: 'nowrap'
+        })
+      }
       dayHeader.appendChild(cell)
     })
   } else {
@@ -215,9 +235,14 @@ export const createSchedulePdfPageElement = (page, layout) => {
           padding: `2px ${layout.dayCellHorizontalPadding}px`,
           borderLeft: '1px solid #cbd5e1',
           boxSizing: 'border-box',
-          background: row.kind === 'vacancies'
+          background: date.isClosed
+            ? '#fff7f7'
+            : row.kind === 'vacancies'
             ? '#fffafa'
             : date.isWeekend ? '#fffdf8' : '#ffffff',
+          boxShadow: date.isClosed
+            ? 'inset 0 0 0 1px #cbd5e1'
+            : 'none',
           overflow: 'hidden'
         })
         ;(row.cells?.[date.date] || []).forEach(entry => {

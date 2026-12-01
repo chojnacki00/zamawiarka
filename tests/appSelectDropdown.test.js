@@ -87,7 +87,7 @@ test('komponent udostępnia listbox, fokus, Escape i zamykanie poza listą', asy
   assert.match(source, /overflow-y:\s*auto/)
 })
 
-test('oba kalendarze używają wspólnej listy, a zapotrzebowanie startuje zwinięte', async () => {
+test('kalendarze używają wspólnej wyszukiwarki pracowników, a zapotrzebowanie startuje zwinięte', async () => {
   const publishedCalendarSource = await readSource(
     'src/views/grafik/GrafikKalendarzZmianView.vue'
   )
@@ -95,10 +95,16 @@ test('oba kalendarze używają wspólnej listy, a zapotrzebowanie startuje zwini
     'src/views/grafik/GrafikKalendarzDyspozycjiView.vue'
   )
 
-  assert.match(publishedCalendarSource, /<AppSelectDropdown[\s\S]*?v-model="selectedEmployeeId"/)
+  assert.match(publishedCalendarSource, /<EmployeeSearchSelect[\s\S]*?v-model="selectedEmployeeId"/)
   assert.match(publishedCalendarSource, /:options="selectableEmployeeOptions"/)
-  assert.match(availabilityCalendarSource, /<AppSelectDropdown[\s\S]*?v-model="selectedEmployeeId"/)
+  assert.match(publishedCalendarSource, /v-if="access\.canSelectEmployee"/)
+  assert.match(availabilityCalendarSource, /<EmployeeSearchSelect[\s\S]*?v-model="selectedEmployeeId"/)
   assert.match(availabilityCalendarSource, /:options="availabilityEmployeeOptions"/)
+  assert.match(availabilityCalendarSource, /v-if="canManageSchedule && selectedViewMode === 'employee'"/)
+  assert.match(availabilityCalendarSource, /<EmployeeSearchSelect[\s\S]*?v-model="selectedTeamEmployeeFilter"/)
+  assert.match(availabilityCalendarSource, /:options="teamEmployeeFilterOptions"/)
+  assert.match(availabilityCalendarSource, /label: 'Wszyscy'/)
+  assert.match(availabilityCalendarSource, /v-if="selectedViewMode === 'all' && selectedDateKey"/)
   assert.match(availabilityCalendarSource, /<AppSelectDropdown[\s\S]*?v-model="selectedPositionFilter"/)
   assert.match(availabilityCalendarSource, /:options="positionFilterOptions"/)
   assert.match(availabilityCalendarSource, /const isDemandDetailsExpanded = ref\(false\)/)
