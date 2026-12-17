@@ -1,13 +1,13 @@
 <template>
   <div class="screen-with-topbar">
     
-    <div v-if="activeTab === 'menu'">
+    <div v-if="activeTab === 'menu'" class="settings-tab-screen">
       <div class="zamawiarka-menu-topbar">
         <button @click="$emit('close')" class="zamawiarka-menu-back">←</button>
         <h2 class="zamawiarka-menu-title">USTAWIENIA</h2>
       </div>
 
-      <div style="display:flex; flex-direction:column; gap:10px; padding: 20px;">
+      <div class="scroll-area" style="display:flex; flex-direction:column; gap:10px; padding: 20px;">
         <button @click="activeTab = 'hurtownie'" style="padding:15px; border-radius:12px; color: #111827; font-size: 16px; font-weight: 600; background: #f8fafc; border: 1px solid #e2e8f0; cursor: pointer;">Hurtownie</button>
         <button @click="activeTab = 'magazyny'" style="padding:15px; border-radius:12px; color: #111827; font-size: 16px; font-weight: 600; background: #f8fafc; border: 1px solid #e2e8f0; cursor: pointer;">Magazyny</button>
         <button @click="activeTab = 'units'" style="padding:15px; border-radius:12px; color: #111827; font-size: 16px; font-weight: 600; background: #f8fafc; border: 1px solid #e2e8f0; cursor: pointer;">Jednostki miary</button>
@@ -17,13 +17,13 @@
       </div>
     </div>
 
-    <div v-if="activeTab === 'hurtownie'" class="suppliers-screen">
+    <div v-if="activeTab === 'hurtownie'" class="suppliers-screen settings-tab-screen">
       <div class="zamawiarka-menu-topbar">
         <button @click="activeTab = 'menu'" class="zamawiarka-menu-back">←</button>
         <h2 class="zamawiarka-menu-title">HURTOWNIE</h2>
       </div>
 
-      <div style="display:flex; flex-direction:column; gap:12px; padding-bottom:110px; padding: 0 20px;">
+      <div class="scroll-area" style="display:flex; flex-direction:column; gap:12px; padding-bottom:110px; padding: 0 20px;">
         <div v-if="suppliers.length === 0" class="empty-state">
           <div class="empty-title">Brak hurtowni</div>
           <div class="empty-subtitle">Kliknij + aby dodać</div>
@@ -81,13 +81,13 @@
       </div>
     </div>
 
-    <div v-if="activeTab === 'magazyny'" class="suppliers-screen">
+    <div v-if="activeTab === 'magazyny'" class="suppliers-screen settings-tab-screen">
       <div class="zamawiarka-menu-topbar">
         <button @click="activeTab = 'menu'" class="zamawiarka-menu-back">←</button>
         <h2 class="zamawiarka-menu-title">MAGAZYNY</h2>
       </div>
 
-      <div style="display:flex; flex-direction:column; gap:12px; padding-bottom:110px; padding: 0 20px;">
+      <div class="scroll-area" style="display:flex; flex-direction:column; gap:12px; padding-bottom:110px; padding: 0 20px;">
         <div v-if="warehouses.length === 0" class="empty-state">
           <div class="empty-title">Brak magazynów</div>
           <div class="empty-subtitle">Kliknij + aby dodać pierwszy</div>
@@ -125,13 +125,13 @@
       </div>
     </div>
 
-    <div v-if="activeTab === 'units'" class="suppliers-screen">
+    <div v-if="activeTab === 'units'" class="suppliers-screen settings-tab-screen">
       <div class="zamawiarka-menu-topbar">
         <button @click="activeTab = 'menu'" class="zamawiarka-menu-back">←</button>
         <h2 class="zamawiarka-menu-title">JEDNOSTKI MIARY</h2>
       </div>
 
-      <div style="display:flex; flex-direction:column; gap:12px; padding-bottom:110px; padding: 0 20px;">
+      <div class="scroll-area" style="display:flex; flex-direction:column; gap:12px; padding-bottom:110px; padding: 0 20px;">
         <div v-if="units.length === 0" class="empty-state">
           <div class="empty-title">Brak jednostek miary</div>
           <div class="empty-subtitle">Kliknij + aby dodać pierwszą</div>
@@ -169,13 +169,13 @@
       </div>
     </div>
 
-    <div v-if="activeTab === 'orderTiming'" class="suppliers-screen">
+    <div v-if="activeTab === 'orderTiming'" class="suppliers-screen settings-tab-screen">
       <div class="zamawiarka-menu-topbar">
         <button @click="activeTab = 'menu'" class="zamawiarka-menu-back">←</button>
         <h2 class="zamawiarka-menu-title">KIEDY ZAMAWIANE</h2>
       </div>
 
-      <div style="display:flex; flex-direction:column; gap:12px; padding-bottom:110px; padding: 0 20px;">
+      <div class="scroll-area" style="display:flex; flex-direction:column; gap:12px; padding-bottom:110px; padding: 0 20px;">
         <div v-if="orderTimings.length === 0" class="empty-state">
           <div class="empty-title">Brak pozycji</div>
           <div class="empty-subtitle">Kliknij + aby dodać pierwszą</div>
@@ -213,13 +213,13 @@
       </div>
     </div>
 
-    <div v-if="activeTab === 'categories'" class="suppliers-screen">
+    <div v-if="activeTab === 'categories'" class="suppliers-screen settings-tab-screen">
       <div class="zamawiarka-menu-topbar">
         <button @click="activeTab = 'menu'" class="zamawiarka-menu-back">←</button>
         <h2 class="zamawiarka-menu-title">KATEGORIE TOWARÓW</h2>
       </div>
 
-      <div style="display:flex; flex-direction:column; gap:12px; padding-bottom:110px; padding: 0 20px;">
+      <div class="scroll-area" style="display:flex; flex-direction:column; gap:12px; padding-bottom:110px; padding: 0 20px;">
         <div v-if="categories.length === 0" class="empty-state">
           <div class="empty-title">Brak kategorii towarów</div>
           <div class="empty-subtitle">Kliknij + aby dodać pierwszą</div>
@@ -257,13 +257,13 @@
       </div>
     </div>
 
-    <div v-if="activeTab === 'whoOrders'" class="suppliers-screen">
+    <div v-if="activeTab === 'whoOrders'" class="suppliers-screen settings-tab-screen">
       <div class="zamawiarka-menu-topbar">
         <button @click="activeTab = 'menu'" class="zamawiarka-menu-back">←</button>
         <h2 class="zamawiarka-menu-title">KTO ZAMAWIA</h2>
       </div>
 
-      <div style="display:flex; flex-direction:column; gap:12px; padding-bottom:110px; padding: 0 20px;">
+      <div class="scroll-area" style="display:flex; flex-direction:column; gap:12px; padding-bottom:110px; padding: 0 20px;">
         <div v-if="whoOrders.length === 0" class="empty-state">
           <div class="empty-title">Brak pozycji</div>
           <div class="empty-subtitle">Kliknij + aby dodać pierwszą</div>
@@ -328,3 +328,13 @@ const emit = defineEmits([
 
 const activeTab = ref('menu')
 </script>
+
+<style scoped>
+.settings-tab-screen {
+  display: flex;
+  flex: 1;
+  min-height: 0;
+  flex-direction: column;
+  overflow: hidden;
+}
+</style>

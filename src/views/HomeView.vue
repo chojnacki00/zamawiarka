@@ -41,6 +41,22 @@
       <!-- GŁÓWNE MENU APLIKACJI (SIATKA KAFELKÓW) -->
       <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 16px; width: 100%; max-width: 380px; margin: 40px auto 30px auto; padding: 0 20px; box-sizing: border-box;">
         
+        <!-- KAFELEK 1: CZAS PRACY -->
+        <button
+          v-if="authorizationStore.hasPermission('can_use_work_time')"
+          @click="navigateWithEffect('/czas-pracy')"
+          class="ios-menu-tile efekt-kliku"
+          style="margin: 0; min-height: 140px; box-sizing: border-box;"
+        >
+          <div class="ios-menu-icon" style="background: linear-gradient(135deg, #0f766e, #2dd4bf); color: white; display: flex; align-items: center; justify-content: center;">
+            <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="white" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <circle cx="12" cy="12" r="9"/>
+              <path d="M12 7v5l3 2"/>
+            </svg>
+          </div>
+          <div class="ios-menu-title" style="font-size: 15px;">Czas pracy</div>
+        </button>
+
         <!-- KAFELEK 1: ZAMAWIARKA -->
 <button
   v-if="aktywneModuly.includes('zamawiarka') && authorizationStore.hasAnyPermission(['can_view_zamawiarka', 'can_create_orders', 'can_edit_products'])"

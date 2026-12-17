@@ -202,7 +202,7 @@ test('tematy są automatycznie odkrywane, a Pomoc znajduje się tylko w menu gł
   const routerSource = await readFile(resolve('src/router.js'), 'utf8')
   const topics = createHelpCatalog(modules)
 
-  assert.equal(topics.length, 20)
+  assert.equal(topics.length, 23)
   const ownerStart = topics.find(topic => (
     topic.id === 'rozpoczecie-pracy-wlasciciela'
   ))
@@ -327,6 +327,51 @@ test('pomoc o profilach uprawnień opisuje zakres i ochronę własnego profilu',
   assert.match(topic?.body || '', /Nie możesz edytować profilu przypisanego do Twojego konta/u)
   assert.match(topic?.body || '', /zarówno jego obecny, jak i nowy profil/u)
   assert.match(topic?.body || '', /Właściciel restauracji może zarządzać wszystkimi profilami/u)
+  assert.match(topic?.body || '', /Przypisane osoby/u)
+  assert.match(topic?.body || '', /Zmień profil/u)
+  assert.match(topic?.body || '', /Aktywne konta nie wymagają ponownego zapraszania/u)
+  assert.match(topic?.body || '', /Zmiana profilu osoby z oczekującym zaproszeniem unieważnia to zaproszenie/u)
+})
+
+test('pomoc Czasu pracy opisuje własną i zespołową rejestrację oraz wymaga dostępu podstawowego', async () => {
+  const topicsDirectory = resolve('src/help/topics')
+  const files = (await readdir(topicsDirectory)).filter(file => file.endsWith('.md'))
+  const modules = Object.fromEntries(await Promise.all(files.map(async file => [
+    `./topics/${file}`,
+    await readFile(resolve(topicsDirectory, file), 'utf8')
+  ])))
+  const topic = createHelpCatalog(modules).find(item => item.id === 'czas-pracy')
+
+  assert.equal(topic?.title, 'Czas pracy')
+  assert.deepEqual(topic?.access, ['can_use_work_time'])
+  assert.match(topic?.body || '', /Czas pracy → Start\/Stop/u)
+  assert.match(topic?.body || '', /Wybierz \*\*START\*\*/u)
+  assert.match(topic?.body || '', /Po zakończeniu wybierz \*\*STOP\*\*/u)
+  assert.match(topic?.body || '', /wymaga połączenia z internetem/u)
+  assert.match(topic?.body || '', /skontaktuj się z managerem/u)
+  assert.match(topic?.body || '', /nie wymaga kodu QR/u)
+  assert.match(topic?.body || '', /Zarządzanie obecnością zespołu/u)
+  assert.match(topic?.body || '', /nie aktywowały jeszcze konta/u)
+  assert.match(topic?.body || '', /kto wykonał operację i z jakiego źródła/u)
+  assert.match(topic?.body || '', /Anulowany wpis pozostaje widoczny/u)
+  assert.match(topic?.body || '', /nie jest wliczany do sumy godzin/u)
+  assert.doesNotMatch(topic?.body || '', /Pokaż anulowane/u)
+  assert.match(topic?.body || '', /nie wymagają powodu/u)
+
+  const teamTopic = createHelpCatalog(modules).find(item => item.id === 'czas-pracy-zespol')
+  assert.deepEqual(teamTopic?.access, [
+    'can_manage_team_work_time',
+    'can_correct_work_time'
+  ])
+
+  const qrTopic = createHelpCatalog(modules).find(item => item.id === 'czas-pracy-kod-qr')
+  assert.deepEqual(qrTopic?.access, ['can_display_work_time_qr'])
+  assert.match(qrTopic?.body || '', /kod jest krótkotrwały/iu)
+  assert.match(qrTopic?.body || '', /nie jest niepodważalnym dowodem/iu)
+  assert.match(teamTopic?.body || '', /Aktualnie w pracy/u)
+  assert.match(teamTopic?.body || '', /nie gwarantuje fizycznego pobytu/u)
+  assert.match(teamTopic?.body || '', /Zakończ obecność/u)
+  assert.match(teamTopic?.body || '', /Skoryguj godziny i zakończ/u)
 })
 
 test('pomoc opisuje tworzenie, uzupełnianie i publikowanie grafiku zgodnie z interfejsem', async () => {

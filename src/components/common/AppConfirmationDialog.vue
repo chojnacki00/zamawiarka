@@ -24,6 +24,9 @@
       >×</button>
       <h2 :id="titleId">{{ title }}</h2>
       <p :id="messageId">{{ message }}</p>
+      <div v-if="$slots.default" class="confirmation-content">
+        <slot />
+      </div>
       <p v-if="error" class="confirmation-error" role="alert">{{ error }}</p>
       <div class="confirmation-actions">
         <button
@@ -80,6 +83,7 @@ watch(() => props.open, async open => {
 .confirmation-card { position: relative; display: grid; width: min(430px, 100%); max-height: calc(100dvh - 32px); box-sizing: border-box; gap: 14px; overflow-y: auto; padding: 24px 20px 20px; border-radius: 20px; outline: none; background: #fff; box-shadow: 0 22px 55px rgba(15, 23, 42, .24); }
 .confirmation-card h2 { margin: 0; padding-right: 46px; color: #111827; font-size: 21px; line-height: 1.2; }
 .confirmation-card p { margin: 0; color: #475569; line-height: 1.5; }
+.confirmation-content { min-width: 0; }
 .confirmation-close { position: absolute; top: 10px; right: 10px; display: grid; width: 42px; height: 42px; place-items: center; border: 0; border-radius: 50%; color: #fff; background: #ef4444; font-size: 27px; line-height: 1; }
 .confirmation-actions { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-top: 4px; }
 .confirmation-actions button { min-height: 48px; box-sizing: border-box; padding: 11px 14px; border-radius: 13px; font: inherit; font-weight: 800; }

@@ -9,6 +9,7 @@ import { useScheduleDraftsStore } from '../stores/scheduleDraftsStore.js'
 import { useScheduleEmploymentProfilesStore } from '../stores/scheduleEmploymentProfilesStore.js'
 import { useScheduleGeneratorSettingsStore } from '../stores/scheduleGeneratorSettingsStore.js'
 import { useSchedulePositionsStore } from '../stores/schedulePositionsStore.js'
+import { useWorkTimeStore } from '../stores/workTimeStore.js'
 
 export const clearPiniaBusinessSessionData = () => {
   useEmployeesStore().clearSensitiveData()
@@ -22,6 +23,7 @@ export const clearPiniaBusinessSessionData = () => {
   useScheduleDraftsStore().clearSensitiveData()
   useScheduleAvailabilityPeriodsStore().clearSensitiveData()
   usePublishedScheduleCalendarStore().reset()
+  useWorkTimeStore().clearSensitiveData()
 }
 
 export const clearBusinessDataForPermissionChange = permissions => {
@@ -30,6 +32,25 @@ export const clearBusinessDataForPermissionChange = permissions => {
     : {}
   const canManageEmployees = current.can_manage_employees === true
   const canManageSchedule = current.can_manage_schedule === true
+  const canUseWorkTime = current.can_use_work_time === true
+  const canManageTeamWorkTime =
+    canUseWorkTime && current.can_manage_team_work_time === true
+  const canViewOpenTeamWorkTime =
+    canUseWorkTime && (
+      current.can_manage_team_work_time === true ||
+      current.can_correct_work_time === true
+    )
+
+  if (!canUseWorkTime) {
+    useWorkTimeStore().clearSensitiveData()
+  } else {
+    if (!canManageTeamWorkTime) {
+      useWorkTimeStore().clearTeamData()
+    }
+    if (!canViewOpenTeamWorkTime) {
+      useWorkTimeStore().clearOpenTeamData()
+    }
+  }
 
   if (!canManageEmployees) {
     useEmployeesStore().clearSensitiveData()

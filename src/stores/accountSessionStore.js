@@ -1985,6 +1985,16 @@ export const useAccountSessionStore = defineStore(
       return snapshot.size
     }
 
+    const cancelEmployeePendingInvitations = async employeeId => {
+      if (!currentRestaurantId.value || !employeeId) {
+        throw new Error('Brak danych pracownika lub restauracji.')
+      }
+      if (!hasPermission('can_manage_employees')) {
+        throw new Error('Nie masz uprawnienia do anulowania zaproszeń.')
+      }
+      return removeEmployeeInvitations(employeeId)
+    }
+
     const removeEmployeeAccessArtifacts = async ({
       employeeId,
       authUid = null
@@ -2165,7 +2175,7 @@ export const useAccountSessionStore = defineStore(
       applyCompatibilityContext()
     }
 
-    const unlockWithLocalPin = async pin => {
+    const unlockWithLocalPin = async (pin, { remainLocked = false } = {}) => {
       isLoading.value = true
       try {
         const user = auth.currentUser
@@ -2289,6 +2299,10 @@ export const useAccountSessionStore = defineStore(
         accessRevoked.value = false
         currentMembership.value = membership
         currentDeviceSession.value = deviceSession
+        if (remainLocked) {
+          isPinLocked.value = true
+          return { ...result, scoped: true }
+        }
         isPinLocked.value = false
         await loadMembershipContext(membership, {
           pinUnlocked: true
@@ -2299,6 +2313,10 @@ export const useAccountSessionStore = defineStore(
         isLoading.value = false
       }
     }
+
+    const verifyLocalPinForShortcut = pin => unlockWithLocalPin(pin, {
+      remainLocked: true
+    })
 
     const lockApplication = () => {
       const canLock = Boolean(
@@ -2465,6 +2483,7 @@ export const useAccountSessionStore = defineStore(
       createInvitation,
       createEmployeeAccessInvitation,
       cancelInvitation,
+      cancelEmployeePendingInvitations,
       getEmployeeDevices,
       subscribeEmployeeDevices,
       removeEmployeeDevice,
@@ -2480,6 +2499,7 @@ export const useAccountSessionStore = defineStore(
       blockRestaurantAccess,
       configureLocalPin,
       unlockWithLocalPin,
+      verifyLocalPinForShortcut,
       lockApplication,
       registerApplicationLockCleanup,
       logoutCurrentDevice,

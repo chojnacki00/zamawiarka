@@ -377,7 +377,7 @@ onBeforeUnmount(() => {
 </script>
 
 <style scoped>
-.notification-center { position: fixed; z-index: 4200; top: max(12px, env(safe-area-inset-top)); right: max(12px, env(safe-area-inset-right)); }
+.notification-center { position: absolute; z-index: 4200; top: max(12px, env(safe-area-inset-top)); right: max(12px, env(safe-area-inset-right)); }
 .notification-bell { position: relative; display: grid; width: 44px; height: 44px; place-items: center; padding: 0; border: 1px solid #dbe3ef; border-radius: 50%; color: #334155; background: rgba(255,255,255,.96); box-shadow: 0 5px 16px rgba(15,23,42,.12); cursor: pointer; }
 .notification-bell svg { width: 22px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
 .notification-bell.push-disabled { color: #64748b; background: rgba(248,250,252,.97); }

@@ -8,15 +8,16 @@ import * as Vue from 'vue'
 import { createPinia } from 'pinia'
 import { createMemoryHistory, createRouter } from 'vue-router'
 import { createServer } from 'vite'
+import { deleteApp, getApps } from 'firebase/app'
 
 const createHostNode = (tag, text = '') => ({
   tag,
   text,
   props: {},
   children: [],
-  parent: null
+  parent: null,
+  focus () {}
 })
-
 const renderer = createRenderer({
   patchProp (element, key, previous, next) {
     element.props[key] = next
@@ -56,7 +57,6 @@ const renderer = createRenderer({
     return [node, node]
   }
 })
-
 const findNode = (node, predicate) => {
   if (!node) return null
   if (predicate(node)) return node
@@ -170,6 +170,7 @@ test('przycisk 0 wpisuje zero na początku i w środku PIN-u', async () => {
   } finally {
     app?.unmount()
     await vite.close()
+    await Promise.all(getApps().map(firebaseApp => deleteApp(firebaseApp)))
     globalThis.window = previousWindow
   }
 })

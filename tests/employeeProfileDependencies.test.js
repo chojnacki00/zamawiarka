@@ -111,7 +111,8 @@ test('oba modale wymieniają pracowników i prowadzą do ich profilu', async () 
     assert.match(source, /dependency\.statusLabel/)
     assert.match(source, /query: \{ employeeId \}/)
   }
-  assert.match(permissionView, /v-if="canInspectProfileDependencies"/)
+  assert.match(permissionView, /v-if="canInspectAssignments"/)
+  assert.match(permissionView, /assignedEmployees/u)
   for (const source of [employmentStore, permissionStore]) {
     assert.match(source, /dependenciesVerified/)
     assert.match(source, /Nie udało się bezpiecznie sprawdzić przypisań profilu/)

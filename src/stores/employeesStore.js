@@ -196,6 +196,43 @@ export const useEmployeesStore = defineStore('employees', () => {
     } catch (error) { throw error }
   }
 
+  const updateEmployeePermissionProfile = async (
+    empId,
+    permissionProfileId
+  ) => {
+    const authorizationStore = useAuthorizationStore()
+    authorizationStore.requirePermission('can_manage_employees')
+    const uid = await getUid()
+    if (!uid || !empId) return
+
+    const employeeRef = doc(db, 'users', uid, 'employees', empId)
+    const membershipsSnapshot = await getDocs(query(
+      collection(db, 'restaurants', uid, 'members'),
+      where('employeeId', '==', empId)
+    ))
+    if (membershipsSnapshot.size > 1) {
+      throw new Error('Pracownik ma niespójne dane dostępu do restauracji.')
+    }
+
+    const normalizedProfileId = String(permissionProfileId || '').trim() || null
+    const batch = writeBatch(db)
+    batch.update(employeeRef, { permissionProfileId: normalizedProfileId })
+    if (!membershipsSnapshot.empty) {
+      batch.update(membershipsSnapshot.docs[0].ref, {
+        permissionProfileId: normalizedProfileId
+      })
+    }
+    await batch.commit()
+
+    const currentEmployee = employees.value.find(employee => employee.id === empId)
+    if (currentEmployee) {
+      employees.value = replaceEmployeeInList(employees.value, {
+        ...currentEmployee,
+        permissionProfileId: normalizedProfileId
+      })
+    }
+  }
+
   const deleteEmployee = async (empId) => {
     useAuthorizationStore().requirePermission('can_manage_employees')
     const { useAccountSessionStore } = await import('./accountSessionStore.js')
@@ -212,5 +249,14 @@ export const useEmployeesStore = defineStore('employees', () => {
     isLoading.value = false
   }
 
-  return { employees, isLoading, fetchEmployees, addEmployee, updateEmployee, deleteEmployee, clearSensitiveData }
+  return {
+    employees,
+    isLoading,
+    fetchEmployees,
+    addEmployee,
+    updateEmployee,
+    updateEmployeePermissionProfile,
+    deleteEmployee,
+    clearSensitiveData
+  }
 })

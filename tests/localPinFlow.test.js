@@ -54,14 +54,17 @@ test('nowy ekran PIN ma oddzielną trasę i żądaną klawiaturę ekranową', as
   assert.match(viewSource, /Object\.freeze\(\[1, 2, 3, 4, 5, 6, 7, 8, 9\]\)/)
   assert.match(viewSource, /aria-label="Usuń ostatnią cyfrę"/)
   assert.match(viewSource, /aria-label="Cyfra 0"/)
-  assert.match(viewSource, /aria-label="Odblokuj aplikację"/)
+  assert.match(viewSource, /'Odblokuj aplikację'/)
+  assert.match(viewSource, /'Potwierdź PIN dla rejestracji czasu pracy'/)
   assert.match(routerSource, /path: '\/logowanie', redirect: '\/login'/)
 })
 
 test('odblokowanie ponownie odczytuje członkostwo i dokładną sesję urządzenia', async () => {
   const source = await readSource('src/stores/accountSessionStore.js')
 
-  assert.match(source, /const unlockWithLocalPin = async pin =>/)
+  assert.match(source, /const unlockWithLocalPin = async \(pin, \{ remainLocked = false \} = \{\}\) =>/)
+  assert.match(source, /const verifyLocalPinForShortcut = pin => unlockWithLocalPin\(pin, \{[\s\S]*remainLocked: true/)
+  assert.match(source, /if \(remainLocked\) \{[\s\S]*isPinLocked\.value = true/)
   assert.match(source, /'restaurants',[\s\S]*'members',[\s\S]*'deviceSessions'/)
   assert.match(source, /getFirebaseAuthTime\(user\)/)
   assert.match(source, /getLocalPinAccessFailure\(/)

@@ -19,6 +19,11 @@ export const HELP_PERMISSION_KEYS = Object.freeze([
   'can_edit_menu',
   'can_view_schedule',
   'can_manage_schedule',
+  'can_use_work_time',
+    'can_manage_team_work_time',
+  'can_correct_work_time',
+  'can_display_work_time_qr',
+  'can_register_work_time_without_qr',
   'can_manage_roles',
   'can_manage_employees'
 ])

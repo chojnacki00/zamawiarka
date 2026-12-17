@@ -21,6 +21,9 @@ const {
   createPlatformAdministrationHandlers
 } = require('./platformAdministration.js')
 const {
+  createWorkTimeHandlers
+} = require('./workTime.js')
+const {
   NOTIFICATION_TYPES,
   buildNotificationContent,
   buildTargetUrl,
@@ -65,6 +68,15 @@ const AVAILABILITY_RUNTIME_OPTIONS = Object.freeze({
   memory: '256MiB',
   timeoutSeconds: 30
 })
+const WORK_TIME_RUNTIME_OPTIONS = Object.freeze({
+  region: REGION,
+  minInstances: 0,
+  maxInstances: 2,
+  concurrency: 4,
+  memory: '256MiB',
+  timeoutSeconds: 30,
+  retry: false
+})
 const PLATFORM_ADMIN_RUNTIME_OPTIONS = Object.freeze({
   region: REGION,
   minInstances: 0,
@@ -107,6 +119,10 @@ const backupHandlers = createBackupHandlers({
   projectId: process.env.GCLOUD_PROJECT || null
 })
 const platformAdministrationHandlers = createPlatformAdministrationHandlers({
+  db: getFirestore(),
+  HttpsError
+})
+const workTimeHandlers = createWorkTimeHandlers({
   db: getFirestore(),
   HttpsError
 })
@@ -185,6 +201,51 @@ exports.saveEmployeeAvailability = onCall(
     HttpsError,
     domainPromise: scheduleAvailabilityDomainPromise
   })
+)
+
+exports.getOwnWorkTimeState = onCall(
+  WORK_TIME_RUNTIME_OPTIONS,
+  workTimeHandlers.getOwnWorkTimeState
+)
+exports.getWorkTimeShortcutContext = onCall(
+  WORK_TIME_RUNTIME_OPTIONS,
+  workTimeHandlers.getWorkTimeShortcutContext
+)
+exports.createWorkTimeQrCode = onCall(
+  WORK_TIME_RUNTIME_OPTIONS,
+  workTimeHandlers.createWorkTimeQrCode
+)
+exports.listWorkTimeEmployees = onCall(
+  WORK_TIME_RUNTIME_OPTIONS,
+  workTimeHandlers.listWorkTimeEmployees
+)
+exports.listOpenWorkTimeEntries = onCall(
+  WORK_TIME_RUNTIME_OPTIONS,
+  workTimeHandlers.listOpenWorkTimeEntries
+)
+exports.startOwnWorkTime = onCall(
+  WORK_TIME_RUNTIME_OPTIONS,
+  workTimeHandlers.startOwnWorkTime
+)
+exports.endOwnWorkTime = onCall(
+  WORK_TIME_RUNTIME_OPTIONS,
+  workTimeHandlers.endOwnWorkTime
+)
+exports.listOwnWorkTimeHistory = onCall(
+  WORK_TIME_RUNTIME_OPTIONS,
+  workTimeHandlers.listOwnWorkTimeHistory
+)
+exports.correctWorkTimeEntry = onCall(
+  WORK_TIME_RUNTIME_OPTIONS,
+  workTimeHandlers.correctWorkTimeEntry
+)
+exports.addMissingWorkTimeEntry = onCall(
+  WORK_TIME_RUNTIME_OPTIONS,
+  workTimeHandlers.addMissingWorkTimeEntry
+)
+exports.cancelWorkTimeEntry = onCall(
+  WORK_TIME_RUNTIME_OPTIONS,
+  workTimeHandlers.cancelWorkTimeEntry
 )
 
 const listScheduleEmployeeIds = async (db, restaurantId, scheduleId) => {

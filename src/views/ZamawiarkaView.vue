@@ -2,7 +2,7 @@
   <!-- =========================
          ZAMAWIARKA / MENU
     ========================== -->
-    <div v-if="currentScreen === 'zamawiarka' && zamawiarkaView === 'menu'">
+    <div v-if="currentScreen === 'zamawiarka' && zamawiarkaView === 'menu'" class="screen-with-topbar">
     <div class="zamawiarka-menu-topbar">
   <button
   @click="router.push('/'); zamawiarkaView = 'menu'"
@@ -14,7 +14,7 @@
 </div>
 
             <div
-  class="zamawiarka-menu-grid-ios"
+  class="zamawiarka-menu-grid-ios scroll-area"
   :class="{ 'menu-tiles-animate': animateMenuTiles }"
 >
   <button

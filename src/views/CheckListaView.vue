@@ -12,7 +12,7 @@
       <h1 class="zamawiarka-menu-title">CHECK LISTA</h1>
     </div>
 
-    <div class="check-list-content">
+    <div class="check-list-content scroll-area">
       <section class="check-list-placeholder">
         <div class="check-list-icon" aria-hidden="true">
           <svg

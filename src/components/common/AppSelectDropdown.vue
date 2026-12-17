@@ -112,6 +112,10 @@ const props = defineProps({
     type: Array,
     default: () => []
   },
+  panelZIndex: {
+    type: Number,
+    default: 4600
+  },
   placeholder: {
     type: String,
     default: 'Wybierz'
@@ -148,7 +152,8 @@ const panelStyle = computed(() => ({
   top: panelLayout.value.top === null
     ? 'auto'
     : `${panelLayout.value.top}px`,
-  width: `${panelLayout.value.width}px`
+  width: `${panelLayout.value.width}px`,
+  zIndex: String(props.panelZIndex)
 }))
 
 const getOptionId = optionIndex => `${componentId}-option-${optionIndex}`
@@ -347,7 +352,6 @@ onUnmounted(() => {
 
 .app-select-dropdown-list {
   position: fixed;
-  z-index: 4600;
   box-sizing: border-box;
   padding: 6px;
   overflow-x: hidden;

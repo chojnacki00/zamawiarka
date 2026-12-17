@@ -245,6 +245,31 @@ test('właściwe uprawnienie pozwala otworzyć ekran i wykonać operację', () =
   assert.equal(requireAccessPermission(context, 'can_edit_products'), true)
 })
 
+test('Czas pracy wymaga osobnego dostępu podstawowego, a właściciel ma go zawsze', () => {
+  const employeeWithoutAccess = resolveEmployee({ can_view_schedule: true })
+  const employeeWithAccess = resolveEmployee({ can_use_work_time: true })
+  const employeeWithOnlyTeamFlag = resolveEmployee({
+    can_manage_team_work_time: true
+  })
+  const ownerContext = resolveAccessContext({
+    firebaseAuthUid: 'auth-owner-work-time',
+    hasActiveAccountContext: true,
+    membership: activeMembership({
+      role: 'owner',
+      authUid: 'auth-owner-work-time'
+    })
+  })
+
+  assert.equal(accessContextCanOpenRoute(employeeWithoutAccess, '/czas-pracy'), false)
+  assert.equal(accessContextCanOpenRoute(employeeWithAccess, '/czas-pracy'), true)
+  assert.equal(accessContextCanOpenRoute(employeeWithOnlyTeamFlag, '/czas-pracy'), false)
+  assert.equal(accessContextCanOpenRoute(ownerContext, '/czas-pracy'), true)
+  assert.equal(accessContextCanOpenRoute(ownerContext, '/czas-pracy/ustawienia'), true)
+  assert.equal(accessContextCanOpenRoute(employeeWithAccess, '/czas-pracy/ustawienia'), false)
+  assert.equal(accessContextCanOpenRoute(employeeWithOnlyTeamFlag, '/czas-pracy/aktualnie-w-pracy'), true)
+  assert.equal(accessContextCanOpenRoute(employeeWithAccess, '/czas-pracy/aktualnie-w-pracy'), false)
+})
+
 test('zmiana profilu jest uwzględniana bez tworzenia nowej sesji', () => {
   const beforeChange = resolveEmployee({ can_edit_products: false })
   const afterChange = resolveEmployee({ can_edit_products: true })

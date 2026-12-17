@@ -2669,3 +2669,65 @@ test('retencja usuwa podkolekcje tylko zakończonych operacji po terminie', asyn
   assert.equal((await readAdmin(operationPath('applying-old'))).exists(), true)
   assert.equal((await readAdmin(operationPath('completed-future'))).exists(), true)
 })
+
+test('restore nie obejmuje ani nie usuwa rejestru Czasu pracy', async () => {
+  const ownerUid = 'work-time-backup-owner'
+  const employeeId = 'work-time-backup-employee'
+  const entryPath = `restaurants/${restaurantId}/workTimeEmployees/${employeeId}/entries/entry-1`
+  const startedAt = Timestamp.fromMillis(Date.UTC(2026, 11, 6, 21, 0))
+  await seed([
+    [`restaurants/${restaurantId}`, {
+      id: restaurantId,
+      name: 'Restauracja kopii testowych',
+      ownerAuthUid: ownerUid,
+      status: 'active'
+    }],
+    [`restaurants/${restaurantId}/members/${ownerUid}`, {
+      authUid: ownerUid,
+      restaurantId,
+      role: 'owner',
+      status: 'active'
+    }],
+    [`users/${restaurantId}/app/state`, { suppliers: [{ id: 'one', name: 'Pierwsza' }] }],
+    [`restaurants/${restaurantId}/workTimeEmployees/${employeeId}`, {
+      schemaVersion: 1,
+      employeeId,
+      openEntryId: 'entry-1'
+    }],
+    [entryPath, {
+      schemaVersion: 1,
+      restaurantId,
+      employeeId,
+      startedAt,
+      endedAt: null,
+      source: 'self_device'
+    }]
+  ])
+  const backend = createDirectBackend()
+  const request = data => createDirectRequest({
+    uid: ownerUid,
+    data: { restaurantId, ...data }
+  })
+  const backup = (await backend.handlers.createRestaurantBackup(
+    request({})
+  )).backup
+  assert.equal(Object.keys(backup.modules).some(key => /workTime/i.test(key)), false)
+  await seed([[entryPath, {
+    schemaVersion: 1,
+    restaurantId,
+    employeeId,
+    startedAt,
+    endedAt: Timestamp.fromMillis(Date.UTC(2026, 11, 6, 23, 0)),
+    durationMilliseconds: 7_200_000,
+    source: 'self_device'
+  }]])
+  const preview = await backend.handlers.previewRestaurantBackup(request({ backup }))
+  await backend.handlers.restoreRestaurantBackup(request({
+    backup,
+    operationId: preview.operationId,
+    confirmDeletions: true
+  }))
+  const preserved = (await readAdmin(entryPath)).data()
+  assert.equal(preserved.durationMilliseconds, 7_200_000)
+  assert.equal(preserved.endedAt.toMillis(), Date.UTC(2026, 11, 6, 23, 0))
+})

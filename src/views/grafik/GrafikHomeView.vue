@@ -1,5 +1,5 @@
 <template>
-  <div>
+  <main class="screen-with-topbar">
     <!-- =========================
          GÓRNY PASEK (Kopia z Zamawiarki)
     ========================== -->
@@ -13,7 +13,7 @@
     <!-- =========================
          SIATKA KAFELKÓW
     ========================== -->
-    <div class="zamawiarka-menu-grid-ios">
+    <div class="zamawiarka-menu-grid-ios scroll-area">
 
       <!-- ZAPISANE GRAFIKI -->
       <button
@@ -125,7 +125,7 @@
       </button>
 
     </div>
-  </div>
+  </main>
 </template>
 
 <script setup>

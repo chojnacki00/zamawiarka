@@ -524,3 +524,44 @@ test('normalizacja store nie pozwala zapisać niespójnych uprawnień', () => {
   assert.equal(permissions.can_view_schedule, true)
   assert.equal(permissions.can_manage_schedule, true)
 })
+
+test('zarządzanie obecnością zespołu wymaga podstawowego dostępu do Czasu pracy', () => {
+  assert.deepEqual(normalizePermissionDependencies({
+    can_manage_team_work_time: true
+  }), {
+    can_manage_team_work_time: true,
+    can_use_work_time: true,
+    can_manage_schedule: false
+  })
+
+  const withBaseAccess = togglePermissionWithDependencies({
+    can_use_work_time: true,
+    can_manage_team_work_time: false
+  }, 'can_manage_team_work_time')
+  assert.equal(withBaseAccess.can_use_work_time, true)
+  assert.equal(withBaseAccess.can_manage_team_work_time, true)
+
+  const withoutBaseAccess = togglePermissionWithDependencies(
+    withBaseAccess,
+    'can_use_work_time'
+  )
+  assert.equal(withoutBaseAccess.can_use_work_time, false)
+  assert.equal(withoutBaseAccess.can_manage_team_work_time, false)
+  assert.equal(withoutBaseAccess.can_correct_work_time, false)
+})
+
+test('korygowanie czasu pracy wymaga dostępu podstawowego i zarządzania obecnością', () => {
+  const normalized = normalizePermissionDependencies({
+    can_correct_work_time: true
+  })
+  assert.equal(normalized.can_use_work_time, true)
+  assert.equal(normalized.can_manage_team_work_time, true)
+  assert.equal(normalized.can_correct_work_time, true)
+
+  const withoutTeam = togglePermissionWithDependencies(
+    normalized,
+    'can_manage_team_work_time'
+  )
+  assert.equal(withoutTeam.can_manage_team_work_time, false)
+  assert.equal(withoutTeam.can_correct_work_time, false)
+})

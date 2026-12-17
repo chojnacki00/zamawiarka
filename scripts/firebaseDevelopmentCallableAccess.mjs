@@ -17,7 +17,18 @@ export const DEVELOPMENT_FIREBASE_MANAGED_CALLABLES = Object.freeze([
   'restoreRestaurantBackup',
   'recoverRestaurantBackup',
   'getActiveRestaurantBackupOperation',
-  'saveEmployeeAvailability'
+  'saveEmployeeAvailability',
+  'getOwnWorkTimeState',
+  'getWorkTimeShortcutContext',
+  'createWorkTimeQrCode',
+  'listWorkTimeEmployees',
+  'listOpenWorkTimeEntries',
+  'startOwnWorkTime',
+  'endOwnWorkTime',
+  'listOwnWorkTimeHistory',
+  'correctWorkTimeEntry',
+  'addMissingWorkTimeEntry',
+  'cancelWorkTimeEntry'
 ])
 
 export const DEVELOPMENT_PILOT_CALLABLES = Object.freeze([

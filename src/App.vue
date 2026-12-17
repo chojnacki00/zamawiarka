@@ -7139,17 +7139,23 @@ const openZamawiarkaMenuFromHome = () => {
 ========================= */
 
 .home-screen-ios {
-  min-height: calc(100vh - 40px);
+  height: calc(100dvh - 40px);
+  min-height: 0;
   display: flex;
   flex-direction: column;
   align-items: center;
-  justify-content: space-between; /* 🔥 KLUCZ */
+  overflow: hidden;
 }
 
 .home-header-ios {
+  position: relative;
+  z-index: 20;
+  flex: 0 0 auto;
   width: 100%;
+  box-sizing: border-box;
+  padding-top: max(6px, env(safe-area-inset-top));
   text-align: center;
-  margin-top: 6px;
+  background: #f5f5f7;
 }
 
 .home-title-ios {
@@ -7212,11 +7218,16 @@ const openZamawiarkaMenuFromHome = () => {
 
 .home-content-ios {
   width: 100%;
+  min-height: 0;
   display: flex;
   flex-direction: column;
   align-items: center;
-  justify-content: center;
-  flex: 1; /* 🔥 KLUCZ */
+  justify-content: flex-start;
+  flex: 1;
+  overflow-y: auto;
+  overflow-x: hidden;
+  overscroll-behavior: contain;
+  -webkit-overflow-scrolling: touch;
 }
 
 .home-logout-ios {

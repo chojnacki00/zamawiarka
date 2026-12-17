@@ -443,8 +443,12 @@ service cloud.firestore {
     }
 
     function hasPermission(restaurantId, permissionKey) {
-      return hasActiveMembership(restaurantId) &&
-        activeMembershipGrantsPermission(restaurantId, permissionKey);
+      // Najpierw odrzucamy konto bez wymaganego prawa na podstawie zaufanego
+      // członkostwa i profilu. Pełna kontrola restauracji, pracownika i sesji
+      // nadal jest obowiązkowa dla każdej osoby, której profil nadaje prawo.
+      // Ta kolejność ogranicza koszt zabronionych wielodokumentowych zapisów.
+      return activeMembershipGrantsPermission(restaurantId, permissionKey) &&
+        hasActiveMembership(restaurantId);
     }
 
     function permissionMapContainsOnlyKnownPermissions(permissions) {
@@ -456,49 +460,78 @@ service cloud.firestore {
         'can_edit_menu',
         'can_view_schedule',
         'can_manage_schedule',
+        'can_use_work_time',
+        'can_manage_team_work_time',
+        'can_correct_work_time',
+        'can_display_work_time_qr',
+        'can_register_work_time_without_qr',
         'can_manage_roles',
         'can_manage_employees'
       ]);
     }
 
-    function permissionMapIsSubset(permissions, actorPermissions) {
-      return permissionMapContainsOnlyKnownPermissions(permissions) &&
-        permissions.get('can_view_zamawiarka', false) in [
-          false,
-          actorPermissions.get('can_view_zamawiarka', false)
-        ] &&
-        permissions.get('can_create_orders', false) in [
-          false,
-          actorPermissions.get('can_create_orders', false)
-        ] &&
-        permissions.get('can_edit_products', false) in [
-          false,
-          actorPermissions.get('can_edit_products', false)
-        ] &&
-        permissions.get('can_view_foodcost', false) in [
-          false,
-          actorPermissions.get('can_view_foodcost', false)
-        ] &&
-        permissions.get('can_edit_menu', false) in [
-          false,
-          actorPermissions.get('can_edit_menu', false)
-        ] &&
-        permissions.get('can_view_schedule', false) in [
-          false,
-          actorPermissions.get('can_view_schedule', false)
-        ] &&
-        permissions.get('can_manage_schedule', false) in [
-          false,
-          actorPermissions.get('can_manage_schedule', false)
-        ] &&
-        permissions.get('can_manage_roles', false) in [
-          false,
-          actorPermissions.get('can_manage_roles', false)
-        ] &&
-        permissions.get('can_manage_employees', false) in [
-          false,
-          actorPermissions.get('can_manage_employees', false)
-        ];
+    function permissionValuesAreSubset(permissions, actorPermissions) {
+      // Wyłącznie wartość logiczna true nadaje prawo w całej aplikacji.
+      // Pozostałe wartości nie rozszerzają zakresu wykonawcy i są traktowane
+      // jak brak prawa, co ogranicza koszt oceny wielodokumentowych batchy.
+      return (
+          permissions.get('can_edit_products', false) != true ||
+          actorPermissions.get('can_edit_products', false) == true
+        ) && (
+          permissions.get('can_manage_roles', false) != true ||
+          actorPermissions.get('can_manage_roles', false) == true
+        ) && (
+          permissions.get('can_manage_employees', false) != true ||
+          actorPermissions.get('can_manage_employees', false) == true
+        ) && (
+          permissions.get('can_edit_menu', false) != true ||
+          actorPermissions.get('can_edit_menu', false) == true
+        ) && (
+          permissions.get('can_view_foodcost', false) != true ||
+          actorPermissions.get('can_view_foodcost', false) == true
+        ) && (
+          permissions.get('can_manage_schedule', false) != true ||
+          actorPermissions.get('can_manage_schedule', false) == true
+        ) && (
+          permissions.get('can_view_schedule', false) != true ||
+          actorPermissions.get('can_view_schedule', false) == true
+        ) && (
+          permissions.get('can_create_orders', false) != true ||
+          actorPermissions.get('can_create_orders', false) == true
+        ) && (
+          permissions.get('can_view_zamawiarka', false) != true ||
+          actorPermissions.get('can_view_zamawiarka', false) == true
+        ) && (
+          permissions.get('can_use_work_time', false) != true ||
+          actorPermissions.get('can_use_work_time', false) == true
+        ) && (
+          permissions.get('can_manage_team_work_time', false) != true ||
+          actorPermissions.get('can_manage_team_work_time', false) == true
+        ) && (
+          permissions.get('can_correct_work_time', false) != true ||
+          actorPermissions.get('can_correct_work_time', false) == true
+        ) && (
+          permissions.get('can_display_work_time_qr', false) != true ||
+          actorPermissions.get('can_display_work_time_qr', false) == true
+        ) && (
+          permissions.get('can_register_work_time_without_qr', false) != true ||
+          actorPermissions.get('can_register_work_time_without_qr', false) == true
+        );
+    }
+
+    function permissionDependenciesAreValid(permissions) {
+      return (
+          permissions.get('can_use_work_time', false) == true ||
+          (
+            permissions.get('can_manage_team_work_time', false) != true &&
+            permissions.get('can_correct_work_time', false) != true &&
+            permissions.get('can_display_work_time_qr', false) != true &&
+            permissions.get('can_register_work_time_without_qr', false) != true
+          )
+        ) && (
+          permissions.get('can_correct_work_time', false) != true ||
+          permissions.get('can_manage_team_work_time', false) == true
+        );
     }
 
     function permissionMapsAreSubsets(
@@ -506,8 +539,9 @@ service cloud.firestore {
       nextPermissions,
       actorPermissions
     ) {
-      return permissionMapIsSubset(currentPermissions, actorPermissions) &&
-        permissionMapIsSubset(nextPermissions, actorPermissions);
+      return permissionMapContainsOnlyKnownPermissions(nextPermissions) &&
+        permissionValuesAreSubset(currentPermissions, actorPermissions) &&
+        permissionValuesAreSubset(nextPermissions, actorPermissions);
     }
 
     // Uprawnienia wykonawcy są zawsze czytane przez get(), czyli ze stanu
@@ -521,7 +555,7 @@ service cloud.firestore {
           member.data.role == 'employee' &&
           member.data.permissionProfileId is string &&
           exists(actorProfilePath) &&
-          permissionMapIsSubset(
+          permissionValuesAreSubset(
             permissions,
             get(actorProfilePath).data.uprawnienia
           )
@@ -549,22 +583,44 @@ service cloud.firestore {
     }
 
     function canCreatePermissionProfile(restaurantId) {
-      return isRestaurantOwner(restaurantId) ||
+      let member = memberDocument(restaurantId);
+      return hasActiveMembership(restaurantId) && (
         (
+          member.data.role == 'owner' &&
+          permissionMapContainsOnlyKnownPermissions(
+            request.resource.data.uprawnienia
+          ) && permissionDependenciesAreValid(
+            request.resource.data.uprawnienia
+          )
+        ) || (
+          member.data.role == 'employee' &&
           canManageRoles(restaurantId) &&
+          permissionMapContainsOnlyKnownPermissions(
+            request.resource.data.uprawnienia
+          ) &&
+          permissionDependenciesAreValid(
+            request.resource.data.uprawnienia
+          ) &&
           actorPermissionScopeContains(
             restaurantId,
             request.resource.data.uprawnienia
           )
-        );
+        )
+      );
     }
 
     function canUpdatePermissionProfile(restaurantId, profileId) {
       let member = memberDocument(restaurantId);
       let actorProfilePath = /databases/$(database)/documents/users/$(restaurantId)/permissionProfiles/$(member.data.permissionProfileId);
-      return isRestaurantOwner(restaurantId) ||
+      return hasActiveMembership(restaurantId) && (
         (
-          hasActiveMembership(restaurantId) &&
+          member.data.role == 'owner' &&
+          permissionMapContainsOnlyKnownPermissions(
+            request.resource.data.uprawnienia
+          ) && permissionDependenciesAreValid(
+            request.resource.data.uprawnienia
+          )
+        ) || (
           member.data.role == 'employee' &&
           member.data.permissionProfileId is string &&
           member.data.permissionProfileId != profileId &&
@@ -573,12 +629,16 @@ service cloud.firestore {
             'can_manage_roles',
             false
           ) == true &&
+          permissionDependenciesAreValid(
+            request.resource.data.uprawnienia
+          ) &&
           permissionMapsAreSubsets(
             resource.data.uprawnienia,
             request.resource.data.uprawnienia,
             get(actorProfilePath).data.uprawnienia
           )
-        );
+        )
+      );
     }
 
     function canDeletePermissionProfile(restaurantId, profileId) {
@@ -605,35 +665,44 @@ service cloud.firestore {
       let currentProfilePath = /databases/$(database)/documents/users/$(restaurantId)/permissionProfiles/$(currentProfileId);
       let nextProfilePath = /databases/$(database)/documents/users/$(restaurantId)/permissionProfiles/$(nextProfileId);
       return hasActiveMembership(restaurantId) && (
-        member.data.role == 'owner' ||
-        (
-          member.data.role == 'employee' &&
-          member.data.permissionProfileId is string &&
-          get(actorProfilePath).data.uprawnienia.get(
-            'can_manage_employees',
-            false
-          ) == true &&
-          (
-            nextProfileId == currentProfileId ||
-            (
-              member.data.employeeId != employeeId &&
-              (
-                currentProfileId == null ||
-                permissionMapIsSubset(
-                  get(currentProfilePath).data.uprawnienia,
-                  get(actorProfilePath).data.uprawnienia
-                )
-              ) &&
-              (
-                nextProfileId == null ||
-                permissionMapIsSubset(
-                  get(nextProfilePath).data.uprawnienia,
-                  get(actorProfilePath).data.uprawnienia
-                )
-              )
+        member.data.role == 'owner'
+          ? true
+          : (
+              member.data.role == 'employee' &&
+              member.data.permissionProfileId is string &&
+              exists(actorProfilePath)
+                ? (
+                    get(actorProfilePath).data.uprawnienia.get(
+                      'can_manage_employees',
+                      false
+                    ) == true && (
+                      nextProfileId == currentProfileId
+                        ? true
+                        : (
+                            member.data.employeeId == employeeId
+                              ? false
+                              : (
+                                  (
+                                    currentProfileId == null
+                                      ? true
+                                      : permissionValuesAreSubset(
+                                          get(currentProfilePath).data.uprawnienia,
+                                          get(actorProfilePath).data.uprawnienia
+                                        )
+                                  ) && (
+                                    nextProfileId == null
+                                      ? true
+                                      : permissionValuesAreSubset(
+                                          get(nextProfilePath).data.uprawnienia,
+                                          get(actorProfilePath).data.uprawnienia
+                                        )
+                                  )
+                                )
+                          )
+                    )
+                  )
+                : false
             )
-          )
-        )
       );
     }
 
@@ -1045,30 +1114,42 @@ service cloud.firestore {
     }
 
     function employeeLegacyAccessFieldsAreUnchangedOrRemoved() {
-      return (
-          !request.resource.data.keys().hasAny(['pin']) ||
-          (
-            resource.data.keys().hasAny(['pin']) &&
-            request.resource.data.pin == resource.data.pin
-          )
-        ) && (
-          !request.resource.data.keys().hasAny(['pinHash']) ||
-          (
-            resource.data.keys().hasAny(['pinHash']) &&
-            request.resource.data.pinHash == resource.data.pinHash
-          )
-        ) && (
-          !request.resource.data.keys().hasAny(['pinSalt']) ||
-          (
-            resource.data.keys().hasAny(['pinSalt']) &&
-            request.resource.data.pinSalt == resource.data.pinSalt
-          )
-        ) && (
-          !request.resource.data.keys().hasAny(['localPin']) ||
-          (
-            resource.data.keys().hasAny(['localPin']) &&
-            request.resource.data.localPin == resource.data.localPin
-          )
+      let legacyFields = ['pin', 'pinHash', 'pinSalt', 'localPin'];
+      let legacyDiff = request.resource.data.diff(resource.data);
+      // Usunięcie historycznego pola jest dozwolone, ale jego dodanie lub
+      // zmiana pozostają zablokowane. Jedno porównanie MapDiff zastępuje
+      // cztery kosztowne, rozwijane osobno kontrole wartości.
+      return !legacyDiff.addedKeys().hasAny(legacyFields) &&
+        !legacyDiff.changedKeys().hasAny(legacyFields);
+    }
+
+    function membershipUpdateIsAllowed(restaurantId, memberId) {
+      let profileChanged = request.resource.data.permissionProfileId !=
+        resource.data.permissionProfileId;
+      return employeeAccessResetNotRunning(restaurantId) &&
+        membershipIdentityIsUnchanged() && (
+          profileChanged
+            ? (
+                resource.data.status == 'blocked'
+                  ? (
+                      request.resource.data.status == 'active' &&
+                      membershipPermissionProfileReconcilesBlockedEmployee(
+                        restaurantId,
+                        memberId
+                      )
+                    )
+                  : membershipPermissionProfileChangesWithEmployee(
+                      restaurantId,
+                      memberId
+                    )
+              )
+            : (
+                isRestaurantOwner(restaurantId) ||
+                (
+                  canManageEmployees(restaurantId) &&
+                  memberId != request.auth.uid
+                )
+              )
         );
     }
 
@@ -1096,6 +1177,136 @@ service cloud.firestore {
         member.data.status == 'active' &&
         member.data.permissionProfileId ==
           employee.data.get('permissionProfileId', null);
+    }
+
+    function invitationCreateActorAndTargetAreAllowed(invitation) {
+      // Każdy z trzech dokumentów atomowego zaproszenia najpierw przechodzi
+      // tę samą, krótką bramkę. Ternary zatrzymuje dalszą ocenę dla osoby bez
+      // uprawnień albo niezgodnego celu, zamiast wyczerpywać limit wyrażeń na
+      // walidacji wszystkich pól pozostałych dokumentów batcha.
+      return canManageEmployees(invitation.restaurantId)
+        ? (
+            invitation.createdByAuthUid == request.auth.uid && (
+              invitation.purpose == 'ACCOUNT_ACTIVATION'
+                ? invitation.targetAuthUid == null
+                : (
+                    invitation.purpose == 'DEVICE_ENROLLMENT'
+                      ? activeDeviceInvitationTargetMatches(
+                          invitation.restaurantId,
+                          invitation.employeeId,
+                          invitation.targetAuthUid
+                        )
+                      : false
+                  )
+            )
+          )
+        : false;
+    }
+
+    function identityInvitationCreatePayloadIsValid(invitationId, invitation) {
+      return invitation.keys().hasOnly([
+          'id',
+          'tokenHash',
+          'slotId',
+          'purpose',
+          'restaurantId',
+          'employeeId',
+          'permissionProfileId',
+          'permissionAssignmentVersion',
+          'emailNormalized',
+          'emailHash',
+          'targetAuthUid',
+          'status',
+          'createdByAuthUid',
+          'createdAt',
+          'expiresAt'
+        ]) &&
+        invitation.id == invitationId &&
+        invitation.tokenHash == invitationId &&
+        invitation.slotId ==
+          invitation.restaurantId + '__' + invitation.employeeId &&
+        invitation.restaurantId is string &&
+        invitation.employeeId is string &&
+        invitation.permissionProfileId == getAfter(
+          /databases/$(database)/documents/users/$(invitation.restaurantId)/employees/$(invitation.employeeId)
+        ).data.get('permissionProfileId', null) &&
+        invitation.permissionAssignmentVersion == 1 &&
+        (
+          invitation.permissionProfileId == null
+            ? true
+            : canAssignExistingPermissionProfile(
+                invitation.restaurantId,
+                invitation.permissionProfileId
+              )
+        ) &&
+        invitation.emailNormalized is string &&
+        invitation.emailHash is string &&
+        invitation.emailHash.size() == 64 &&
+        invitation.status == 'pending' &&
+        invitationWindowIsValid(invitation) &&
+        getAfter(/databases/$(database)/documents/activationInvitations/$(invitationId)).data.tokenHash == invitationId &&
+        getAfter(/databases/$(database)/documents/activationInvitations/$(invitationId)).data.emailHash == invitation.emailHash &&
+        getAfter(/databases/$(database)/documents/activationInvitations/$(invitationId)).data.purpose == invitation.purpose &&
+        getAfter(/databases/$(database)/documents/restaurants/$(invitation.restaurantId)/identityInvitationSlots/$(invitation.slotId)).data.tokenHash == invitationId;
+    }
+
+    function activationInvitationCreatePayloadIsValid(
+      invitationId,
+      publicInvitation,
+      identityInvitation
+    ) {
+      return publicInvitation.keys().hasOnly([
+          'id',
+          'tokenHash',
+          'purpose',
+          'restaurantNameSnapshot',
+          'maskedEmail',
+          'emailHash',
+          'status',
+          'createdAt',
+          'expiresAt'
+        ]) &&
+        publicInvitation.id == invitationId &&
+        publicInvitation.tokenHash == invitationId &&
+        publicInvitation.status == 'pending' &&
+        publicInvitation.emailHash is string &&
+        publicInvitation.emailHash.size() == 64 &&
+        publicInvitation.maskedEmail is string &&
+        publicInvitation.createdAt is timestamp &&
+        publicInvitation.expiresAt is timestamp &&
+        publicInvitation.createdAt == identityInvitation.createdAt &&
+        publicInvitation.expiresAt == identityInvitation.expiresAt;
+    }
+
+    function identityInvitationSlotCreateIsAllowed(
+      restaurantId,
+      slotId,
+      slot
+    ) {
+      let invitation = getAfter(
+        /databases/$(database)/documents/identityInvitations/$(slot.tokenHash)
+      ).data;
+      return invitationCreateActorAndTargetAreAllowed(invitation)
+        ? (
+            slot.keys().hasOnly([
+              'id',
+              'tokenHash',
+              'restaurantId',
+              'employeeId',
+              'purpose',
+              'createdAt',
+              'expiresAt'
+            ]) &&
+            slot.id == slotId &&
+            slot.restaurantId == restaurantId &&
+            slotId == restaurantId + '__' + slot.employeeId &&
+            invitation.slotId == slotId &&
+            invitation.employeeId == slot.employeeId &&
+            invitation.purpose == slot.purpose &&
+            invitation.createdAt == slot.createdAt &&
+            invitation.expiresAt == slot.expiresAt
+          )
+        : false;
     }
 
     function invitationWindowIsValid(invitation) {
@@ -1532,44 +1743,10 @@ service cloud.firestore {
         );
         // Gdy profil zmienia się razem z dokumentem pracownika, pełną kontrolę
         // zakresu A1 wykonuje reguła zapisu employees w tej samej atomowej
-        // operacji. Nie powtarzamy jej tutaj, bo każdy zapis batcha musi zostać
-        // dopuszczony osobno, a podwójna ocena przekraczała budżet reguł.
-        allow update: if resource == null ? false : (
-          employeeAccessResetNotRunning(restaurantId) &&
-            membershipIdentityIsUnchanged() &&
-            request.resource.data.permissionProfileId ==
-              resource.data.permissionProfileId &&
-            (
-              isRestaurantOwner(restaurantId) ||
-              (
-                canManageEmployees(restaurantId) &&
-                memberId != request.auth.uid
-              )
-            )
-        );
-        allow update: if resource == null ? false : (
-          employeeAccessResetNotRunning(restaurantId) &&
-            membershipIdentityIsUnchanged() &&
-            request.resource.data.permissionProfileId !=
-              resource.data.permissionProfileId &&
-            membershipPermissionProfileChangesWithEmployee(
-              restaurantId,
-              memberId
-            )
-        );
-        allow update: if resource == null ? false : (
-          resource.data.status == 'blocked' ? (
-            request.resource.data.status == 'active' &&
-              employeeAccessResetNotRunning(restaurantId) &&
-              membershipIdentityIsUnchanged() &&
-              request.resource.data.permissionProfileId !=
-                resource.data.permissionProfileId &&
-              membershipPermissionProfileReconcilesBlockedEmployee(
-                restaurantId,
-                memberId
-              )
-          ) : false
-        );
+        // operacji. Wspólna ścieżka zapobiega wielokrotnej ocenie tych samych
+        // warunków dla jednego zapisu członkostwa.
+        allow update: if resource != null &&
+          membershipUpdateIsAllowed(restaurantId, memberId);
         allow delete: if employeeAccessResetNotRunning(restaurantId) && (
           isRestaurantOwner(restaurantId) || (
           canManageEmployees(restaurantId) &&
@@ -1700,6 +1877,55 @@ service cloud.firestore {
         }
       }
 
+      // Rejestr Czasu pracy jest zapisywany wyłącznie przez zaufane callable.
+      // Pracownik może odczytać tylko własny stan i własne wpisy po pełnej
+      // kontroli aktywnego członkostwa, uprawnienia oraz bieżącej sesji urządzenia.
+      match /workTimeEmployees/{employeeId} {
+        allow get: if (
+          hasPermission(restaurantId, 'can_use_work_time') &&
+          memberDocument(restaurantId).data.role == 'employee' &&
+          memberDocument(restaurantId).data.employeeId == employeeId
+        ) || (
+          hasPermission(restaurantId, 'can_use_work_time') &&
+          hasPermission(restaurantId, 'can_manage_team_work_time')
+        );
+        allow list, create, update, delete: if false;
+
+        match /entries/{entryId} {
+          allow get, list: if (
+            hasPermission(restaurantId, 'can_use_work_time') &&
+            memberDocument(restaurantId).data.role == 'employee' &&
+            memberDocument(restaurantId).data.employeeId == employeeId
+          ) || (
+            hasPermission(restaurantId, 'can_use_work_time') &&
+            hasPermission(restaurantId, 'can_manage_team_work_time')
+          );
+          allow create, update, delete: if false;
+
+          match /corrections/{correctionId} {
+            allow get, list: if (
+              hasPermission(restaurantId, 'can_use_work_time') &&
+              memberDocument(restaurantId).data.role == 'employee' &&
+              memberDocument(restaurantId).data.employeeId == employeeId
+            ) || (
+              hasPermission(restaurantId, 'can_use_work_time') &&
+              hasPermission(restaurantId, 'can_manage_team_work_time')
+            );
+            allow create, update, delete: if false;
+          }
+        }
+
+        match /operations/{operationId} {
+          allow read, write: if false;
+        }
+      }
+
+      // Kody QR Czasu pracy są nieprzezroczystymi, krótkotrwałymi dowodami
+      // wystawianymi i sprawdzanymi wyłącznie przez zaufane Functions.
+      match /workTimeQrTokens/{tokenId} {
+        allow read, write: if false;
+      }
+
       match /invitations/{invitationId} {
         allow read, write: if false;
       }
@@ -1710,26 +1936,11 @@ service cloud.firestore {
             get(/databases/$(database)/documents/identityInvitations/$(resource.data.tokenHash)).data
           );
         allow list: if canManageEmployees(restaurantId);
-        allow create: if getAfter(
-            /databases/$(database)/documents/identityInvitations/$(request.resource.data.tokenHash)
-          ).data.createdByAuthUid == request.auth.uid &&
-          request.resource.data.keys().hasOnly([
-            'id',
-            'tokenHash',
-            'restaurantId',
-            'employeeId',
-            'purpose',
-            'createdAt',
-            'expiresAt'
-          ]) &&
-          request.resource.data.id == slotId &&
-          request.resource.data.restaurantId == restaurantId &&
-          slotId == restaurantId + '__' + request.resource.data.employeeId &&
-          getAfter(/databases/$(database)/documents/identityInvitations/$(request.resource.data.tokenHash)).data.slotId == slotId &&
-          getAfter(/databases/$(database)/documents/identityInvitations/$(request.resource.data.tokenHash)).data.employeeId == request.resource.data.employeeId &&
-          getAfter(/databases/$(database)/documents/identityInvitations/$(request.resource.data.tokenHash)).data.purpose == request.resource.data.purpose &&
-          getAfter(/databases/$(database)/documents/identityInvitations/$(request.resource.data.tokenHash)).data.createdAt == request.resource.data.createdAt &&
-          getAfter(/databases/$(database)/documents/identityInvitations/$(request.resource.data.tokenHash)).data.expiresAt == request.resource.data.expiresAt;
+        allow create: if identityInvitationSlotCreateIsAllowed(
+          restaurantId,
+          slotId,
+          request.resource.data
+        );
         allow update: if getAfter(
             /databases/$(database)/documents/identityInvitations/$(request.resource.data.tokenHash)
           ).data.createdByAuthUid == request.auth.uid &&
@@ -1773,71 +1984,14 @@ service cloud.firestore {
       allow get: if invitationMatchesAuthenticatedEmail(resource.data) ||
         canManageEmployees(resource.data.restaurantId);
       allow list: if canManageEmployees(resource.data.restaurantId);
-      allow create: if canManageEmployees(request.resource.data.restaurantId) &&
-        request.resource.data.keys().hasOnly([
-          'id',
-          'tokenHash',
-          'slotId',
-          'purpose',
-          'restaurantId',
-          'employeeId',
-          'permissionProfileId',
-          'permissionAssignmentVersion',
-          'emailNormalized',
-          'emailHash',
-          'targetAuthUid',
-          'status',
-          'createdByAuthUid',
-          'createdAt',
-          'expiresAt'
-        ]) &&
-        request.resource.data.id == invitationId &&
-        request.resource.data.tokenHash == invitationId &&
-        request.resource.data.slotId ==
-          request.resource.data.restaurantId + '__' +
-          request.resource.data.employeeId &&
-        request.resource.data.purpose in [
-          'ACCOUNT_ACTIVATION',
-          'DEVICE_ENROLLMENT'
-        ] &&
-        request.resource.data.restaurantId is string &&
-        request.resource.data.employeeId is string &&
-        request.resource.data.permissionProfileId == getAfter(
-          /databases/$(database)/documents/users/$(request.resource.data.restaurantId)/employees/$(request.resource.data.employeeId)
-        ).data.get('permissionProfileId', null) &&
-        request.resource.data.permissionAssignmentVersion == 1 &&
-        (
-          request.resource.data.permissionProfileId == null ||
-          canAssignExistingPermissionProfile(
-            request.resource.data.restaurantId,
-            request.resource.data.permissionProfileId
-          )
-        ) &&
-        request.resource.data.emailNormalized is string &&
-        request.resource.data.emailHash is string &&
-        request.resource.data.emailHash.size() == 64 &&
-        request.resource.data.status == 'pending' &&
-        request.resource.data.createdByAuthUid == request.auth.uid &&
-        invitationWindowIsValid(request.resource.data) &&
-        (
-          (
-            request.resource.data.purpose == 'ACCOUNT_ACTIVATION' &&
-            request.resource.data.targetAuthUid == null
-          ) ||
-          (
-            request.resource.data.purpose == 'DEVICE_ENROLLMENT' &&
-            request.resource.data.targetAuthUid is string &&
-            activeDeviceInvitationTargetMatches(
-              request.resource.data.restaurantId,
-              request.resource.data.employeeId,
-              request.resource.data.targetAuthUid
+      allow create: if invitationCreateActorAndTargetAreAllowed(
+          request.resource.data
+        )
+          ? identityInvitationCreatePayloadIsValid(
+              invitationId,
+              request.resource.data
             )
-          )
-        ) &&
-        getAfter(/databases/$(database)/documents/activationInvitations/$(invitationId)).data.tokenHash == invitationId &&
-        getAfter(/databases/$(database)/documents/activationInvitations/$(invitationId)).data.emailHash == request.resource.data.emailHash &&
-        getAfter(/databases/$(database)/documents/activationInvitations/$(invitationId)).data.purpose == request.resource.data.purpose &&
-        getAfter(/databases/$(database)/documents/restaurants/$(request.resource.data.restaurantId)/identityInvitationSlots/$(request.resource.data.slotId)).data.tokenHash == invitationId;
+          : false;
       allow update: if false;
       allow delete: if (
         (
@@ -1858,34 +2012,19 @@ service cloud.firestore {
     match /activationInvitations/{invitationId} {
       allow get: if true;
       allow list: if false;
-      allow create: if getAfter(
-          /databases/$(database)/documents/identityInvitations/$(invitationId)
-        ).data.createdByAuthUid == request.auth.uid &&
-        request.resource.data.keys().hasOnly([
-          'id',
-          'tokenHash',
-          'purpose',
-          'restaurantNameSnapshot',
-          'maskedEmail',
-          'emailHash',
-          'status',
-          'createdAt',
-          'expiresAt'
-        ]) &&
-        request.resource.data.id == invitationId &&
-        request.resource.data.tokenHash == invitationId &&
-        request.resource.data.status == 'pending' &&
-        request.resource.data.emailHash is string &&
-        request.resource.data.emailHash.size() == 64 &&
-        request.resource.data.maskedEmail is string &&
-        request.resource.data.createdAt is timestamp &&
-        request.resource.data.expiresAt is timestamp &&
-        request.resource.data.createdAt == getAfter(
-          /databases/$(database)/documents/identityInvitations/$(invitationId)
-        ).data.createdAt &&
-        request.resource.data.expiresAt == getAfter(
-          /databases/$(database)/documents/identityInvitations/$(invitationId)
-        ).data.expiresAt;
+      allow create: if invitationCreateActorAndTargetAreAllowed(
+          getAfter(
+            /databases/$(database)/documents/identityInvitations/$(invitationId)
+          ).data
+        )
+          ? activationInvitationCreatePayloadIsValid(
+              invitationId,
+              request.resource.data,
+              getAfter(
+                /databases/$(database)/documents/identityInvitations/$(invitationId)
+              ).data
+            )
+          : false;
       allow update: if false;
       allow delete: if (
         invitationMatchesAuthenticatedEmail(

@@ -346,6 +346,66 @@ test('A2: pełny pracownik i projekcja są zapisywane atomowo', async () => {
   await assertSucceeds(deleteBatch.commit())
 })
 
+test('właściciel i manager zapisują pracownika z maksymalnie 16 stanowiskami i grupami bez przekroczenia reguł', async () => {
+  await seedOwner()
+  await seedEmployeeAccess({
+    uid: 'limit-manager-auth',
+    employeeId: 'limit-manager-employee',
+    profileId: 'limit-manager-profile',
+    permissions: { can_manage_employees: true }
+  })
+  const positionIds = Array.from({ length: 16 }, (_, index) => `position-${index + 1}`)
+  const competencyStars = Array.from({ length: 16 }, () => 3)
+  const employeeGroupIds = Array.from({ length: 16 }, (_, index) => `group-${index + 1}`)
+
+  const createWithProjection = async ({ db, employeeId, groupIds = employeeGroupIds }) => {
+    const updatedAt = now()
+    const batch = writeBatch(db)
+    batch.set(doc(db, `users/restaurant-a/employees/${employeeId}`), {
+      id: employeeId,
+      imie: 'Limit',
+      nazwisko: employeeId,
+      aktywny: true,
+      archived: false,
+      deletionPending: false,
+      permissionProfileId: null,
+      schedulePositionIds: positionIds,
+      scheduleCompetencyStars: competencyStars,
+      employeeGroupIds: groupIds,
+      employmentProfileId: null,
+      employmentPercentage: null,
+      updatedAt
+    })
+    batch.set(doc(db, `users/restaurant-a/scheduleEmployees/${employeeId}`), {
+      id: employeeId,
+      employeeId,
+      imie: 'Limit',
+      nazwisko: employeeId,
+      aktywny: true,
+      archived: false,
+      deletionPending: false,
+      positionIds,
+      competencyStars,
+      employeeGroupIds: groupIds,
+      employmentProfileId: null,
+      employmentPercentage: null,
+      schemaVersion: 1,
+      updatedAt
+    })
+    return batch.commit()
+  }
+
+  const ownerDb = context({ uid: 'owner-auth', email: 'owner@example.com' }).firestore()
+  const managerDb = context({ uid: 'limit-manager-auth', email: 'manager@example.com' }).firestore()
+  await assertSucceeds(createWithProjection({ db: ownerDb, employeeId: 'limit-owner-target' }))
+  await assertSucceeds(createWithProjection({ db: managerDb, employeeId: 'limit-manager-target' }))
+  await assertFails(createWithProjection({
+    db: managerDb,
+    employeeId: 'limit-too-many-target',
+    groupIds: [...employeeGroupIds, 'group-17']
+  }))
+})
+
 const memberData = ({
   uid,
   restaurantId,
@@ -3676,6 +3736,190 @@ test('manager zespołu przypisuje profile równe lub węższe i edytuje dane sil
     'users/restaurant-a/employees/strong-target'
   ), {
     nazwisko: 'Osoba po zmianie'
+  }))
+})
+
+test('dostęp podstawowy Czasu pracy podlega ochronie zakresu profilu', async () => {
+  await seedOwner()
+  await seedEmployeeAccess({
+    uid: 'roles-auth',
+    employeeId: 'roles-employee',
+    profileId: 'roles-profile',
+    permissions: {
+      can_manage_roles: true,
+      can_use_work_time: true
+    }
+  })
+
+  const ownerDb = context({
+    uid: 'owner-auth',
+    email: 'owner@example.com'
+  }).firestore()
+  await assertSucceeds(setDoc(doc(
+    ownerDb,
+    'users/restaurant-a/permissionProfiles/owner-work-time'
+  ), {
+    nazwa: 'Czas pracy właściciela',
+    uprawnienia: { can_use_work_time: true }
+  }))
+  await assertSucceeds(setDoc(doc(
+    ownerDb,
+    'users/restaurant-a/permissionProfiles/owner-team-work-time'
+  ), {
+    nazwa: 'Obecność zespołu',
+    uprawnienia: {
+      can_use_work_time: true,
+      can_manage_team_work_time: true
+    }
+  }))
+  await assertFails(setDoc(doc(
+    ownerDb,
+    'users/restaurant-a/permissionProfiles/invalid-team-work-time'
+  ), {
+    nazwa: 'Niespójna obecność zespołu',
+    uprawnienia: { can_manage_team_work_time: true }
+  }))
+  await assertFails(setDoc(doc(
+    ownerDb,
+    'users/restaurant-a/permissionProfiles/invalid-correction-work-time'
+  ), {
+    nazwa: 'Niespójne korekty czasu pracy',
+    uprawnienia: {
+      can_use_work_time: true,
+      can_correct_work_time: true
+    }
+  }))
+  await assertSucceeds(setDoc(doc(
+    ownerDb,
+    'users/restaurant-a/permissionProfiles/owner-correction-work-time'
+  ), {
+    nazwa: 'Korekty czasu pracy',
+    uprawnienia: {
+      can_use_work_time: true,
+      can_manage_team_work_time: true,
+      can_correct_work_time: true
+    }
+  }))
+  await assertSucceeds(setDoc(doc(
+    ownerDb,
+    'users/restaurant-a/permissionProfiles/owner-work-time-qr'
+  ), {
+    nazwa: 'Kod QR Czasu pracy',
+    uprawnienia: {
+      can_use_work_time: true,
+      can_display_work_time_qr: true,
+      can_register_work_time_without_qr: true
+    }
+  }))
+  await assertFails(setDoc(doc(
+    ownerDb,
+    'users/restaurant-a/permissionProfiles/invalid-work-time-qr'
+  ), {
+    nazwa: 'Niespójny kod QR Czasu pracy',
+    uprawnienia: { can_display_work_time_qr: true }
+  }))
+
+  const rolesDb = context({
+    uid: 'roles-auth',
+    email: 'roles@example.com'
+  }).firestore()
+  await assertSucceeds(setDoc(doc(
+    rolesDb,
+    'users/restaurant-a/permissionProfiles/allowed-work-time'
+  ), {
+    nazwa: 'Czas pracy',
+    uprawnienia: { can_use_work_time: true }
+  }))
+  await assertFails(setDoc(doc(
+    rolesDb,
+    'users/restaurant-a/permissionProfiles/forbidden-team-work-time'
+  ), {
+    nazwa: 'Obecność zespołu poza zakresem',
+    uprawnienia: {
+      can_use_work_time: true,
+      can_manage_team_work_time: true
+    }
+  }))
+
+  await testEnv.withSecurityRulesDisabled(async adminContext => {
+    await updateDoc(doc(
+      adminContext.firestore(),
+      'users/restaurant-a/permissionProfiles/roles-profile'
+    ), {
+      uprawnienia: {
+        can_manage_roles: true,
+        can_use_work_time: true,
+        can_manage_team_work_time: true,
+        can_correct_work_time: true,
+        can_display_work_time_qr: true,
+        can_register_work_time_without_qr: true
+      }
+    })
+  })
+  await assertSucceeds(setDoc(doc(
+    rolesDb,
+    'users/restaurant-a/permissionProfiles/allowed-team-work-time'
+  ), {
+    nazwa: 'Dozwolona obecność zespołu',
+    uprawnienia: {
+      can_use_work_time: true,
+      can_manage_team_work_time: true
+    }
+  }))
+  await assertSucceeds(setDoc(doc(
+    rolesDb,
+    'users/restaurant-a/permissionProfiles/allowed-correction-work-time'
+  ), {
+    nazwa: 'Dozwolone korekty czasu pracy',
+    uprawnienia: {
+      can_use_work_time: true,
+      can_manage_team_work_time: true,
+      can_correct_work_time: true
+    }
+  }))
+  await assertSucceeds(setDoc(doc(
+    rolesDb,
+    'users/restaurant-a/permissionProfiles/allowed-work-time-qr'
+  ), {
+    nazwa: 'Dozwolony kod QR Czasu pracy',
+    uprawnienia: {
+      can_use_work_time: true,
+      can_display_work_time_qr: true,
+      can_register_work_time_without_qr: true
+    }
+  }))
+
+  await testEnv.withSecurityRulesDisabled(async adminContext => {
+    await updateDoc(doc(
+      adminContext.firestore(),
+      'users/restaurant-a/permissionProfiles/roles-profile'
+    ), {
+      uprawnienia: { can_manage_roles: true }
+    })
+  })
+
+  await assertFails(setDoc(doc(
+    rolesDb,
+    'users/restaurant-a/permissionProfiles/forbidden-work-time'
+  ), {
+    nazwa: 'Niedozwolony Czas pracy',
+    uprawnienia: { can_use_work_time: true }
+  }))
+  await assertFails(setDoc(doc(
+    rolesDb,
+    'users/restaurant-a/permissionProfiles/forbidden-work-time-qr'
+  ), {
+    nazwa: 'Niedozwolony kod QR Czasu pracy',
+    uprawnienia: {
+      can_display_work_time_qr: true,
+      can_register_work_time_without_qr: true
+    }
+  }))
+  await assertFails(updateDoc(doc(
+    rolesDb,
+    'users/restaurant-a/permissionProfiles/allowed-work-time'
+  ), {
+    nazwa: 'Próba zmiany po odebraniu uprawnienia'
   }))
 })
 

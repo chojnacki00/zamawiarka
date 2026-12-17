@@ -85,6 +85,28 @@ test('komponent udostępnia listbox, fokus, Escape i zamykanie poza listą', asy
   assert.match(source, /document\.addEventListener\('pointerdown'/)
   assert.match(source, /<Teleport to="body">/)
   assert.match(source, /overflow-y:\s*auto/)
+  assert.match(source, /panelZIndex:\s*\{/)
+  assert.match(source, /zIndex:\s*String\(props\.panelZIndex\)/)
+  assert.doesNotMatch(source, /\.app-select-dropdown-list\s*\{[^}]*z-index:/s)
+  assert.match(source, /@click="selectOption\(option\)"/)
+  assert.match(source, /emit\('update:modelValue', option\.value\)/)
+})
+
+test('dropdown zmiany profilu jest nad lokalnym modalem i prowadzi do potwierdzenia', async () => {
+  const source = await readSource('src/views/UstawieniaProfiliView.vue')
+
+  const overlayLayer = Number(source.match(
+    /\.app-dialog-overlay\s*\{[^}]*z-index:\s*(\d+)/s
+  )?.[1])
+  const dropdownLayer = Number(source.match(/:panel-z-index="(\d+)"/)?.[1])
+
+  assert.ok(Number.isFinite(overlayLayer))
+  assert.ok(Number.isFinite(dropdownLayer))
+  assert.ok(dropdownLayer > overlayLayer)
+  assert.match(source, /<AppSelectDropdown[\s\S]*?:panel-z-index="5950"/)
+  assert.match(source, />Zmień<\/button>/)
+  assert.match(source, /:message="assignmentConfirmationMessage"/)
+  assert.match(source, /confirm-label="Zmień profil"/)
 })
 
 test('kalendarze używają wspólnej wyszukiwarki pracowników, a zapotrzebowanie startuje zwinięte', async () => {

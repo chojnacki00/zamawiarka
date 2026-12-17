@@ -147,11 +147,20 @@ const EXACT_ROUTE_REQUIREMENTS = Object.freeze({
   '/grafik/ustawienia': ['can_manage_schedule'],
   '/grafik/ustawienia/reguly': ['can_manage_schedule'],
   '/grafik/szablony': ['can_manage_schedule'],
-  '/grafik/szablony/nowy': ['can_manage_schedule']
+  '/grafik/szablony/nowy': ['can_manage_schedule'],
+  '/czas-pracy': ['can_use_work_time'],
+  '/czas-pracy/rejestracja': ['can_use_work_time'],
+  '/czas-pracy/historia': ['can_use_work_time'],
+  '/czas-pracy/kod-qr': ['can_display_work_time_qr'],
+  '/czas-pracy/aktualnie-w-pracy': [
+    'can_manage_team_work_time',
+    'can_correct_work_time'
+  ]
 })
 
 const OWNER_ONLY_ROUTES = new Set([
-  '/ustawienia/wlasne'
+  '/ustawienia/wlasne',
+  '/czas-pracy/ustawienia'
 ])
 
 export const getRoutePermissionRequirement = path => {

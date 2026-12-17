@@ -10,7 +10,12 @@ const modes = {
   },
   rulesSecurityLimits: {
     only: 'firestore',
-    command: 'node --test --test-concurrency=1 --test-name-pattern="pierwsza aktywacja|akceptacja odrzuca|zaproszenie jest jednorazowe|wygasłe i anulowane|manager zespołu nie eskaluje|manager zespołu przypisuje profile|właściciel i manager ról|manager profili nie edytuje|zmiana cudzego przypisania|batch i transakcja" tests/firestoreRules.emulator.test.js',
+    command: 'node --test --test-concurrency=1 --test-name-pattern="pierwsza aktywacja|akceptacja odrzuca|zaproszenie jest jednorazowe|wygasłe i anulowane|manager zespołu tworzy zaproszenie urządzenia|zwykły pracownik nie tworzy zaproszenia urządzenia|zaproszenie urządzenia odrzuca|manager z can_manage_employees blokuje|manager zespołu nie eskaluje|manager zespołu przypisuje profile|maksymalnie 16 stanowiskami|właściciel i manager ról|manager profili nie edytuje|zmiana cudzego przypisania|dostęp podstawowy Czasu pracy|batch i transakcja" tests/firestoreRules.emulator.test.js',
+    failOnExpressionLimit: true
+  },
+  workTimePermissions: {
+    only: 'firestore',
+    command: 'node --test --test-concurrency=1 --test-name-pattern="dostęp podstawowy Czasu pracy" tests/firestoreRules.emulator.test.js',
     failOnExpressionLimit: true
   },
   pinBoundary: {
@@ -33,9 +38,17 @@ const modes = {
     only: 'auth,firestore,functions',
     command: 'node --test --test-concurrency=1 tests/scheduleAvailabilityBackend.emulator.test.js'
   },
+  workTime: {
+    only: 'auth,firestore,functions',
+    command: 'node --test --test-concurrency=1 tests/workTimeBackend.emulator.test.js'
+  },
   backup: {
     only: 'auth,firestore,functions',
     command: 'node --test --test-concurrency=1 tests/backupBackend.emulator.test.js'
+  },
+  backupWorkTime: {
+    only: 'auth,firestore,functions',
+    command: 'node --test --test-concurrency=1 --test-name-pattern="restore nie obejmuje ani nie usuwa rejestru Czasu pracy" tests/backupBackend.emulator.test.js'
   },
   platform: {
     only: 'auth,firestore,functions',
@@ -43,7 +56,7 @@ const modes = {
   },
   all: {
     only: 'auth,firestore,functions',
-    command: 'node --test --test-concurrency=1 tests/firestoreRules.emulator.test.js tests/notificationRules.emulator.test.js tests/employeeAuthEmulator.test.js tests/scheduleAvailabilityBackend.emulator.test.js tests/backupBackend.emulator.test.js tests/platformAdministrationBackend.emulator.test.js'
+    command: 'node --test --test-concurrency=1 tests/firestoreRules.emulator.test.js tests/notificationRules.emulator.test.js tests/employeeAuthEmulator.test.js tests/scheduleAvailabilityBackend.emulator.test.js tests/workTimeBackend.emulator.test.js tests/backupBackend.emulator.test.js tests/platformAdministrationBackend.emulator.test.js'
   }
 }
 

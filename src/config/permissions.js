@@ -31,6 +31,32 @@ export const PERMISSIONS_DICTIONARY = [
  },
 
   {
+    module: 'Czas pracy',
+    permissions: [
+      {
+        key: 'can_use_work_time',
+        label: 'Dostęp do Czasu pracy'
+      },
+      {
+        key: 'can_manage_team_work_time',
+        label: 'Zarządzanie obecnością zespołu'
+      },
+      {
+        key: 'can_correct_work_time',
+        label: 'Korygowanie czasu pracy'
+      },
+      {
+        key: 'can_display_work_time_qr',
+        label: 'Wyświetlanie kodu QR'
+      },
+      {
+        key: 'can_register_work_time_without_qr',
+        label: 'Rejestracja obecności PIN-em bez QR'
+      }
+    ]
+  },
+
+  {
     module: 'Zarządzanie Aplikacją',
     permissions: [
       {

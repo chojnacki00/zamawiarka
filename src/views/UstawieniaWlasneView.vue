@@ -12,7 +12,7 @@
       </h2>
     </div>
 
-    <main class="owner-settings">
+    <main class="owner-settings scroll-area">
       <section v-if="section === 'list'" aria-labelledby="owner-settings-title">
         <h1 id="owner-settings-title">Ustawienia własne</h1>
         <p>Ustawienia dotyczą wyłącznie Twojego konta i tej instalacji aplikacji.</p>
