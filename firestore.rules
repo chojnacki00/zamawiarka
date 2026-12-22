@@ -3,7 +3,17 @@ rules_version = '2';
 service cloud.firestore {
   match /databases/{database}/documents {
     function isSignedIn() {
-      return request.auth != null;
+      // Tożsamość terminala QR działa wyłącznie przez dedykowane callable.
+      // Nie może odziedziczyć żadnej reguły przeznaczonej dla kont człowieka.
+      return request.auth != null &&
+        request.auth.token.get('workTimeTerminal', false) != true;
+    }
+
+    // Aktywacje terminali są obsługiwane wyłącznie przez zaufane callable.
+    // Kod aktywacyjny ani tożsamość terminala nie dają bezpośredniego dostępu
+    // do Firestore.
+    match /workTimeTerminalActivations/{activationId} {
+      allow read, write: if false;
     }
 
     function hasVerifiedEmail() {
@@ -105,10 +115,27 @@ service cloud.firestore {
         );
     }
 
-    function hasActiveMembership(restaurantId) {
+    function hasActiveMembershipForMember(restaurantId, member) {
       return hasVerifiedEmail() &&
         restaurantIsActive(restaurantId) &&
-        activeMembershipMatches(restaurantId);
+        member.data.authUid == request.auth.uid &&
+        member.data.restaurantId == restaurantId &&
+        member.data.status == 'active' &&
+        (
+          member.data.role == 'owner' ||
+          (
+            member.data.role == 'employee' &&
+            member.data.employeeId is string &&
+            activeEmployeeMembershipMatches(restaurantId, member)
+          )
+        );
+    }
+
+    function hasActiveMembership(restaurantId) {
+      return hasActiveMembershipForMember(
+        restaurantId,
+        memberDocument(restaurantId)
+      );
     }
 
     function validNotificationPreferences(preferences) {
@@ -465,6 +492,7 @@ service cloud.firestore {
         'can_correct_work_time',
         'can_display_work_time_qr',
         'can_register_work_time_without_qr',
+        'can_manage_work_time_qr_terminals',
         'can_manage_roles',
         'can_manage_employees'
       ]);
@@ -475,11 +503,29 @@ service cloud.firestore {
       // Pozostałe wartości nie rozszerzają zakresu wykonawcy i są traktowane
       // jak brak prawa, co ogranicza koszt oceny wielodokumentowych batchy.
       return (
-          permissions.get('can_edit_products', false) != true ||
-          actorPermissions.get('can_edit_products', false) == true
+          permissions.get('can_use_work_time', false) != true ||
+          actorPermissions.get('can_use_work_time', false) == true
         ) && (
           permissions.get('can_manage_roles', false) != true ||
           actorPermissions.get('can_manage_roles', false) == true
+        ) && (
+          permissions.get('can_manage_work_time_qr_terminals', false) != true ||
+          actorPermissions.get('can_manage_work_time_qr_terminals', false) == true
+        ) && (
+          permissions.get('can_manage_team_work_time', false) != true ||
+          actorPermissions.get('can_manage_team_work_time', false) == true
+        ) && (
+          permissions.get('can_correct_work_time', false) != true ||
+          actorPermissions.get('can_correct_work_time', false) == true
+        ) && (
+          permissions.get('can_display_work_time_qr', false) != true ||
+          actorPermissions.get('can_display_work_time_qr', false) == true
+        ) && (
+          permissions.get('can_register_work_time_without_qr', false) != true ||
+          actorPermissions.get('can_register_work_time_without_qr', false) == true
+        ) && (
+          permissions.get('can_edit_products', false) != true ||
+          actorPermissions.get('can_edit_products', false) == true
         ) && (
           permissions.get('can_manage_employees', false) != true ||
           actorPermissions.get('can_manage_employees', false) == true
@@ -501,9 +547,40 @@ service cloud.firestore {
         ) && (
           permissions.get('can_view_zamawiarka', false) != true ||
           actorPermissions.get('can_view_zamawiarka', false) == true
+        );
+    }
+
+    function permissionDependenciesAreValid(permissions) {
+      return (
+          permissions.get('can_use_work_time', false) == true ||
+          (
+            permissions.get('can_manage_team_work_time', false) != true &&
+            permissions.get('can_correct_work_time', false) != true &&
+            permissions.get('can_display_work_time_qr', false) != true &&
+            permissions.get('can_register_work_time_without_qr', false) != true &&
+            permissions.get('can_manage_work_time_qr_terminals', false) != true
+          )
         ) && (
+          permissions.get('can_correct_work_time', false) != true ||
+          permissions.get('can_manage_team_work_time', false) == true
+        );
+    }
+
+    // Wywolywane dopiero po osobnym, zaufanym sprawdzeniu can_manage_roles.
+    // To prawo nie musi byc ponownie porownywane w tym samym zapisie.
+    function permissionValuesAreSubsetForRoleManager(
+      permissions,
+      actorPermissions
+    ) {
+      return (
           permissions.get('can_use_work_time', false) != true ||
           actorPermissions.get('can_use_work_time', false) == true
+        ) && (
+          permissions.get('can_edit_products', false) != true ||
+          actorPermissions.get('can_edit_products', false) == true
+        ) && (
+          permissions.get('can_manage_work_time_qr_terminals', false) != true ||
+          actorPermissions.get('can_manage_work_time_qr_terminals', false) == true
         ) && (
           permissions.get('can_manage_team_work_time', false) != true ||
           actorPermissions.get('can_manage_team_work_time', false) == true
@@ -516,21 +593,27 @@ service cloud.firestore {
         ) && (
           permissions.get('can_register_work_time_without_qr', false) != true ||
           actorPermissions.get('can_register_work_time_without_qr', false) == true
-        );
-    }
-
-    function permissionDependenciesAreValid(permissions) {
-      return (
-          permissions.get('can_use_work_time', false) == true ||
-          (
-            permissions.get('can_manage_team_work_time', false) != true &&
-            permissions.get('can_correct_work_time', false) != true &&
-            permissions.get('can_display_work_time_qr', false) != true &&
-            permissions.get('can_register_work_time_without_qr', false) != true
-          )
         ) && (
-          permissions.get('can_correct_work_time', false) != true ||
-          permissions.get('can_manage_team_work_time', false) == true
+          permissions.get('can_manage_employees', false) != true ||
+          actorPermissions.get('can_manage_employees', false) == true
+        ) && (
+          permissions.get('can_edit_menu', false) != true ||
+          actorPermissions.get('can_edit_menu', false) == true
+        ) && (
+          permissions.get('can_view_foodcost', false) != true ||
+          actorPermissions.get('can_view_foodcost', false) == true
+        ) && (
+          permissions.get('can_manage_schedule', false) != true ||
+          actorPermissions.get('can_manage_schedule', false) == true
+        ) && (
+          permissions.get('can_view_schedule', false) != true ||
+          actorPermissions.get('can_view_schedule', false) == true
+        ) && (
+          permissions.get('can_create_orders', false) != true ||
+          actorPermissions.get('can_create_orders', false) == true
+        ) && (
+          permissions.get('can_view_zamawiarka', false) != true ||
+          actorPermissions.get('can_view_zamawiarka', false) == true
         );
     }
 
@@ -540,8 +623,23 @@ service cloud.firestore {
       actorPermissions
     ) {
       return permissionMapContainsOnlyKnownPermissions(nextPermissions) &&
-        permissionValuesAreSubset(currentPermissions, actorPermissions) &&
-        permissionValuesAreSubset(nextPermissions, actorPermissions);
+        (
+          nextPermissions == currentPermissions
+            ? permissionValuesAreSubsetForRoleManager(
+                currentPermissions,
+                actorPermissions
+              )
+            : (
+                permissionValuesAreSubsetForRoleManager(
+                  currentPermissions,
+                  actorPermissions
+                ) &&
+                permissionValuesAreSubsetForRoleManager(
+                  nextPermissions,
+                  actorPermissions
+                )
+              )
+        );
     }
 
     // Uprawnienia wykonawcy są zawsze czytane przez get(), czyli ze stanu
@@ -584,9 +682,11 @@ service cloud.firestore {
 
     function canCreatePermissionProfile(restaurantId) {
       let member = memberDocument(restaurantId);
-      return hasActiveMembership(restaurantId) && (
-        (
+      let actorProfilePath = /databases/$(database)/documents/users/$(restaurantId)/permissionProfiles/$(member.data.permissionProfileId);
+      let actorPermissions = get(actorProfilePath).data.uprawnienia;
+      return (
           member.data.role == 'owner' &&
+          hasActiveMembershipForMember(restaurantId, member) &&
           permissionMapContainsOnlyKnownPermissions(
             request.resource.data.uprawnienia
           ) && permissionDependenciesAreValid(
@@ -594,27 +694,33 @@ service cloud.firestore {
           )
         ) || (
           member.data.role == 'employee' &&
-          canManageRoles(restaurantId) &&
+          member.data.permissionProfileId is string &&
+          exists(actorProfilePath) &&
+          actorPermissions.get(
+            'can_manage_roles',
+            false
+          ) == true &&
+          hasActiveMembershipForMember(restaurantId, member) &&
           permissionMapContainsOnlyKnownPermissions(
             request.resource.data.uprawnienia
           ) &&
           permissionDependenciesAreValid(
             request.resource.data.uprawnienia
           ) &&
-          actorPermissionScopeContains(
-            restaurantId,
-            request.resource.data.uprawnienia
+          permissionValuesAreSubsetForRoleManager(
+            request.resource.data.uprawnienia,
+            actorPermissions
           )
-        )
-      );
+        );
     }
 
     function canUpdatePermissionProfile(restaurantId, profileId) {
       let member = memberDocument(restaurantId);
       let actorProfilePath = /databases/$(database)/documents/users/$(restaurantId)/permissionProfiles/$(member.data.permissionProfileId);
-      return hasActiveMembership(restaurantId) && (
-        (
+      let actorPermissions = get(actorProfilePath).data.uprawnienia;
+      return (
           member.data.role == 'owner' &&
+          hasActiveMembershipForMember(restaurantId, member) &&
           permissionMapContainsOnlyKnownPermissions(
             request.resource.data.uprawnienia
           ) && permissionDependenciesAreValid(
@@ -625,28 +731,32 @@ service cloud.firestore {
           member.data.permissionProfileId is string &&
           member.data.permissionProfileId != profileId &&
           exists(actorProfilePath) &&
-          get(actorProfilePath).data.uprawnienia.get(
+          actorPermissions.get(
             'can_manage_roles',
             false
           ) == true &&
+          hasActiveMembershipForMember(restaurantId, member) &&
           permissionDependenciesAreValid(
             request.resource.data.uprawnienia
           ) &&
           permissionMapsAreSubsets(
             resource.data.uprawnienia,
             request.resource.data.uprawnienia,
-            get(actorProfilePath).data.uprawnienia
+            actorPermissions
           )
-        )
-      );
+        );
     }
 
     function canDeletePermissionProfile(restaurantId, profileId) {
       let member = memberDocument(restaurantId);
-      return isRestaurantOwner(restaurantId) ||
+      return (
+          member.data.role == 'owner' &&
+          hasActiveMembershipForMember(restaurantId, member)
+        ) ||
         (
-          canManageRoles(restaurantId) &&
+          member.data.role == 'employee' &&
           member.data.permissionProfileId != profileId &&
+          canManageRoles(restaurantId) &&
           actorPermissionScopeContains(
             restaurantId,
             resource.data.uprawnienia
@@ -1923,6 +2033,10 @@ service cloud.firestore {
       // Kody QR Czasu pracy są nieprzezroczystymi, krótkotrwałymi dowodami
       // wystawianymi i sprawdzanymi wyłącznie przez zaufane Functions.
       match /workTimeQrTokens/{tokenId} {
+        allow read, write: if false;
+      }
+
+      match /workTimeQrTerminals/{terminalId} {
         allow read, write: if false;
       }
 

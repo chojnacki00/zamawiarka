@@ -13,6 +13,7 @@ export const OWNER_ACTIVATION_ROUTE_NAME = 'AktywacjaWlasciciela'
 export const EMAIL_ACTION_PATH = '/akcja-konta'
 export const EMAIL_ACTION_ROUTE_NAME = 'AkcjaKonta'
 export const EMAIL_VERIFICATION_ALIAS_PATH = '/potwierdz-email'
+export const WORK_TIME_TERMINAL_PATH = '/terminal-qr'
 
 export const resolveAccountActionPath = ({
   isPinLocked = false
@@ -105,7 +106,9 @@ export const isPublicEmailVerificationRoute = isPublicEmailActionRoute
 
 export const isPublicAuthFlowRoute = route => (
   isPublicActivationRoute(route) ||
-  isPublicEmailActionRoute(route)
+  isPublicEmailActionRoute(route) ||
+  route?.name === 'TerminalQr' ||
+  normalizeRoutePath(route?.path) === WORK_TIME_TERMINAL_PATH
 )
 
 export const shouldDeferAccountBootstrapForActivation = ({

@@ -52,6 +52,10 @@ export const PERMISSIONS_DICTIONARY = [
       {
         key: 'can_register_work_time_without_qr',
         label: 'Rejestracja obecności PIN-em bez QR'
+      },
+      {
+        key: 'can_manage_work_time_qr_terminals',
+        label: 'Zarządzanie terminalami QR'
       }
     ]
   },

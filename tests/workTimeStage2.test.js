@@ -49,7 +49,7 @@ test('interfejs wymaga potwierdzenia i oferuje audytowane korekty', async () => 
   assert.match(registration, /AppConfirmationDialog/)
   assert.match(registration, /Rozpocznij pracę/)
   assert.match(registration, /Zakończ pracę/)
-  assert.match(history, /Korekta czasu pracy/)
+  assert.match(history, /WorkTimeEntryEditor/)
   assert.match(history, /Pokaż szczegóły wpisu/)
   assert.match(history, /Potwierdź zapis/)
   assert.match(history, /aria-label="Anuluj wpis"/)

@@ -21,9 +21,40 @@ const readFunctionEndpoints = projectId => {
       runtime: 'nodejs22',
       entryPoint: 'getRestaurantBackupOperation'
     })
+    const terminalAuthFunctions = [
+      'approveWorkTimeQrTerminalActivation',
+      'getWorkTimeQrTerminalActivationStatus',
+      'revokeWorkTimeQrTerminal',
+      'deleteWorkTimeQrTerminal'
+    ].map(id => ({ id, endpoint: functions[id].__endpoint }))
     process.stdout.write(JSON.stringify({
       operation,
       activeOperation: functions.getActiveRestaurantBackupOperation.__endpoint,
+      terminalAuthFunctions: terminalAuthFunctions.map(({ id, endpoint }) => ({
+        id,
+        serviceAccountEmail: endpoint.serviceAccountEmail,
+        deployedServiceAccount: functionFromEndpoint({
+          ...endpoint,
+          serviceAccount: endpoint.serviceAccountEmail,
+          platform: 'gcfv2',
+          id,
+          project: ${JSON.stringify(projectId)},
+          region: 'europe-west1',
+          runtime: 'nodejs22',
+          entryPoint: id
+        }).serviceConfig.serviceAccountEmail
+      })),
+      standardTerminalFunctions: [
+        'listWorkTimeQrTerminals',
+        'createWorkTimeQrTerminalActivation',
+        'claimWorkTimeQrTerminalActivation',
+        'renameWorkTimeQrTerminal',
+        'getWorkTimeQrTerminalContext',
+        'createWorkTimeTerminalQrCode'
+      ].map(id => ({
+        id,
+        serviceAccountEmail: functions[id].__endpoint.serviceAccountEmail
+      })),
       firestoreTriggers: [
         functions.deliverNotificationEvent,
         functions.cleanupNotificationsAfterDeviceRemoval,
@@ -46,7 +77,7 @@ const readFunctionEndpoints = projectId => {
   }))
 }
 
-test('tylko pilotażowy odczyt operacji kopii deklaruje dedykowane konto runtime', () => {
+test('pilotażowy odczyt operacji kopii zachowuje dedykowane konto runtime', () => {
   const endpoints = readFunctionEndpoints('gasteomanager---test')
 
   assert.equal(
@@ -62,6 +93,31 @@ test('tylko pilotażowy odczyt operacji kopii deklaruje dedykowane konto runtime
 
   assert.equal(endpoints.activeOperation.serviceAccountEmail, null)
   assert.deepEqual(endpoints.activeOperation.callableTrigger, {})
+})
+
+test('tylko operacje Admin Auth terminali deklarują dedykowany runtime', () => {
+  const projectId = 'project-479adea6-3e19-4075-af7'
+  const endpoints = readFunctionEndpoints(projectId)
+
+  assert.deepEqual(
+    endpoints.terminalAuthFunctions.map(value => value.id),
+    [
+      'approveWorkTimeQrTerminalActivation',
+      'getWorkTimeQrTerminalActivationStatus',
+      'revokeWorkTimeQrTerminal',
+      'deleteWorkTimeQrTerminal'
+    ]
+  )
+  endpoints.terminalAuthFunctions.forEach(value => {
+    assert.equal(value.serviceAccountEmail, 'gm-terminal-auth-runtime@')
+    assert.equal(
+      value.deployedServiceAccount,
+      `gm-terminal-auth-runtime@${projectId}.iam.gserviceaccount.com`
+    )
+  })
+  endpoints.standardTerminalFunctions.forEach(value => {
+    assert.equal(value.serviceAccountEmail, null, value.id)
+  })
 })
 
 test('konto runtime pilota jest rozwijane w obrębie projektu rozwojowego', () => {

@@ -46,13 +46,15 @@ test('kod QR ma ścisły format i wskazuje restaurację bez danych pracownika', 
   )
 })
 
-test('dwa uprawnienia QR są niezależne, ale wymagają podstawowego Czasu pracy', () => {
+test('uprawnienia QR i terminali są niezależne, ale wymagają podstawowego Czasu pracy', () => {
   assert.ok(PERMISSION_KEYS.includes('can_display_work_time_qr'))
   assert.ok(PERMISSION_KEYS.includes('can_register_work_time_without_qr'))
+  assert.ok(PERMISSION_KEYS.includes('can_manage_work_time_qr_terminals'))
 
   const none = normalizePermissionDependencies({ can_use_work_time: true })
   assert.notEqual(none.can_display_work_time_qr, true)
   assert.notEqual(none.can_register_work_time_without_qr, true)
+  assert.notEqual(none.can_manage_work_time_qr_terminals, true)
 
   const display = togglePermissionWithDependencies(
     { can_use_work_time: true },
@@ -68,6 +70,14 @@ test('dwa uprawnienia QR są niezależne, ale wymagają podstawowego Czasu pracy
   assert.equal(pin.can_register_work_time_without_qr, true)
   assert.notEqual(pin.can_display_work_time_qr, true)
 
+  const terminals = togglePermissionWithDependencies(
+    { can_use_work_time: true },
+    'can_manage_work_time_qr_terminals'
+  )
+  assert.equal(terminals.can_manage_work_time_qr_terminals, true)
+  assert.notEqual(terminals.can_display_work_time_qr, true)
+  assert.notEqual(terminals.can_register_work_time_without_qr, true)
+
   const both = togglePermissionWithDependencies(
     display,
     'can_register_work_time_without_qr'
@@ -79,6 +89,7 @@ test('dwa uprawnienia QR są niezależne, ale wymagają podstawowego Czasu pracy
   assert.equal(cleared.can_use_work_time, false)
   assert.equal(cleared.can_display_work_time_qr, false)
   assert.equal(cleared.can_register_work_time_without_qr, false)
+  assert.equal(togglePermissionWithDependencies(terminals, 'can_use_work_time').can_manage_work_time_qr_terminals, false)
 })
 
 test('skróty PIN nie zmieniają kluczy poprzedniej wersji i nie otwierają tras aplikacji', async () => {
@@ -132,6 +143,14 @@ test('kamera jest zatrzymywana po zamknięciu, a route QR ma osobne uprawnienie'
     readFile(new URL('../src/views/CzasPracyView.vue', import.meta.url), 'utf8')
   ])
   assert.match(scanner, /getTracks\?\.\(\)\.forEach\(track => track\.stop\(\)\)/u)
+  assert.equal((scanner.match(/decodeFromConstraints\(/gu) || []).length, 1)
+  assert.doesNotMatch(scanner, /mediaDevices\.getUserMedia\(/u)
+  assert.match(scanner, /\{ audio: false, video: \{ facingMode: \{ ideal: 'environment' \} \} \}/u)
+  assert.match(scanner, /if \(startPending\) return[\s\S]*startPending = true/u)
+  assert.match(scanner, /finally \{[\s\S]*startPending = false/u)
+  assert.match(scanner, /onMounted\(startScanner\)/u)
+  assert.match(scanner, /onBeforeUnmount\(stopScanner\)/u)
+  assert.doesNotMatch(scanner, /(?:visibilitychange|pageshow|window\.addEventListener\('focus')/u)
   assert.match(scanner, /NotAllowedError/u)
   assert.match(scanner, /NotFoundError/u)
   assert.match(scanner, /Użyj telefonu z aparatem albo poproś uprawnionego managera/u)

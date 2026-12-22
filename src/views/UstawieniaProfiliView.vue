@@ -385,7 +385,7 @@ const isPermissionDisabled = key => {
     !newProfilePermissions.value.can_use_work_time ||
     !newProfilePermissions.value.can_manage_team_work_time
   )
-  if (['can_display_work_time_qr', 'can_register_work_time_without_qr'].includes(key)) {
+  if (['can_display_work_time_qr', 'can_register_work_time_without_qr', 'can_manage_work_time_qr_terminals'].includes(key)) {
     return !newProfilePermissions.value.can_use_work_time
   }
   if (['can_create_orders', 'can_edit_products'].includes(key)) return !newProfilePermissions.value.can_view_zamawiarka
@@ -394,7 +394,7 @@ const isPermissionDisabled = key => {
 }
 const togglePermission = key => {
   if (isPermissionDisabled(key)) return
-  if (['can_view_schedule', 'can_manage_schedule', 'can_use_work_time', 'can_manage_team_work_time', 'can_correct_work_time', 'can_display_work_time_qr', 'can_register_work_time_without_qr'].includes(key)) {
+  if (['can_view_schedule', 'can_manage_schedule', 'can_use_work_time', 'can_manage_team_work_time', 'can_correct_work_time', 'can_display_work_time_qr', 'can_register_work_time_without_qr', 'can_manage_work_time_qr_terminals'].includes(key)) {
     newProfilePermissions.value = togglePermissionWithDependencies(newProfilePermissions.value, key)
     return
   }

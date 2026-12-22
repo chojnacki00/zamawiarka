@@ -89,15 +89,19 @@ const readLayout = async ({ browser, directory, htmlPath, width }) => {
 }
 
 test('formularze edycji, korekty i dodawania obecności używają wspólnego układu', async () => {
-  const [registrationSource, historySource] = await Promise.all([
+  const [registrationSource, historySource, currentSource, editorSource] = await Promise.all([
     readFile(new URL('../src/views/CzasPracyRejestracjaView.vue', import.meta.url), 'utf8'),
-    readFile(new URL('../src/views/CzasPracyHistoriaView.vue', import.meta.url), 'utf8')
+    readFile(new URL('../src/views/CzasPracyHistoriaView.vue', import.meta.url), 'utf8'),
+    readFile(new URL('../src/views/CzasPracyAktualnieView.vue', import.meta.url), 'utf8'),
+    readFile(new URL('../src/components/workTime/WorkTimeEntryEditor.vue', import.meta.url), 'utf8')
   ])
-  assert.equal((registrationSource.match(/<WorkTimeDateTimeRow\b/gu) || []).length, 1)
+  assert.match(registrationSource, /<WorkTimeEntryEditor\b/u)
+  assert.match(historySource, /<WorkTimeEntryEditor\b/u)
+  assert.match(currentSource, /<WorkTimeEntryEditor\b/u)
+  assert.equal((editorSource.match(/<WorkTimeDateTimeRow\b/gu) || []).length, 2)
   assert.equal((historySource.match(/<WorkTimeDateTimeRow\b/gu) || []).length, 4)
-  assert.match(registrationSource, /date-label="Data od"\s+time-label="Godzina od"/u)
-  assert.match(historySource, /date-label="Data od"\s+time-label="Godzina od"/u)
-  assert.match(historySource, /date-label="Data do"\s+time-label="Godzina do"/u)
+  assert.match(editorSource, /date-label="Data od"\s+time-label="Godzina od"/u)
+  assert.match(editorSource, /date-label="Data do"\s+time-label="Godzina do"/u)
 })
 
 test('pola daty i godziny mają rzeczywisty odstęp i równe wysokości przy 320, 360, 375 i 1024 px', async context => {

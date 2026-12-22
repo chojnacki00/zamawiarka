@@ -30,6 +30,7 @@ const errorMessage = ref('')
 let controls = null
 let generation = 0
 let accepting = false
+let startPending = false
 
 const stopScanner = () => {
   generation += 1
@@ -57,6 +58,8 @@ const acceptValue = value => {
 }
 
 const startScanner = async () => {
+  if (startPending) return
+  startPending = true
   stopScanner()
   const requestGeneration = generation
   accepting = false
@@ -66,6 +69,7 @@ const startScanner = async () => {
   if (!navigator.mediaDevices?.getUserMedia) {
     errorMessage.value = 'Na tym urządzeniu nie znaleziono aparatu. Użyj telefonu z aparatem albo poproś uprawnionego managera o rejestrację.'
     statusMessage.value = ''
+    startPending = false
     return
   }
   try {
@@ -97,6 +101,8 @@ const startScanner = async () => {
       : name === 'NotFoundError' || name === 'DevicesNotFoundError'
         ? 'Nie znaleziono dostępnego aparatu. Użyj telefonu z aparatem albo poproś uprawnionego managera o rejestrację.'
         : 'Nie udało się uruchomić aparatu. Spróbuj ponownie.'
+  } finally {
+    startPending = false
   }
 }
 

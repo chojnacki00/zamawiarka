@@ -112,7 +112,9 @@ export {
   auth,
   authPersistenceReady,
   db,
+  firebaseConfig,
   functions,
+  emulatorConfig,
   useFirebaseEmulators,
   useFirebaseTestProject,
   useFirebaseMainProject

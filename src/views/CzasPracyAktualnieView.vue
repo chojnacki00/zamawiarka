@@ -1,7 +1,7 @@
 <template>
   <main class="screen-with-topbar current-work-screen">
     <div class="zamawiarka-menu-topbar current-work-topbar">
-      <button class="zamawiarka-menu-back" type="button" aria-label="Wróć" @click="router.push('/czas-pracy/rejestracja')">←</button>
+      <button class="zamawiarka-menu-back" type="button" aria-label="Wróć" @click="router.push('/czas-pracy')">←</button>
       <h1 class="zamawiarka-menu-title">AKTUALNIE W PRACY</h1>
     </div>
     <div class="current-work-content">
@@ -36,7 +36,7 @@
           </div>
           <div v-if="expandedEntryId === item.entry.id" class="current-work-actions">
             <button type="button" :disabled="store.isSaving" @click="openEndConfirmation(item)">Zakończ obecność</button>
-            <button v-if="store.canCorrectWorkTime" type="button" :disabled="store.isSaving" @click="openCorrection(item)">Skoryguj godziny i zakończ</button>
+            <button v-if="store.canCorrectWorkTime" type="button" :disabled="store.isSaving" @click="openCorrection(item)">Edytuj obecność</button>
           </div>
         </article>
       </div>
@@ -54,41 +54,29 @@
       @confirm="confirmEnd"
     />
 
-    <div v-if="correction.open" class="current-work-modal-overlay" @click.self="closeCorrection">
-      <section class="current-work-modal" role="dialog" aria-modal="true" aria-labelledby="current-work-correction-title">
-        <button class="current-work-modal-close" type="button" aria-label="Zamknij" :disabled="store.isSaving" @click="closeCorrection">×</button>
-        <h2 id="current-work-correction-title">Skoryguj i zakończ obecność</h2>
-        <p>Osoba: <strong>{{ correction.employeeName }}</strong></p>
-        <div class="current-work-date-stack">
-          <WorkTimeDateTimeRow v-model:date-value="correction.startDate" v-model:time-value="correction.startTime" date-label="Data od" time-label="Godzina od" @time-blur="normalizeCorrectionTime('startTime')" />
-          <WorkTimeDateTimeRow v-model:date-value="correction.endDate" v-model:time-value="correction.endTime" date-label="Data do" time-label="Godzina do" @time-blur="normalizeCorrectionTime('endTime')" />
-        </div>
-        <label class="current-work-field">Opis zmiany <span>(opcjonalnie)</span><textarea v-model="correction.description" maxlength="200" rows="3"></textarea></label>
-        <label class="current-work-field">Powód korekty<textarea v-model="correction.reason" maxlength="200" rows="3" placeholder="Podaj powód zmiany godzin"></textarea></label>
-        <div class="current-work-preview">
-          <strong>Potwierdź wartości</strong>
-          <span>Przed: {{ correction.beforeLabel }}</span>
-          <span>Po: {{ correctionAfterLabel }}</span>
-        </div>
-        <p v-if="correction.error" class="current-work-error" role="alert">{{ correction.error }}</p>
-        <div class="current-work-modal-actions">
-          <button type="button" :disabled="store.isSaving" @click="closeCorrection">Anuluj</button>
-          <button class="primary" type="button" :disabled="store.isSaving" @click="confirmCorrection">{{ store.isSaving ? 'Zapisywanie…' : 'Skoryguj i zakończ' }}</button>
-        </div>
-      </section>
-    </div>
+    <WorkTimeEntryEditor
+      v-if="correctionItem"
+      :entry="correctionItem.entry"
+      :employee-name="employeeName(correctionItem.employee)"
+      :time-zone="store.restaurantTimeZone"
+      :server-now-millis="anchoredNowMillis"
+      :pending="store.isSaving"
+      :error="correctionError"
+      @cancel="closeCorrection"
+      @save="saveCorrection"
+    />
   </main>
 </template>
 
 <script setup>
-import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import AppConfirmationDialog from '../components/common/AppConfirmationDialog.vue'
-import WorkTimeDateTimeRow from '../components/workTime/WorkTimeDateTimeRow.vue'
+import WorkTimeEntryEditor from '../components/workTime/WorkTimeEntryEditor.vue'
 import { useAuthorizationStore } from '../stores/authorizationStore.js'
 import { useWorkTimeStore } from '../stores/workTimeStore.js'
 import { compareEmployeeSelectItems, getEmployeeSelectPresentation } from '../utils/employeeSelect.js'
-import { formatWorkTimeDateTime, formatWorkTimeDuration, getWorkTimeErrorCode, localDateTimeToMillis, normalizeWorkTimeClockInput } from '../utils/workTime.js'
+import { formatWorkTimeDateTime, formatWorkTimeDuration, getWorkTimeErrorCode } from '../utils/workTime.js'
 
 const router = useRouter()
 const authorizationStore = useAuthorizationStore()
@@ -97,14 +85,10 @@ const localNowMillis = ref(Date.now())
 const expandedEntryId = ref(null)
 const endCandidate = ref(null)
 const endError = ref('')
+const correctionItem = ref(null)
+const correctionError = ref('')
 let clockTimer = null
 let refreshTimer = null
-
-const correction = reactive({
-  open: false, employeeId: '', entryId: '', expectedRevision: 0,
-  employeeName: '', startDate: '', startTime: '', endDate: '', endTime: '',
-  description: '', reason: '', beforeLabel: '', error: ''
-})
 
 const contextKey = computed(() => `${authorizationStore.restaurantId || ''}:${authorizationStore.employeeId || ''}:${authorizationStore.isOwner}:${authorizationStore.hasPermission('can_manage_team_work_time')}:${authorizationStore.hasPermission('can_correct_work_time')}`)
 const sortedEntries = computed(() => store.openTeamEntries.slice().sort((left, right) => compareEmployeeSelectItems(left.employee, right.employee)))
@@ -117,14 +101,6 @@ const employeeName = employee => getEmployeeSelectPresentation(employee).label |
 const employeeStatus = employee => employee?.archived ? 'Archiwalny' : employee?.aktywny === false ? 'Nieaktywny' : ''
 const runningDuration = entry => formatWorkTimeDuration(Math.max(0, anchoredNowMillis.value - Number(entry?.effectiveStartedAtMillis ?? entry?.startedAtMillis)))
 const endConfirmationMessage = computed(() => endCandidate.value ? `Obecność osoby ${employeeName(endCandidate.value.employee)} zostanie zakończona z aktualną godziną serwera.` : '')
-
-const localInputParts = value => {
-  const parts = Object.fromEntries(new Intl.DateTimeFormat('en-CA', { timeZone: store.restaurantTimeZone || 'Europe/Warsaw', year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).formatToParts(new Date(value)).filter(part => part.type !== 'literal').map(part => [part.type, part.value]))
-  return { date: `${parts.year}-${parts.month}-${parts.day}`, time: `${parts.hour}:${parts.minute}` }
-}
-const correctionStartMillis = computed(() => localDateTimeToMillis({ date: correction.startDate, time: correction.startTime, timeZone: store.restaurantTimeZone }))
-const correctionEndMillis = computed(() => localDateTimeToMillis({ date: correction.endDate, time: correction.endTime, timeZone: store.restaurantTimeZone }))
-const correctionAfterLabel = computed(() => Number.isFinite(correctionStartMillis.value) && Number.isFinite(correctionEndMillis.value) ? `${formatWorkTimeDateTime(correctionStartMillis.value, store.restaurantTimeZone)} – ${formatWorkTimeDateTime(correctionEndMillis.value, store.restaurantTimeZone)}` : 'Nieprawidłowa data lub godzina')
 
 const toggleActions = entryId => { expandedEntryId.value = expandedEntryId.value === entryId ? null : entryId }
 const refresh = async ({ silent = false } = {}) => { try { await store.loadOpenTeam({ silent }) } catch {} }
@@ -141,36 +117,24 @@ const confirmEnd = async () => {
     expandedEntryId.value = null
   } catch (error) { endError.value = staleMessage(error) }
 }
-const openCorrection = item => {
-  const start = localInputParts(entryStart(item))
-  const end = localInputParts(anchoredNowMillis.value)
-  Object.assign(correction, {
-    open: true, employeeId: item.employee.id, entryId: item.entry.id,
-    expectedRevision: item.entry.revision, employeeName: employeeName(item.employee),
-    startDate: start.date, startTime: start.time, endDate: end.date, endTime: end.time,
-    description: item.entry.description || '', reason: '',
-    beforeLabel: `${formatWorkTimeDateTime(entryStart(item), store.restaurantTimeZone)} – nadal trwa`, error: ''
-  })
-}
-const closeCorrection = () => { if (!store.isSaving) Object.assign(correction, { open: false, employeeId: '', entryId: '', error: '', reason: '' }) }
-const normalizeCorrectionTime = field => { correction[field] = normalizeWorkTimeClockInput(correction[field]) }
-const confirmCorrection = async () => {
-  normalizeCorrectionTime('startTime'); normalizeCorrectionTime('endTime'); correction.error = ''
-  if (!Number.isFinite(correctionStartMillis.value) || !Number.isFinite(correctionEndMillis.value) || correctionEndMillis.value <= correctionStartMillis.value) { correction.error = 'Wybierz prawidłowy początek i koniec obecności.'; return }
-  if (correctionEndMillis.value > anchoredNowMillis.value + 60_000 || correctionStartMillis.value > anchoredNowMillis.value) { correction.error = 'Godziny nie mogą być z przyszłości.'; return }
-  if (correction.reason.trim().length < 3) { correction.error = 'Podaj krótki powód korekty (co najmniej 3 znaki).'; return }
+const openCorrection = item => { correctionError.value = ''; correctionItem.value = item }
+const closeCorrection = () => { if (!store.isSaving) { correctionItem.value = null; correctionError.value = '' } }
+const saveCorrection = async payload => {
+  const item = correctionItem.value
+  if (!item) return
+  correctionError.value = ''
   try {
-    await store.correctAndEndOpenTeamEntry({
-      employeeId: correction.employeeId, entryId: correction.entryId,
-      expectedRevision: correction.expectedRevision,
-      startedAtMillis: correctionStartMillis.value, endedAtMillis: correctionEndMillis.value,
-      description: correction.description.trim() || null, reason: correction.reason.trim()
+    await store.saveOpenTeamCorrection({
+      employeeId: item.employee.id,
+      entryId: item.entry.id,
+      expectedRevision: item.entry.revision,
+      ...payload
     })
     closeCorrection(); expandedEntryId.value = null
-  } catch (error) { correction.error = staleMessage(error) }
+  } catch (error) { correctionError.value = staleMessage(error) }
 }
 const handleVisibility = () => { if (document.visibilityState === 'visible') refresh({ silent: true }) }
-const clearForms = () => { expandedEntryId.value = null; endCandidate.value = null; endError.value = ''; Object.assign(correction, { open: false, employeeId: '', entryId: '', error: '', reason: '' }) }
+const clearForms = () => { expandedEntryId.value = null; endCandidate.value = null; endError.value = ''; correctionItem.value = null; correctionError.value = '' }
 
 watch(contextKey, () => {
   clearForms()

@@ -251,6 +251,10 @@ test('Czas pracy wymaga osobnego dostępu podstawowego, a właściciel ma go zaw
   const employeeWithOnlyTeamFlag = resolveEmployee({
     can_manage_team_work_time: true
   })
+  const employeeManagingTerminals = resolveEmployee({
+    can_use_work_time: true,
+    can_manage_work_time_qr_terminals: true
+  })
   const ownerContext = resolveAccessContext({
     firebaseAuthUid: 'auth-owner-work-time',
     hasActiveAccountContext: true,
@@ -266,6 +270,8 @@ test('Czas pracy wymaga osobnego dostępu podstawowego, a właściciel ma go zaw
   assert.equal(accessContextCanOpenRoute(ownerContext, '/czas-pracy'), true)
   assert.equal(accessContextCanOpenRoute(ownerContext, '/czas-pracy/ustawienia'), true)
   assert.equal(accessContextCanOpenRoute(employeeWithAccess, '/czas-pracy/ustawienia'), false)
+  assert.equal(accessContextCanOpenRoute(employeeManagingTerminals, '/czas-pracy/ustawienia'), true)
+  assert.equal(accessContextCanOpenRoute(employeeManagingTerminals, '/czas-pracy/ustawienia/terminale-qr'), true)
   assert.equal(accessContextCanOpenRoute(employeeWithOnlyTeamFlag, '/czas-pracy/aktualnie-w-pracy'), true)
   assert.equal(accessContextCanOpenRoute(employeeWithAccess, '/czas-pracy/aktualnie-w-pracy'), false)
 })

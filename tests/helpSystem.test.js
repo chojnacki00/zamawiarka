@@ -202,7 +202,7 @@ test('tematy są automatycznie odkrywane, a Pomoc znajduje się tylko w menu gł
   const routerSource = await readFile(resolve('src/router.js'), 'utf8')
   const topics = createHelpCatalog(modules)
 
-  assert.equal(topics.length, 23)
+  assert.equal(topics.length, 24)
   const ownerStart = topics.find(topic => (
     topic.id === 'rozpoczecie-pracy-wlasciciela'
   ))
@@ -215,6 +215,9 @@ test('tematy są automatycznie odkrywane, a Pomoc znajduje się tylko w menu gł
   assert.doesNotMatch(zamawiarkaSource, /ZamawiarkaPomocView|nowyWidok.*pomoc/u)
   assert.match(routerSource, /resolveHelpArticleAccess/u)
   assert.match(routerSource, /to\.name === 'PomocArtykul'/u)
+  const terminalTopic = topics.find(topic => topic.id === 'czas-pracy-terminale-qr')
+  assert.deepEqual(terminalTopic?.access, ['can_manage_work_time_qr_terminals'])
+  assert.match(terminalTopic?.body || '', /Zablokuj/u)
 })
 
 test('pomoc o instalacji rozdziela instrukcję pracownika i zarządzanie zaproszeniami', async () => {
@@ -366,12 +369,14 @@ test('pomoc Czasu pracy opisuje własną i zespołową rejestrację oraz wymaga 
 
   const qrTopic = createHelpCatalog(modules).find(item => item.id === 'czas-pracy-kod-qr')
   assert.deepEqual(qrTopic?.access, ['can_display_work_time_qr'])
+  const terminalsTopic = createHelpCatalog(modules).find(item => item.id === 'czas-pracy-terminale-qr')
+  assert.deepEqual(terminalsTopic?.access, ['can_manage_work_time_qr_terminals'])
   assert.match(qrTopic?.body || '', /kod jest krótkotrwały/iu)
   assert.match(qrTopic?.body || '', /nie jest niepodważalnym dowodem/iu)
   assert.match(teamTopic?.body || '', /Aktualnie w pracy/u)
   assert.match(teamTopic?.body || '', /nie gwarantuje fizycznego pobytu/u)
   assert.match(teamTopic?.body || '', /Zakończ obecność/u)
-  assert.match(teamTopic?.body || '', /Skoryguj godziny i zakończ/u)
+  assert.match(teamTopic?.body || '', /Edytuj obecność/u)
 })
 
 test('pomoc opisuje tworzenie, uzupełnianie i publikowanie grafiku zgodnie z interfejsem', async () => {

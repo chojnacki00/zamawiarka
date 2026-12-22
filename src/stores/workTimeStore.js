@@ -643,7 +643,7 @@ export const useWorkTimeStore = defineStore('workTime', () => {
     }
   }
 
-  const correctAndEndOpenTeamEntry = async ({
+  const saveOpenTeamCorrection = async ({
     employeeId,
     entryId,
     expectedRevision,
@@ -659,13 +659,13 @@ export const useWorkTimeStore = defineStore('workTime', () => {
     const restaurantId = String(authorizationStore.restaurantId || '').trim()
     const contextKey = currentOpenTeamContextKey()
     if (!restaurantId || !contextKey) throw new Error('Brakuje restauracji.')
-    const samePending = pendingOpenTeamOperation.value?.action === 'correct-end' &&
+    const samePending = pendingOpenTeamOperation.value?.action === 'correct' &&
       pendingOpenTeamOperation.value?.entryId === entryId
     const requestId = samePending
       ? pendingOpenTeamOperation.value.requestId
       : createWorkTimeRequestId()
     pendingOpenTeamOperation.value = {
-      action: 'correct-end', entryId, requestId
+      action: 'correct', entryId, requestId
     }
     isSaving.value = true
     openTeamError.value = ''
@@ -748,7 +748,7 @@ export const useWorkTimeStore = defineStore('workTime', () => {
     loadOpenTeam,
     clearOpenTeamData,
     endOpenTeamEntry,
-    correctAndEndOpenTeamEntry,
+    saveOpenTeamCorrection,
     clearMessages,
     clearSensitiveData
   }

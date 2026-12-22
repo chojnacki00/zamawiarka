@@ -547,6 +547,35 @@ const createWorkTimeHandlers = ({
         'work-time/qr-issuer-missing'
       )
     }
+    if (qrDocument?.issuedByType === 'terminal') {
+      const terminalId = normalizeText(qrDocument?.issuedByTerminalId)
+      if (!terminalId) {
+        throw createError(
+          HttpsError,
+          'failed-precondition',
+          'Kod QR nie jest już aktywny. Wyświetl nowy kod.',
+          'work-time/qr-terminal-missing'
+        )
+      }
+      const terminalSnapshot = await transaction.get(
+        db.collection('restaurants').doc(access.restaurantId)
+          .collection('workTimeQrTerminals').doc(terminalId)
+      )
+      const terminal = terminalSnapshot.data()
+      if (
+        !terminalSnapshot.exists || terminal?.status !== 'active' ||
+        terminal?.restaurantId !== access.restaurantId ||
+        terminal?.authUid !== issuerAuthUid
+      ) {
+        throw createError(
+          HttpsError,
+          'failed-precondition',
+          'Kod QR nie jest już aktywny. Wyświetl nowy kod.',
+          'work-time/qr-terminal-revoked'
+        )
+      }
+      return true
+    }
     const issuerMemberRef = db.collection('restaurants')
       .doc(access.restaurantId)
       .collection('members')

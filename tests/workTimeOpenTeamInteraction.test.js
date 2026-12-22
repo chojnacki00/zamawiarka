@@ -49,13 +49,16 @@ test('lista otwartych obecności kończy wpis teraz albo atomowo z korektą', as
     const viewPath = 'src/views/CzasPracyAktualnieView.vue'
     const confirmationPath = 'src/components/common/AppConfirmationDialog.vue'
     const dateTimePath = 'src/components/workTime/WorkTimeDateTimeRow.vue'
-    const [viewModule, confirmationModule, dateTimeModule] = await Promise.all([
-      vite.ssrLoadModule(`/${viewPath}`), vite.ssrLoadModule(`/${confirmationPath}`), vite.ssrLoadModule(`/${dateTimePath}`)
+    const entryEditorPath = 'src/components/workTime/WorkTimeEntryEditor.vue'
+    const [viewModule, confirmationModule, dateTimeModule, entryEditorModule] = await Promise.all([
+      vite.ssrLoadModule(`/${viewPath}`), vite.ssrLoadModule(`/${confirmationPath}`), vite.ssrLoadModule(`/${dateTimePath}`), vite.ssrLoadModule(`/${entryEditorPath}`)
     ])
     confirmationModule.default.render = compileClientRender(fs.readFileSync(confirmationPath, 'utf8'), confirmationPath, 'open-team-confirmation')
     confirmationModule.default.ssrRender = undefined
     dateTimeModule.default.render = compileClientRender(fs.readFileSync(dateTimePath, 'utf8'), dateTimePath, 'open-team-date-time')
     dateTimeModule.default.ssrRender = undefined
+    entryEditorModule.default.render = compileClientRender(fs.readFileSync(entryEditorPath, 'utf8'), entryEditorPath, 'open-team-entry-editor')
+    entryEditorModule.default.ssrRender = undefined
     const component = { ...viewModule.default, render: compileClientRender(fs.readFileSync(viewPath, 'utf8'), viewPath, 'open-team-view'), ssrRender: undefined }
     const { useAccountSessionStore } = await vite.ssrLoadModule('/src/stores/accountSessionStore.js')
     const { useWorkTimeStore } = await vite.ssrLoadModule('/src/stores/workTimeStore.js')
@@ -83,7 +86,7 @@ test('lista otwartych obecności kończy wpis teraz albo atomowo z korektą', as
     const ended = []
     store.endOpenTeamEntry = async payload => { ended.push(payload); store.openTeamEntries = [] }
     const corrected = []
-    store.correctAndEndOpenTeamEntry = async payload => { corrected.push(payload); store.openTeamEntries = [] }
+    store.saveOpenTeamCorrection = async payload => { corrected.push(payload) }
     const router = createRouter({ history: createMemoryHistory(), routes: [{ path: '/czas-pracy', component: { render: () => null } }, { path: '/czas-pracy/rejestracja', component: { render: () => null } }, { path: '/czas-pracy/aktualnie-w-pracy', component: { render: () => null } }] })
     await router.push('/czas-pracy/aktualnie-w-pracy'); await router.isReady()
     const root = node('#root')
@@ -104,17 +107,19 @@ test('lista otwartych obecności kończy wpis teraz albo atomowo z korektą', as
     await nextTick()
     assert.match(content(root), /Żuraw Anna/u)
     await click(button(root, 'Pokaż akcje'))
-    await click(button(root, 'Skoryguj godziny i zakończ'))
+    await click(button(root, 'Edytuj obecność'))
     const textareas = []
     const collect = target => { if (target.tag === 'textarea') textareas.push(target); (target.children || []).forEach(collect) }
     collect(root)
-    await setModelValue(textareas.at(-1), 'Zapomniane zakończenie')
-    await click(button(root, 'Skoryguj i zakończ'))
+    await setModelValue(textareas.at(0), 'Zmieniony opis')
+    await click(button(root, 'Zapisz'))
+    await click(button(root, 'Potwierdź i zapisz'))
     assert.equal(corrected.length, 1)
     assert.equal(corrected[0].employeeId, 'employee-open')
     assert.equal(corrected[0].expectedRevision, 1)
-    assert.equal(corrected[0].reason, 'Zapomniane zakończenie')
-    assert.ok(corrected[0].endedAtMillis > corrected[0].startedAtMillis)
+    assert.equal(corrected[0].reason, null)
+    assert.equal(corrected[0].description, 'Zmieniony opis')
+    assert.equal(corrected[0].endedAtMillis, null)
   } finally {
     if (app) app.unmount()
     await vite.close()

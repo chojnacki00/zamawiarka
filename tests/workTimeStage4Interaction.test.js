@@ -151,9 +151,11 @@ test('formularze etapu 4 zapisują opis bez powodu i anulują wpis z audytem', a
   try {
     const viewPath = 'src/views/CzasPracyHistoriaView.vue'
     const dateTimePath = 'src/components/workTime/WorkTimeDateTimeRow.vue'
-    const [viewModule, dateTimeModule] = await Promise.all([
+    const entryEditorPath = 'src/components/workTime/WorkTimeEntryEditor.vue'
+    const [viewModule, dateTimeModule, entryEditorModule] = await Promise.all([
       vite.ssrLoadModule(`/${viewPath}`),
-      vite.ssrLoadModule(`/${dateTimePath}`)
+      vite.ssrLoadModule(`/${dateTimePath}`),
+      vite.ssrLoadModule(`/${entryEditorPath}`)
     ])
     dateTimeModule.default.render = compileClientRender(
       fs.readFileSync(dateTimePath, 'utf8'),
@@ -161,6 +163,12 @@ test('formularze etapu 4 zapisują opis bez powodu i anulują wpis z audytem', a
       'work-time-history-date-time'
     )
     dateTimeModule.default.ssrRender = undefined
+    entryEditorModule.default.render = compileClientRender(
+      fs.readFileSync(entryEditorPath, 'utf8'),
+      'WorkTimeEntryEditor.vue',
+      'work-time-history-entry-editor'
+    )
+    entryEditorModule.default.ssrRender = undefined
     const component = {
       ...viewModule.default,
       render: compileClientRender(
@@ -328,6 +336,37 @@ test('formularze etapu 4 zapisują opis bez powodu i anulują wpis z audytem', a
     assert.equal(corrected.length, 1)
     assert.equal(corrected[0].description, 'Opis zmieniony bez korekty godzin')
     assert.equal(corrected[0].reason, null)
+
+    store.history = [...store.history, {
+      id: 'entry-stage-4-open',
+      employeeId: 'employee-stage-4',
+      effectiveStartedAtMillis: now - 30 * 60 * 1000,
+      effectiveEndedAtMillis: null,
+      durationMilliseconds: null,
+      restaurantTimeZone: 'Europe/Warsaw',
+      source: 'self_device',
+      description: 'Otwarty opis',
+      revision: 2,
+      corrections: [],
+      isOpen: true,
+      isCancelled: false,
+      isManual: false,
+      correctionState: 'none'
+    }]
+    await nextTick()
+    const editButtons = findAll(root, candidate => (
+      candidate.tag === 'button' && candidate.props?.['aria-label'] === 'Edytuj godziny i opis'
+    ))
+    await click(editButtons.at(-1))
+    assert.match(content(root), /Zakończ obecność/u)
+    const openDescription = find(root, candidate => candidate.tag === 'textarea')
+    await setModelValue(openDescription, 'Otwarty opis po zmianie')
+    await click(button(root, 'Zapisz'))
+    await click(button(root, 'Potwierdź i zapisz'))
+    assert.equal(corrected.length, 2)
+    assert.equal(corrected[1].entryId, 'entry-stage-4-open')
+    assert.equal(corrected[1].endedAtMillis, null)
+    assert.equal(corrected[1].reason, null)
 
     await click(buttonByAria(root, 'Anuluj wpis'))
     const cancelTextarea = findAll(root, candidate => (

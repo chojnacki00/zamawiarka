@@ -28,7 +28,17 @@ export const DEVELOPMENT_FIREBASE_MANAGED_CALLABLES = Object.freeze([
   'listOwnWorkTimeHistory',
   'correctWorkTimeEntry',
   'addMissingWorkTimeEntry',
-  'cancelWorkTimeEntry'
+  'cancelWorkTimeEntry',
+  'listWorkTimeQrTerminals',
+  'createWorkTimeQrTerminalActivation',
+  'claimWorkTimeQrTerminalActivation',
+  'approveWorkTimeQrTerminalActivation',
+  'getWorkTimeQrTerminalActivationStatus',
+  'renameWorkTimeQrTerminal',
+  'revokeWorkTimeQrTerminal',
+  'deleteWorkTimeQrTerminal',
+  'getWorkTimeQrTerminalContext',
+  'createWorkTimeTerminalQrCode'
 ])
 
 export const DEVELOPMENT_PILOT_CALLABLES = Object.freeze([

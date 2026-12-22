@@ -3808,7 +3808,8 @@ test('dostęp podstawowy Czasu pracy podlega ochronie zakresu profilu', async ()
     uprawnienia: {
       can_use_work_time: true,
       can_display_work_time_qr: true,
-      can_register_work_time_without_qr: true
+      can_register_work_time_without_qr: true,
+      can_manage_work_time_qr_terminals: true
     }
   }))
   await assertFails(setDoc(doc(
@@ -3817,6 +3818,13 @@ test('dostęp podstawowy Czasu pracy podlega ochronie zakresu profilu', async ()
   ), {
     nazwa: 'Niespójny kod QR Czasu pracy',
     uprawnienia: { can_display_work_time_qr: true }
+  }))
+  await assertFails(setDoc(doc(
+    ownerDb,
+    'users/restaurant-a/permissionProfiles/invalid-terminal-management'
+  ), {
+    nazwa: 'Niespójne zarządzanie terminalami',
+    uprawnienia: { can_manage_work_time_qr_terminals: true }
   }))
 
   const rolesDb = context({
@@ -3840,6 +3848,16 @@ test('dostęp podstawowy Czasu pracy podlega ochronie zakresu profilu', async ()
       can_manage_team_work_time: true
     }
   }))
+  await assertFails(setDoc(doc(
+    rolesDb,
+    'users/restaurant-a/permissionProfiles/forbidden-terminal-management'
+  ), {
+    nazwa: 'ZarzÄ…dzanie terminalami poza zakresem',
+    uprawnienia: {
+      can_use_work_time: true,
+      can_manage_work_time_qr_terminals: true
+    }
+  }))
 
   await testEnv.withSecurityRulesDisabled(async adminContext => {
     await updateDoc(doc(
@@ -3852,7 +3870,8 @@ test('dostęp podstawowy Czasu pracy podlega ochronie zakresu profilu', async ()
         can_manage_team_work_time: true,
         can_correct_work_time: true,
         can_display_work_time_qr: true,
-        can_register_work_time_without_qr: true
+        can_register_work_time_without_qr: true,
+        can_manage_work_time_qr_terminals: true
       }
     })
   })
@@ -3885,7 +3904,8 @@ test('dostęp podstawowy Czasu pracy podlega ochronie zakresu profilu', async ()
     uprawnienia: {
       can_use_work_time: true,
       can_display_work_time_qr: true,
-      can_register_work_time_without_qr: true
+      can_register_work_time_without_qr: true,
+      can_manage_work_time_qr_terminals: true
     }
   }))
 
@@ -3912,7 +3932,8 @@ test('dostęp podstawowy Czasu pracy podlega ochronie zakresu profilu', async ()
     nazwa: 'Niedozwolony kod QR Czasu pracy',
     uprawnienia: {
       can_display_work_time_qr: true,
-      can_register_work_time_without_qr: true
+      can_register_work_time_without_qr: true,
+      can_manage_work_time_qr_terminals: true
     }
   }))
   await assertFails(updateDoc(doc(

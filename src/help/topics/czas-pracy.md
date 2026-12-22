@@ -21,7 +21,7 @@ Na ekranie PIN możesz wybrać **Start/Stop**. Aplikacja przed rozpoczęciem spr
 
 Jeżeli skaner nie może uruchomić aparatu, zezwól przeglądarce na jego użycie i spróbuj ponownie. Urządzenie bez aparatu nie zastępuje wymaganego kodu QR wpisaniem PIN-u. Użyj telefonu z aparatem albo poproś uprawnionego managera o zarejestrowanie obecności.
 
-Jeśli zapomnisz wybrać **STOP**, skontaktuj się z osobą zarządzającą obecnością. Może zakończyć otwartą obecność teraz, a osoba z prawem korekt może również poprawić jej godziny z zapisaniem powodu zmiany.
+Jeśli zapomnisz wybrać **STOP**, skontaktuj się z osobą zarządzającą obecnością. Może zakończyć otwartą obecność teraz, a osoba z prawem korekt może wybrać **Edytuj obecność**, poprawić godzinę wejścia lub opis i zdecydować, czy wpis ma zostać zakończony. Zmiana godzin wymaga podania powodu.
 
 Każda operacja wymaga połączenia z internetem. Poczekaj na potwierdzenie aplikacji. Jeśli odpowiedź nie nadejdzie, wybierz **Sprawdź stan ponownie** przed ponowieniem czynności.
 
@@ -33,7 +33,7 @@ Pod listą zakresu zobaczysz **Łączny czas w wybranym zakresie**. Aplikacja li
 
 ## Korekty
 
-Osoba z uprawnieniem **Korygowanie czasu pracy** może poprawić początek i koniec wpisu, zmienić jego opis, uzupełnić zapomniane zakończenie albo wybrać **Dodaj obecność**, aby dopisać brakujący wpis z przeszłości. Zmiana godzin wymaga powodu i potwierdzenia wartości przed oraz po zmianie. Sama zmiana opisu nie wymaga powodu. Przy ręcznym dodaniu obecności można podać opcjonalny opis.
+Osoba z uprawnieniem **Korygowanie czasu pracy** może poprawić początek i koniec wpisu, zmienić jego opis, uzupełnić zapomniane zakończenie albo wybrać **Dodaj obecność**, aby dopisać brakujący wpis z przeszłości. Przy otwartym wpisie opcja **Zakończ obecność** jest domyślnie wyłączona, więc można poprawić samo wejście lub opis bez zamykania obecności. Po jej włączeniu pojawią się pola wyjścia. Zmiana godzin wymaga powodu i potwierdzenia wartości przed oraz po zmianie. Sama zmiana opisu nie wymaga powodu. Przy ręcznym dodaniu obecności można podać opcjonalny opis.
 
 Pierwotna rejestracja pozostaje w historii. Wybierz ikonę informacji, aby sprawdzić źródło wpisu, obowiązujące i pierwotne godziny, opis oraz historię zmian. Wpis dodany ręcznie jest wyraźnie oznaczony i nie jest przedstawiany jako rejestracja urządzenia.
 

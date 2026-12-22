@@ -3,8 +3,8 @@ import { readFile } from 'node:fs/promises'
 import { after, before, beforeEach, test } from 'node:test'
 import { assertFails, assertSucceeds, initializeTestEnvironment } from '@firebase/rules-unit-testing'
 import { deleteApp, initializeApp } from 'firebase/app'
-import { applyActionCode, connectAuthEmulator, createUserWithEmailAndPassword, getAuth, sendEmailVerification } from 'firebase/auth'
-import { collection, connectFirestoreEmulator, doc, getDoc, getDocs, getFirestore, setDoc, Timestamp, updateDoc } from 'firebase/firestore'
+import { applyActionCode, connectAuthEmulator, createUserWithEmailAndPassword, getAuth, sendEmailVerification, signInWithCustomToken } from 'firebase/auth'
+import { collection, connectFirestoreEmulator, deleteDoc, deleteField, doc, getDoc, getDocs, getFirestore, setDoc, Timestamp, updateDoc } from 'firebase/firestore'
 import { connectFunctionsEmulator, getFunctions, httpsCallable } from 'firebase/functions'
 import emulatorConfig from '../firebase-emulators.json' with { type: 'json' }
 
@@ -77,7 +77,38 @@ const createVerifiedClient = async label => {
     history: httpsCallable(functions, 'listOwnWorkTimeHistory'),
     correct: httpsCallable(functions, 'correctWorkTimeEntry'),
     addMissing: httpsCallable(functions, 'addMissingWorkTimeEntry'),
-    cancel: httpsCallable(functions, 'cancelWorkTimeEntry')
+    cancel: httpsCallable(functions, 'cancelWorkTimeEntry'),
+    listTerminals: httpsCallable(functions, 'listWorkTimeQrTerminals'),
+    createTerminalActivation: httpsCallable(functions, 'createWorkTimeQrTerminalActivation'),
+    claimTerminalActivation: httpsCallable(functions, 'claimWorkTimeQrTerminalActivation'),
+    approveTerminalActivation: httpsCallable(functions, 'approveWorkTimeQrTerminalActivation'),
+    terminalActivationStatus: httpsCallable(functions, 'getWorkTimeQrTerminalActivationStatus'),
+    renameTerminal: httpsCallable(functions, 'renameWorkTimeQrTerminal'),
+    revokeTerminal: httpsCallable(functions, 'revokeWorkTimeQrTerminal'),
+    deleteTerminal: httpsCallable(functions, 'deleteWorkTimeQrTerminal')
+  }
+}
+
+const createTerminalClient = async ({ customToken, installationSecret }) => {
+  appCounter += 1
+  const app = initializeApp({ apiKey: 'demo-api-key', projectId: emulatorConfig.projectId, authDomain: `${emulatorConfig.projectId}.firebaseapp.com`, appId: `work-time-terminal-${appCounter}` }, `work-time-terminal-${appCounter}`)
+  const auth = getAuth(app)
+  connectAuthEmulator(auth, `http://${emulatorConfig.host}:${emulatorConfig.authPort}`, { disableWarnings: true })
+  await signInWithCustomToken(auth, customToken)
+  const db = getFirestore(app)
+  connectFirestoreEmulator(db, emulatorConfig.host, emulatorConfig.firestorePort)
+  const functions = getFunctions(app, 'europe-west1')
+  connectFunctionsEmulator(functions, emulatorConfig.host, emulatorConfig.functionsPort)
+  apps.push(app)
+  return {
+    user: auth.currentUser,
+    db,
+    context: data => httpsCallable(functions, 'getWorkTimeQrTerminalContext')({ installationSecret, ...data }),
+    createQr: data => httpsCallable(functions, 'createWorkTimeTerminalQrCode')({ installationSecret, ...data }),
+    start: data => httpsCallable(functions, 'startOwnWorkTime')(data),
+    employees: data => httpsCallable(functions, 'listWorkTimeEmployees')(data),
+    backup: data => httpsCallable(functions, 'createRestaurantBackup')(data),
+    platform: data => httpsCallable(functions, 'listPlatformRestaurants')(data)
   }
 }
 
@@ -94,6 +125,7 @@ const seedEmployee = async (
     correctionPermission = false,
     displayQrPermission = false,
     registerWithoutQrPermission = true,
+    manageTerminalsPermission = false,
     status = 'active',
     active = true,
     archived = false
@@ -104,7 +136,7 @@ const seedEmployee = async (
     [`restaurants/${restaurantId}`, { id: restaurantId, name: 'Test', ownerAuthUid: 'owner', status: 'active', createdAt: now, updatedAt: now }],
     [`users/${restaurantId}/employees/${employeeId}`, { id: employeeId, imie: 'Test', nazwisko: employeeId, aktywny: active, archived, permissionProfileId: `${employeeId}-profile` }],
     [`users/${restaurantId}/scheduleEmployees/${employeeId}`, { id: employeeId, employeeId, imie: 'Test', nazwisko: employeeId, aktywny: active, archived, deletionPending: false, positionIds: [], competencyStars: [], employeeGroupIds: [], schemaVersion: 1 }],
-    [`users/${restaurantId}/permissionProfiles/${employeeId}-profile`, { nazwa: 'Czas pracy', uprawnienia: { can_use_work_time: permission, can_manage_team_work_time: teamPermission, can_correct_work_time: correctionPermission, can_display_work_time_qr: displayQrPermission, can_register_work_time_without_qr: registerWithoutQrPermission } }],
+    [`users/${restaurantId}/permissionProfiles/${employeeId}-profile`, { nazwa: 'Czas pracy', uprawnienia: { can_use_work_time: permission, can_manage_team_work_time: teamPermission, can_correct_work_time: correctionPermission, can_display_work_time_qr: displayQrPermission, can_register_work_time_without_qr: registerWithoutQrPermission, can_manage_work_time_qr_terminals: manageTerminalsPermission } }],
     [`restaurants/${restaurantId}/members/${client.user.uid}`, { authUid: client.user.uid, restaurantId, employeeId, permissionProfileId: `${employeeId}-profile`, role: 'employee', status: 'active' }],
     [`restaurants/${restaurantId}/members/${client.user.uid}/deviceSessions/${client.authTime}`, { authUid: client.user.uid, authTime: client.authTime, restaurantId, employeeId, deviceId: `${employeeId}-device`, status }]
   ])
@@ -504,6 +536,533 @@ test('QR i zaufanie PIN egzekwują cztery kombinacje uprawnień po stronie backe
     }),
     rejectsWithCode('failed-precondition')
   )
+})
+
+test('manager z osobnym prawem zarządza terminalami, a odebranie prawa działa w tej samej sesji', async () => {
+  const manager = await createVerifiedClient('terminal-manager')
+  const denied = await createVerifiedClient('terminal-manager-denied')
+  await seedEmployee(manager, 'terminal-manager', {
+    manageTerminalsPermission: true,
+    displayQrPermission: false,
+    teamPermission: false,
+    correctionPermission: false
+  })
+  await seedEmployee(denied, 'terminal-manager-denied', {
+    manageTerminalsPermission: false
+  })
+
+  const initial = await callData(manager.listTerminals({ restaurantId }))
+  assert.deepEqual(initial.terminals, [])
+  const activation = await callData(manager.createTerminalActivation({
+    restaurantId,
+    name: 'Terminal managera'
+  }))
+  assert.ok(activation.activationId)
+  await assert.rejects(
+    () => denied.listTerminals({ restaurantId }),
+    rejectsWithCode('permission-denied')
+  )
+
+  const foreignRestaurantId = 'foreign-terminal-manager'
+  await seed([[
+    `restaurants/${foreignRestaurantId}`,
+    { id: foreignRestaurantId, name: 'Obca', ownerAuthUid: 'foreign-owner', status: 'active' }
+  ]])
+  await assert.rejects(
+    () => manager.listTerminals({ restaurantId: foreignRestaurantId }),
+    rejectsWithCode('permission-denied')
+  )
+
+  await rulesEnv.withSecurityRulesDisabled(async context => updateDoc(doc(
+    context.firestore(),
+    `users/${restaurantId}/permissionProfiles/terminal-manager-profile`
+  ), { 'uprawnienia.can_manage_work_time_qr_terminals': false }))
+  await assert.rejects(
+    () => manager.listTerminals({ restaurantId }),
+    rejectsWithCode('permission-denied')
+  )
+})
+
+test('terminal QR wymaga jednorazowego kodu i zgody osoby uprawnionej, a blokada unieważnia wydany QR', async () => {
+  const owner = await createVerifiedClient('terminal-owner')
+  const ownerAuthUid = owner.user.uid
+  const now = Timestamp.now()
+  const worker = await createVerifiedClient('terminal-worker')
+  await seedEmployee(worker, 'terminal-worker', { registerWithoutQrPermission: false })
+  await seed([
+    [`restaurants/${restaurantId}`, { id: restaurantId, name: 'Terminalowa', ownerAuthUid: owner.user.uid, status: 'active', createdAt: now, updatedAt: now }],
+    [`restaurants/${restaurantId}/members/${owner.user.uid}`, { authUid: owner.user.uid, restaurantId, role: 'owner', status: 'active' }]
+  ])
+
+  const activation = await callData(owner.createTerminalActivation({
+    restaurantId,
+    name: 'Tablet przy wejściu'
+  }))
+  assert.match(activation.activationCode, /^[a-f0-9]{24}\.[A-Z2-9]{20}$/)
+  const installationSecret = 'terminal_installation_secret_1234567890ABCDEFG'
+
+  const claimed = await callData(owner.claimTerminalActivation({
+    activationCode: activation.activationCode,
+    installationSecret
+  }))
+  assert.ok(claimed.expiresAtMillis > Date.now())
+  await assert.rejects(
+    () => owner.claimTerminalActivation({
+      activationCode: activation.activationCode,
+      installationSecret: 'different_installation_secret_1234567890ABCDEF'
+    }),
+    rejectsWithCode('already-exists')
+  )
+  const waiting = await callData(owner.listTerminals({ restaurantId }))
+  assert.equal(waiting.terminals.length, 0)
+  assert.equal(waiting.pendingActivations[0].status, 'awaiting_approval')
+
+  const firstApproval = await callData(owner.approveTerminalActivation({
+    restaurantId,
+    activationId: activation.activationId
+  }))
+  assert.equal(firstApproval.status, 'active')
+  // Symulacja przerwania po utworzeniu konta Auth, ale przed zatwierdzonym
+  // zapisem Firestore. Ponowienie musi wykorzystać istniejące konto i dokończyć
+  // tę samą aktywację.
+  await rulesEnv.withSecurityRulesDisabled(async context => {
+    await Promise.all([
+      deleteDoc(doc(
+        context.firestore(),
+        `restaurants/${restaurantId}/workTimeQrTerminals/${firstApproval.terminalId}`
+      )),
+      updateDoc(doc(
+        context.firestore(),
+        `workTimeTerminalActivations/${activation.activationId}`
+      ), {
+        status: 'awaiting_approval',
+        approvedAt: deleteField(),
+        approvedByAuthUid: deleteField(),
+        authUid: deleteField()
+      })
+    ])
+  })
+  const recoveredApproval = await callData(owner.approveTerminalActivation({
+    restaurantId,
+    activationId: activation.activationId
+  }))
+  assert.equal(recoveredApproval.status, 'active')
+  const repeatedApproval = await callData(owner.approveTerminalActivation({
+    restaurantId,
+    activationId: activation.activationId
+  }))
+  assert.equal(repeatedApproval.status, 'active')
+  assert.equal(repeatedApproval.repeated, true)
+  const approved = await callData(owner.terminalActivationStatus({
+    activationId: activation.activationId,
+    installationSecret
+  }))
+  assert.equal(approved.status, 'approved')
+  assert.ok(approved.customToken)
+
+  // Dokument zapisany przez wersję sprzed jawnego protokołu nie miał tego pola.
+  await rulesEnv.withSecurityRulesDisabled(async context => updateDoc(doc(
+    context.firestore(),
+    `restaurants/${restaurantId}/workTimeQrTerminals/${approved.terminalId}`
+  ), { activatedProtocolVersion: deleteField() }))
+
+  const terminal = await createTerminalClient({
+    customToken: approved.customToken,
+    installationSecret
+  })
+  const activeTerminalAuthUid = terminal.user.uid
+  assert.equal(owner.user.uid, ownerAuthUid)
+  const ownerSessionAfterTerminalLogin = await callData(
+    owner.listTerminals({ restaurantId })
+  )
+  assert.equal(ownerSessionAfterTerminalLogin.terminals.length, 1)
+  const context = await callData(terminal.context({}))
+  assert.equal(context.terminalName, 'Tablet przy wejściu')
+  assert.equal(context.restaurantName, 'Terminalowa')
+  assert.equal(context.protocolVersion, 1)
+
+  const updatedClientContext = await callData(terminal.context({ protocolVersion: 1 }))
+  assert.equal(updatedClientContext.terminalId, approved.terminalId)
+  assert.equal(updatedClientContext.protocolVersion, 1)
+  assert.equal(terminal.user.uid, activeTerminalAuthUid)
+  await assert.rejects(
+    () => terminal.context({ protocolVersion: 2 }),
+    rejectsWithCode('failed-precondition')
+  )
+
+  const lastSeenAfterContext = await rulesEnv.withSecurityRulesDisabled(async context => {
+    const snapshot = await getDoc(doc(
+      context.firestore(),
+      `restaurants/${restaurantId}/workTimeQrTerminals/${approved.terminalId}`
+    ))
+    return snapshot.data().lastSeenAt.toMillis()
+  })
+
+  const terminalQr = await callData(terminal.createQr({}))
+  assert.match(terminalQr.qrCredential, /^gm-work-time:1:/)
+  const secondTerminalQr = await callData(terminal.createQr({}))
+  assert.notEqual(secondTerminalQr.qrCredential, terminalQr.qrCredential)
+  const lastSeenAfterImmediateRefreshes = await rulesEnv.withSecurityRulesDisabled(async context => {
+    const snapshot = await getDoc(doc(
+      context.firestore(),
+      `restaurants/${restaurantId}/workTimeQrTerminals/${approved.terminalId}`
+    ))
+    return snapshot.data().lastSeenAt.toMillis()
+  })
+  assert.equal(lastSeenAfterImmediateRefreshes, lastSeenAfterContext)
+  const started = await callData(worker.start({
+    restaurantId,
+    requestId: requestId('terminal-qr-start'),
+    qrCredential: terminalQr.qrCredential
+  }))
+  assert.equal(started.entry.isOpen, true)
+
+  await assert.rejects(
+    () => terminal.start({ restaurantId, requestId: requestId('terminal-forbidden-start') }),
+    rejectsWithCode('unauthenticated')
+  )
+  await assert.rejects(
+    () => terminal.employees({ restaurantId }),
+    rejectsWithCode('unauthenticated')
+  )
+  await assert.rejects(() => terminal.backup({ restaurantId }), error => (
+    ['functions/unauthenticated', 'functions/permission-denied'].includes(error?.code)
+  ))
+  await assert.rejects(() => terminal.platform({}), error => (
+    ['functions/unauthenticated', 'functions/permission-denied'].includes(error?.code)
+  ))
+  await assertFails(getDocs(collection(terminal.db, `users/${restaurantId}/employees`)))
+  await assertFails(getDocs(collection(terminal.db, `restaurants/${restaurantId}/workTimeEmployees`)))
+  await assertFails(getDoc(doc(terminal.db, `restaurants/${restaurantId}/workTimeQrTerminals/${approved.terminalId}`)))
+  await assertFails(setDoc(doc(terminal.db, `accounts/${terminal.user.uid}`), {
+    authUid: terminal.user.uid,
+    email: null,
+    displayName: 'Terminal',
+    status: 'active',
+    createdAt: Timestamp.now(),
+    updatedAt: Timestamp.now()
+  }))
+
+  await callData(owner.renameTerminal({ restaurantId, terminalId: approved.terminalId, name: 'Tablet bar' }))
+  const renamed = await callData(owner.listTerminals({ restaurantId }))
+  assert.equal(renamed.terminals[0].name, 'Tablet bar')
+  await callData(owner.revokeTerminal({ restaurantId, terminalId: approved.terminalId }))
+
+  await assert.rejects(
+    () => terminal.createQr({}),
+    error => ['functions/permission-denied', 'functions/unauthenticated'].includes(error?.code)
+  )
+  const secondWorker = await createVerifiedClient('terminal-worker-after-revoke')
+  await seedEmployee(secondWorker, 'terminal-worker-after-revoke', { registerWithoutQrPermission: false })
+  await seed([
+    [`restaurants/${restaurantId}`, { id: restaurantId, name: 'Terminalowa', ownerAuthUid: owner.user.uid, status: 'active', createdAt: now, updatedAt: now }],
+    [`restaurants/${restaurantId}/members/${owner.user.uid}`, { authUid: owner.user.uid, restaurantId, role: 'owner', status: 'active' }]
+  ])
+  await assert.rejects(
+    () => secondWorker.start({
+      restaurantId,
+      requestId: requestId('revoked-terminal-qr'),
+      qrCredential: terminalQr.qrCredential
+    }),
+    rejectsWithCode('failed-precondition')
+  )
+  const ownerStillWorks = await callData(owner.listTerminals({ restaurantId }))
+  assert.equal(ownerStillWorks.terminals[0].status, 'revoked')
+  const workerStillWorks = await callData(worker.state({ restaurantId }))
+  assert.equal(workerStillWorks.openEntry.id, started.entry.id)
+
+  const reactivation = await callData(owner.createTerminalActivation({
+    restaurantId,
+    terminalId: approved.terminalId,
+    name: 'Tablet bar'
+  }))
+  const newInstallationSecret = 'reactivated_terminal_installation_secret_123456'
+  await callData(owner.claimTerminalActivation({
+    activationCode: reactivation.activationCode,
+    installationSecret: newInstallationSecret
+  }))
+  await callData(owner.approveTerminalActivation({
+    restaurantId,
+    activationId: reactivation.activationId
+  }))
+  const reapproved = await callData(owner.terminalActivationStatus({
+    activationId: reactivation.activationId,
+    installationSecret: newInstallationSecret
+  }))
+  const reactivatedTerminal = await createTerminalClient({
+    customToken: reapproved.customToken,
+    installationSecret: newInstallationSecret
+  })
+  const reactivatedContext = await callData(reactivatedTerminal.context({}))
+  assert.equal(reactivatedContext.terminalName, 'Tablet bar')
+  await assert.rejects(
+    () => terminal.createQr({}),
+    error => ['functions/permission-denied', 'functions/unauthenticated'].includes(error?.code)
+  )
+
+  const survivorActivation = await callData(owner.createTerminalActivation({
+    restaurantId,
+    name: 'Terminal pozostający'
+  }))
+  const survivorSecret = 'surviving_terminal_installation_secret_123456789'
+  await callData(owner.claimTerminalActivation({
+    activationCode: survivorActivation.activationCode,
+    installationSecret: survivorSecret
+  }))
+  await callData(owner.approveTerminalActivation({
+    restaurantId,
+    activationId: survivorActivation.activationId
+  }))
+  const survivorStatus = await callData(owner.terminalActivationStatus({
+    activationId: survivorActivation.activationId,
+    installationSecret: survivorSecret
+  }))
+  const survivorTerminal = await createTerminalClient({
+    customToken: survivorStatus.customToken,
+    installationSecret: survivorSecret
+  })
+
+  const qrBeforeDeletion = await callData(reactivatedTerminal.createQr({}))
+  const deletion = await callData(owner.deleteTerminal({
+    restaurantId,
+    terminalId: approved.terminalId
+  }))
+  assert.equal(deletion.status, 'deleted')
+  const afterDeletion = await callData(owner.listTerminals({ restaurantId }))
+  assert.equal(afterDeletion.terminals.some(item => item.id === approved.terminalId), false)
+  await assert.rejects(
+    () => reactivatedTerminal.context({}),
+    error => ['functions/permission-denied', 'functions/unauthenticated'].includes(error?.code)
+  )
+  await assert.rejects(
+    () => secondWorker.start({
+      restaurantId,
+      requestId: requestId('deleted-terminal-qr'),
+      qrCredential: qrBeforeDeletion.qrCredential
+    }),
+    rejectsWithCode('failed-precondition')
+  )
+  await assert.rejects(
+    () => owner.createTerminalActivation({
+      restaurantId,
+      terminalId: approved.terminalId,
+      name: 'Nie wolno reaktywować'
+    }),
+    rejectsWithCode('failed-precondition')
+  )
+  const repeatedDeletion = await callData(owner.deleteTerminal({
+    restaurantId,
+    terminalId: approved.terminalId
+  }))
+  assert.equal(repeatedDeletion.repeated, true)
+
+  const replacement = await callData(owner.createTerminalActivation({
+    restaurantId,
+    name: 'Tablet bar — nowy terminal'
+  }))
+  assert.notEqual(replacement.terminalId, approved.terminalId)
+  await callData(owner.claimTerminalActivation({
+    activationCode: replacement.activationCode,
+    installationSecret: newInstallationSecret
+  }))
+  await callData(owner.approveTerminalActivation({
+    restaurantId,
+    activationId: replacement.activationId
+  }))
+  const replacementStatus = await callData(owner.terminalActivationStatus({
+    activationId: replacement.activationId,
+    installationSecret: newInstallationSecret
+  }))
+  const replacementTerminal = await createTerminalClient({
+    customToken: replacementStatus.customToken,
+    installationSecret: newInstallationSecret
+  })
+  assert.equal((await callData(replacementTerminal.context({}))).terminalId, replacement.terminalId)
+
+  await callData(owner.revokeTerminal({
+    restaurantId,
+    terminalId: replacement.terminalId
+  }))
+  await callData(owner.deleteTerminal({
+    restaurantId,
+    terminalId: replacement.terminalId
+  }))
+  const afterBlockedDeletion = await callData(owner.listTerminals({ restaurantId }))
+  assert.equal(afterBlockedDeletion.terminals.some(item => item.id === replacement.terminalId), false)
+  assert.equal((await callData(survivorTerminal.context({}))).terminalId, survivorActivation.terminalId)
+  assert.match((await callData(survivorTerminal.createQr({}))).qrCredential, /^gm-work-time:1:/)
+})
+
+test('usunięcie oczekującego terminala unieważnia kod i nie pozwala dokończyć aktywacji', async () => {
+  const owner = await createVerifiedClient('terminal-pending-delete')
+  await seed([
+    [`restaurants/${restaurantId}`, { id: restaurantId, name: 'Terminalowa', ownerAuthUid: owner.user.uid, status: 'active' }],
+    [`restaurants/${restaurantId}/members/${owner.user.uid}`, { authUid: owner.user.uid, restaurantId, role: 'owner', status: 'active' }]
+  ])
+  const activation = await callData(owner.createTerminalActivation({ restaurantId, name: 'Oczekujący' }))
+  const installationSecret = 'pending_terminal_installation_secret_1234567890'
+  await callData(owner.claimTerminalActivation({
+    activationCode: activation.activationCode,
+    installationSecret
+  }))
+  const pending = await callData(owner.listTerminals({ restaurantId }))
+  assert.equal(pending.pendingActivations[0].terminalId, activation.terminalId)
+
+  await callData(owner.deleteTerminal({ restaurantId, terminalId: activation.terminalId }))
+  await assert.rejects(
+    () => owner.approveTerminalActivation({ restaurantId, activationId: activation.activationId }),
+    rejectsWithCode('failed-precondition')
+  )
+  const status = await callData(owner.terminalActivationStatus({
+    activationId: activation.activationId,
+    installationSecret
+  }))
+  assert.equal(status.status, 'cancelled')
+  assert.equal('customToken' in status, false)
+  const listed = await callData(owner.listTerminals({ restaurantId }))
+  assert.equal(listed.pendingActivations.length, 0)
+  assert.equal(listed.terminals.length, 0)
+})
+
+test('równoległe zatwierdzanie, reaktywacja i wystawianie QR nie odwracają usunięcia terminala', async () => {
+  const owner = await createVerifiedClient('terminal-delete-races-owner')
+  const worker = await createVerifiedClient('terminal-delete-races-worker')
+  await seedEmployee(worker, 'terminal-delete-races-worker', { registerWithoutQrPermission: false })
+  await seed([
+    [`restaurants/${restaurantId}`, { id: restaurantId, name: 'Terminalowa', ownerAuthUid: owner.user.uid, status: 'active' }],
+    [`restaurants/${restaurantId}/members/${owner.user.uid}`, { authUid: owner.user.uid, restaurantId, role: 'owner', status: 'active' }]
+  ])
+
+  const pending = await callData(owner.createTerminalActivation({ restaurantId, name: 'Wyścig akceptacji' }))
+  const pendingSecret = 'parallel_delete_pending_installation_secret_12345'
+  await callData(owner.claimTerminalActivation({
+    activationCode: pending.activationCode,
+    installationSecret: pendingSecret
+  }))
+  await Promise.allSettled([
+    owner.approveTerminalActivation({ restaurantId, activationId: pending.activationId }),
+    owner.deleteTerminal({ restaurantId, terminalId: pending.terminalId })
+  ])
+  await callData(owner.deleteTerminal({ restaurantId, terminalId: pending.terminalId }))
+  const pendingStatus = await callData(owner.terminalActivationStatus({
+    activationId: pending.activationId,
+    installationSecret: pendingSecret
+  }))
+  assert.ok(['cancelled', 'revoked'].includes(pendingStatus.status))
+  assert.equal('customToken' in pendingStatus, false)
+  await assert.rejects(
+    () => owner.createTerminalActivation({
+      restaurantId,
+      terminalId: pending.terminalId,
+      name: 'Zakazana reaktywacja'
+    }),
+    rejectsWithCode('failed-precondition')
+  )
+
+  const active = await callData(owner.createTerminalActivation({ restaurantId, name: 'Wyścig QR' }))
+  const activeSecret = 'parallel_delete_active_installation_secret_123456'
+  await callData(owner.claimTerminalActivation({
+    activationCode: active.activationCode,
+    installationSecret: activeSecret
+  }))
+  await callData(owner.approveTerminalActivation({ restaurantId, activationId: active.activationId }))
+  const activeStatus = await callData(owner.terminalActivationStatus({
+    activationId: active.activationId,
+    installationSecret: activeSecret
+  }))
+  const terminal = await createTerminalClient({
+    customToken: activeStatus.customToken,
+    installationSecret: activeSecret
+  })
+  const race = await Promise.allSettled([
+    terminal.createQr({}),
+    owner.deleteTerminal({ restaurantId, terminalId: active.terminalId })
+  ])
+  await callData(owner.deleteTerminal({ restaurantId, terminalId: active.terminalId }))
+  await assert.rejects(
+    () => terminal.context({}),
+    error => ['functions/permission-denied', 'functions/unauthenticated'].includes(error?.code)
+  )
+  const issuedQr = race[0].status === 'fulfilled' ? race[0].value?.data : null
+  if (issuedQr?.qrCredential) {
+    await assert.rejects(
+      () => worker.start({
+        restaurantId,
+        requestId: requestId('parallel-deleted-terminal-qr'),
+        qrCredential: issuedQr.qrCredential
+      }),
+      rejectsWithCode('failed-precondition')
+    )
+  }
+})
+
+test('terminal odrzuca wygasły kod, obcą restaurację i równoległe przejęcie', async () => {
+  const owner = await createVerifiedClient('terminal-owner-security')
+  const foreignOwner = await createVerifiedClient('terminal-foreign-owner')
+  const now = Timestamp.now()
+  const foreignRestaurantId = 'foreign-terminal-restaurant'
+  await seed([
+    [`restaurants/${restaurantId}`, { id: restaurantId, name: 'A', ownerAuthUid: owner.user.uid, status: 'active' }],
+    [`restaurants/${restaurantId}/members/${owner.user.uid}`, { authUid: owner.user.uid, restaurantId, role: 'owner', status: 'active' }],
+    [`restaurants/${foreignRestaurantId}`, { id: foreignRestaurantId, name: 'B', ownerAuthUid: foreignOwner.user.uid, status: 'active' }],
+    [`restaurants/${foreignRestaurantId}/members/${foreignOwner.user.uid}`, { authUid: foreignOwner.user.uid, restaurantId: foreignRestaurantId, role: 'owner', status: 'active' }]
+  ])
+  const activation = await callData(owner.createTerminalActivation({ restaurantId, name: 'Terminal A' }))
+  const firstSecret = 'parallel_installation_secret_1234567890ABCDEFGH'
+  const secondSecret = 'parallel_installation_secret_ABCDEFGHIJ12345678'
+  const results = await Promise.allSettled([
+    owner.claimTerminalActivation({ activationCode: activation.activationCode, installationSecret: firstSecret }),
+    owner.claimTerminalActivation({ activationCode: activation.activationCode, installationSecret: secondSecret })
+  ])
+  assert.equal(results.filter(result => result.status === 'fulfilled').length, 1)
+  assert.equal(results.filter(result => result.status === 'rejected').length, 1)
+  const winningSecret = results[0].status === 'fulfilled' ? firstSecret : secondSecret
+  const retriedClaim = await callData(owner.claimTerminalActivation({
+    activationCode: activation.activationCode,
+    installationSecret: winningSecret
+  }))
+  assert.equal(retriedClaim.status, 'awaiting_approval')
+  await assert.rejects(
+    () => foreignOwner.approveTerminalActivation({ restaurantId: foreignRestaurantId, activationId: activation.activationId }),
+    rejectsWithCode('failed-precondition')
+  )
+
+  const expired = await callData(owner.createTerminalActivation({ restaurantId, name: 'Wygasły' }))
+  await rulesEnv.withSecurityRulesDisabled(async context => updateDoc(doc(
+    context.firestore(), `workTimeTerminalActivations/${expired.activationId}`
+  ), { expiresAt: Timestamp.fromMillis(now.toMillis() - 1) }))
+  await assert.rejects(
+    () => owner.claimTerminalActivation({ activationCode: expired.activationCode, installationSecret: firstSecret }),
+    rejectsWithCode('failed-precondition')
+  )
+  const afterExpiration = await callData(owner.listTerminals({ restaurantId }))
+  assert.equal(
+    afterExpiration.pendingActivations.some(item => item.id === expired.activationId),
+    false
+  )
+
+  const expiredLogin = await callData(owner.createTerminalActivation({
+    restaurantId,
+    name: 'Wygasłe logowanie'
+  }))
+  await callData(owner.claimTerminalActivation({
+    activationCode: expiredLogin.activationCode,
+    installationSecret: firstSecret
+  }))
+  await callData(owner.approveTerminalActivation({
+    restaurantId,
+    activationId: expiredLogin.activationId
+  }))
+  await rulesEnv.withSecurityRulesDisabled(async context => updateDoc(doc(
+    context.firestore(),
+    `workTimeTerminalActivations/${expiredLogin.activationId}`
+  ), { expiresAt: Timestamp.fromMillis(Date.now() - 1) }))
+  const expiredLoginStatus = await callData(owner.terminalActivationStatus({
+    activationId: expiredLogin.activationId,
+    installationSecret: firstSecret
+  }))
+  assert.equal(expiredLoginStatus.status, 'expired')
+  assert.equal('customToken' in expiredLoginStatus, false)
 })
 
 test('reguły pozwalają czytać własny rejestr, ale blokują cudzy i wszystkie zapisy klienta', async () => {
@@ -1024,6 +1583,35 @@ test('otwarta obecność pozwala skorygować wejście i sam opis bez jej zamykan
   }))
   assert.equal(descriptionOnly.entry.isOpen, true)
   assert.equal(descriptionOnly.entry.corrections[0].kind, 'description_update')
+
+  await assert.rejects(() => manager.correct({
+    restaurantId,
+    employeeId: 'open-edit-target',
+    entryId: opened.entry.id,
+    expectedRevision: 2,
+    requestId: requestId('open-edit-future-end'),
+    startedAtMillis: shiftedStart,
+    endedAtMillis: Date.now() + 60 * 60 * 1000,
+    reason: 'Próba ustawienia przyszłego zakończenia.'
+  }), rejectsWithCode('invalid-argument'))
+
+  const completed = await callData(manager.correct({
+    restaurantId,
+    employeeId: 'open-edit-target',
+    entryId: opened.entry.id,
+    expectedRevision: 2,
+    requestId: requestId('open-edit-complete'),
+    startedAtMillis: shiftedStart,
+    endedAtMillis: Date.now() - 60_000,
+    description: 'Zakończona po korekcie.',
+    reason: 'Uzupełniono prawidłową godzinę wyjścia.'
+  }))
+  assert.equal(completed.entry.isOpen, false)
+  const completedState = await callData(manager.state({
+    restaurantId,
+    employeeId: 'open-edit-target'
+  }))
+  assert.equal(completedState.openEntry, null)
 })
 
 test('rewizja i transakcja chronią korektę przed równoległym nadpisaniem i zwykłym zakończeniem', async () => {

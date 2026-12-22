@@ -148,13 +148,15 @@ test('Start/Stop obsługuje potwierdzenia, opis, licznik, błąd i uprawnienia w
     const confirmationPath = 'src/components/common/AppConfirmationDialog.vue'
     const selectPath = 'src/components/common/EmployeeSearchSelect.vue'
     const dateTimePath = 'src/components/workTime/WorkTimeDateTimeRow.vue'
+    const entryEditorPath = 'src/components/workTime/WorkTimeEntryEditor.vue'
     const actionBadgePath = 'src/components/workTime/WorkTimeActionBadge.vue'
     const scannerPath = 'src/components/workTime/WorkTimeQrScanner.vue'
-    const [viewModule, confirmationModule, selectModule, dateTimeModule, actionBadgeModule, scannerModule] = await Promise.all([
+    const [viewModule, confirmationModule, selectModule, dateTimeModule, entryEditorModule, actionBadgeModule, scannerModule] = await Promise.all([
       vite.ssrLoadModule(`/${viewPath}`),
       vite.ssrLoadModule(`/${confirmationPath}`),
       vite.ssrLoadModule(`/${selectPath}`),
       vite.ssrLoadModule(`/${dateTimePath}`),
+      vite.ssrLoadModule(`/${entryEditorPath}`),
       vite.ssrLoadModule(`/${actionBadgePath}`),
       vite.ssrLoadModule(`/${scannerPath}`)
     ])
@@ -176,6 +178,12 @@ test('Start/Stop obsługuje potwierdzenia, opis, licznik, błąd i uprawnienia w
       'work-time-registration-date-time'
     )
     dateTimeModule.default.ssrRender = undefined
+    entryEditorModule.default.render = compileClientRender(
+      fs.readFileSync(entryEditorPath, 'utf8'),
+      'WorkTimeEntryEditor.vue',
+      'work-time-registration-entry-editor'
+    )
+    entryEditorModule.default.ssrRender = undefined
     actionBadgeModule.default.render = compileClientRender(
       fs.readFileSync(actionBadgePath, 'utf8'),
       'WorkTimeActionBadge.vue',
@@ -329,22 +337,22 @@ test('Start/Stop obsługuje potwierdzenia, opis, licznik, błąd i uprawnienia w
       revision: 0
     }
     store.errorMessage = ''
+    const corrections = []
+    store.saveCorrection = async payload => { corrections.push(payload) }
     await nextTick()
     assert.match(content(root), /Pracownik/u)
     await click(buttonByAria(root, 'Edytuj godzinę wejścia i opis'))
-    assert.match(content(root), /Edytuj otwartą obecność/u)
+    assert.match(content(root), /Edytuj obecność/u)
     const editorDescription = find(root, candidate => candidate.tag === 'textarea')
-    await setModelValue(editorDescription, 'Niezapisany opis')
-    await click(buttonByAria(root, 'Zamknij'))
-    assert.match(content(root), /Odrzucić niezapisane zmiany/u)
-    await click(button(root, 'Kontynuuj edycję'))
-    assert.match(content(root), /Edytuj otwartą obecność/u)
+    await setModelValue(editorDescription, 'Zmieniony opis')
     await click(button(root, 'Zapisz'))
     assert.match(content(root), /Potwierdź zmianę/u)
     assert.ok(button(root, 'Potwierdź i zapisz'))
-    await click(buttonByAria(root, 'Zamknij'))
-    await click(button(root, 'Odrzuć zmiany'))
-    assert.doesNotMatch(content(root), /Edytuj otwartą obecność/u)
+    await click(button(root, 'Potwierdź i zapisz'))
+    assert.equal(corrections.length, 1)
+    assert.equal(corrections[0].endedAtMillis, null)
+    assert.equal(corrections[0].description, 'Zmieniony opis')
+    assert.doesNotMatch(content(root), /Edytuj obecność/u)
 
     accountStore.permissions = { can_use_work_time: true }
     store.openEntry = null

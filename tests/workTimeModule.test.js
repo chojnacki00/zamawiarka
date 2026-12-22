@@ -28,24 +28,31 @@ test('moduł Czas pracy ma chronione trasy oraz działające wejście i histori�
   assert.match(view, /grid-ios work-time-grid/u)
 })
 
-test('Aktualnie w pracy korzysta z jednej listy, lokalnego timera i chronionej korekty', async () => {
-  const [registration, current, store, service, backend] = await Promise.all([
+test('Aktualnie w pracy korzysta z osobnego kafelka, jednej listy, lokalnego timera i wspólnej korekty', async () => {
+  const [menu, registration, history, current, editor, store, service, backend] = await Promise.all([
+    readFile(new URL('../src/views/CzasPracyView.vue', import.meta.url), 'utf8'),
     readFile(new URL('../src/views/CzasPracyRejestracjaView.vue', import.meta.url), 'utf8'),
+    readFile(new URL('../src/views/CzasPracyHistoriaView.vue', import.meta.url), 'utf8'),
     readFile(new URL('../src/views/CzasPracyAktualnieView.vue', import.meta.url), 'utf8'),
+    readFile(new URL('../src/components/workTime/WorkTimeEntryEditor.vue', import.meta.url), 'utf8'),
     readFile(new URL('../src/stores/workTimeStore.js', import.meta.url), 'utf8'),
     readFile(new URL('../src/services/workTime.js', import.meta.url), 'utf8'),
     readFile(new URL('../functions/workTime.js', import.meta.url), 'utf8')
   ])
-  assert.match(registration, /Aktualnie w pracy/u)
-  assert.match(registration, /store\.openTeamEntries\.length/u)
+  assert.match(menu, /Aktualnie w pracy/u)
+  assert.match(menu, /store\.openTeamEntries\.length/u)
+  assert.match(menu, /loadOpenTeam/u)
+  assert.doesNotMatch(registration, /czas-pracy\/aktualnie-w-pracy/u)
   assert.match(registration, /registration-topbar/u)
   assert.match(registration, /position:sticky/u)
   assert.match(current, /compareEmployeeSelectItems/u)
   assert.match(current, /setInterval/u)
   assert.match(current, /clearInterval/u)
   assert.match(current, /visibilitychange/u)
-  assert.match(current, /Skoryguj godziny i zakończ/u)
-  assert.match(current, /WorkTimeDateTimeRow/u)
+  assert.match(current, /Edytuj obecność/u)
+  for (const source of [registration, history, current]) assert.match(source, /WorkTimeEntryEditor/u)
+  assert.match(editor, /Zakończ obecność/u)
+  assert.match(editor, /endedAtMillis/u)
   assert.match(store, /loadOpenTeam/u)
   assert.match(store, /openTeamStale/u)
   assert.match(service, /listOpenWorkTimeEntries/u)
@@ -53,7 +60,7 @@ test('Aktualnie w pracy korzysta z jednej listy, lokalnego timera i chronionej k
   assert.match(backend, /expectedRevision/u)
 })
 
-test('Ustawienia Czasu pracy są właścicielskim ekranem bez fikcyjnych zapisów', async () => {
+test('Ustawienia Czasu pracy prowadzą właściciela do terminali QR', async () => {
   const [menu, settings, access] = await Promise.all([
     readFile(new URL('../src/views/CzasPracyView.vue', import.meta.url), 'utf8'),
     readFile(new URL('../src/views/CzasPracyUstawieniaView.vue', import.meta.url), 'utf8'),
@@ -61,7 +68,8 @@ test('Ustawienia Czasu pracy są właścicielskim ekranem bez fikcyjnych zapisó
   ])
   assert.match(menu, /authorizationStore\.isOwner/u)
   assert.match(menu, /czas-pracy\/ustawienia/u)
-  assert.match(settings, /są w przygotowaniu/u)
+  assert.match(settings, /Terminale QR/u)
+  assert.match(settings, /czas-pracy\/ustawienia\/terminale-qr/u)
   assert.doesNotMatch(settings, /type="checkbox"/u)
   assert.match(access, /'\/czas-pracy\/ustawienia'/u)
 })
@@ -140,15 +148,17 @@ test('Start/Stop ma opcjonalny opis wewnątrz potwierdzenia', async () => {
 })
 
 test('etap 4 pokazuje zwarty audyt, anulowanie i licznik otwartej obecności', async () => {
-  const [registration, history, service, store] = await Promise.all([
+  const [registration, history, editor, service, store] = await Promise.all([
     readFile(new URL('../src/views/CzasPracyRejestracjaView.vue', import.meta.url), 'utf8'),
     readFile(new URL('../src/views/CzasPracyHistoriaView.vue', import.meta.url), 'utf8'),
+    readFile(new URL('../src/components/workTime/WorkTimeEntryEditor.vue', import.meta.url), 'utf8'),
     readFile(new URL('../src/services/workTime.js', import.meta.url), 'utf8'),
     readFile(new URL('../src/stores/workTimeStore.js', import.meta.url), 'utf8')
   ])
   assert.match(registration, /work-time-running-duration/u)
   assert.match(registration, /stateCalculatedAtMillis/u)
-  assert.match(registration, /Edytuj otwartą obecność/u)
+  assert.match(registration, /WorkTimeEntryEditor/u)
+  assert.match(editor, /Edytuj obecność/u)
   assert.match(history, /<dt>Otwarto<\/dt>/u)
   assert.match(history, /<dt>Zamknięto<\/dt>/u)
   assert.doesNotMatch(history, /Pokaż anulowane/u)

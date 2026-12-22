@@ -52,3 +52,11 @@ export const buildRestaurantOwnerActivationUrl = ({ token, ...options } = {}) =>
   url.searchParams.set('t', normalizedToken)
   return url.toString()
 }
+
+export const buildWorkTimeQrTerminalUrl = options => {
+  const url = new URL(
+    '/terminal-qr',
+    `${resolvePublicAppBaseUrl(options)}/`
+  )
+  return url.toString()
+}

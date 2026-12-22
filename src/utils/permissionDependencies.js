@@ -16,7 +16,8 @@ export const normalizePermissionDependencies = permissions => {
 
   if (
     normalized.can_display_work_time_qr === true ||
-    normalized.can_register_work_time_without_qr === true
+    normalized.can_register_work_time_without_qr === true ||
+    normalized.can_manage_work_time_qr_terminals === true
   ) {
     normalized.can_use_work_time = true
   }
@@ -30,6 +31,7 @@ export const normalizePermissionDependencies = permissions => {
     normalized.can_correct_work_time = false
     normalized.can_display_work_time_qr = false
     normalized.can_register_work_time_without_qr = false
+    normalized.can_manage_work_time_qr_terminals = false
   }
 
   if (normalized.can_manage_team_work_time !== true) {
@@ -70,7 +72,8 @@ export const togglePermissionWithDependencies = (
   if (
     [
       'can_display_work_time_qr',
-      'can_register_work_time_without_qr'
+      'can_register_work_time_without_qr',
+      'can_manage_work_time_qr_terminals'
     ].includes(permissionKey) &&
     permissions?.can_use_work_time !== true
   ) {
@@ -97,6 +100,7 @@ export const togglePermissionWithDependencies = (
     nextPermissions.can_correct_work_time = false
     nextPermissions.can_display_work_time_qr = false
     nextPermissions.can_register_work_time_without_qr = false
+    nextPermissions.can_manage_work_time_qr_terminals = false
   }
 
   if (

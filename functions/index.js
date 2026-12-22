@@ -1,6 +1,7 @@
 'use strict'
 
 const { initializeApp } = require('firebase-admin/app')
+const { getAuth } = require('firebase-admin/auth')
 const { FieldValue, getFirestore } = require('firebase-admin/firestore')
 const { defineSecret } = require('firebase-functions/params')
 const {
@@ -23,6 +24,9 @@ const {
 const {
   createWorkTimeHandlers
 } = require('./workTime.js')
+const {
+  createWorkTimeTerminalHandlers
+} = require('./workTimeTerminals.js')
 const {
   NOTIFICATION_TYPES,
   buildNotificationContent,
@@ -77,6 +81,13 @@ const WORK_TIME_RUNTIME_OPTIONS = Object.freeze({
   timeoutSeconds: 30,
   retry: false
 })
+const WORK_TIME_TERMINAL_AUTH_RUNTIME_OPTIONS = Object.freeze({
+  ...WORK_TIME_RUNTIME_OPTIONS,
+  // Firebase CLI rozwija skrót z końcowym "@" do konta w projekcie
+  // będącym jawnym celem wdrożenia. Tylko funkcje korzystające z Admin Auth
+  // otrzymują tę silniejszą, wydzieloną tożsamość runtime.
+  serviceAccount: 'gm-terminal-auth-runtime@'
+})
 const PLATFORM_ADMIN_RUNTIME_OPTIONS = Object.freeze({
   region: REGION,
   minInstances: 0,
@@ -124,6 +135,11 @@ const platformAdministrationHandlers = createPlatformAdministrationHandlers({
 })
 const workTimeHandlers = createWorkTimeHandlers({
   db: getFirestore(),
+  HttpsError
+})
+const workTimeTerminalHandlers = createWorkTimeTerminalHandlers({
+  db: getFirestore(),
+  auth: getAuth(),
   HttpsError
 })
 
@@ -246,6 +262,46 @@ exports.addMissingWorkTimeEntry = onCall(
 exports.cancelWorkTimeEntry = onCall(
   WORK_TIME_RUNTIME_OPTIONS,
   workTimeHandlers.cancelWorkTimeEntry
+)
+exports.listWorkTimeQrTerminals = onCall(
+  WORK_TIME_RUNTIME_OPTIONS,
+  workTimeTerminalHandlers.listWorkTimeQrTerminals
+)
+exports.createWorkTimeQrTerminalActivation = onCall(
+  WORK_TIME_RUNTIME_OPTIONS,
+  workTimeTerminalHandlers.createWorkTimeQrTerminalActivation
+)
+exports.claimWorkTimeQrTerminalActivation = onCall(
+  WORK_TIME_RUNTIME_OPTIONS,
+  workTimeTerminalHandlers.claimWorkTimeQrTerminalActivation
+)
+exports.approveWorkTimeQrTerminalActivation = onCall(
+  WORK_TIME_TERMINAL_AUTH_RUNTIME_OPTIONS,
+  workTimeTerminalHandlers.approveWorkTimeQrTerminalActivation
+)
+exports.getWorkTimeQrTerminalActivationStatus = onCall(
+  WORK_TIME_TERMINAL_AUTH_RUNTIME_OPTIONS,
+  workTimeTerminalHandlers.getWorkTimeQrTerminalActivationStatus
+)
+exports.renameWorkTimeQrTerminal = onCall(
+  WORK_TIME_RUNTIME_OPTIONS,
+  workTimeTerminalHandlers.renameWorkTimeQrTerminal
+)
+exports.revokeWorkTimeQrTerminal = onCall(
+  WORK_TIME_TERMINAL_AUTH_RUNTIME_OPTIONS,
+  workTimeTerminalHandlers.revokeWorkTimeQrTerminal
+)
+exports.deleteWorkTimeQrTerminal = onCall(
+  WORK_TIME_TERMINAL_AUTH_RUNTIME_OPTIONS,
+  workTimeTerminalHandlers.deleteWorkTimeQrTerminal
+)
+exports.getWorkTimeQrTerminalContext = onCall(
+  WORK_TIME_RUNTIME_OPTIONS,
+  workTimeTerminalHandlers.getWorkTimeQrTerminalContext
+)
+exports.createWorkTimeTerminalQrCode = onCall(
+  WORK_TIME_RUNTIME_OPTIONS,
+  workTimeTerminalHandlers.createWorkTimeTerminalQrCode
 )
 
 const listScheduleEmployeeIds = async (db, restaurantId, scheduleId) => {

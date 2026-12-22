@@ -51,6 +51,8 @@ const routes = [
   { path: '/czas-pracy/aktualnie-w-pracy', name: 'CzasPracyAktualnie', component: () => import('./views/CzasPracyAktualnieView.vue') },
   { path: '/czas-pracy/kod-qr', name: 'CzasPracyKodQr', component: () => import('./views/CzasPracyKodQrView.vue') },
   { path: '/czas-pracy/ustawienia', name: 'CzasPracyUstawienia', component: () => import('./views/CzasPracyUstawieniaView.vue') },
+  { path: '/czas-pracy/ustawienia/terminale-qr', name: 'CzasPracyTerminaleQr', component: () => import('./views/CzasPracyTerminaleQrView.vue') },
+  { path: '/terminal-qr', name: 'TerminalQr', component: () => import('./views/WorkTimeQrTerminalView.vue') },
   { path: '/pomoc', name: 'Pomoc', component: () => import('./views/HelpView.vue') },
   { path: '/pomoc/:id', name: 'PomocArtykul', component: () => import('./views/HelpArticleView.vue') },
   { path: '/zamawiarka', name: 'Zamawiarka', component: ZamawiarkaView },

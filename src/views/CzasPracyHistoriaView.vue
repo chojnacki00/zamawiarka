@@ -60,18 +60,29 @@
       </section>
     </div>
 
+    <WorkTimeEntryEditor
+      v-if="correctionEntry"
+      :entry="correctionEntry"
+      :employee-name="selectedEmployeeName"
+      :time-zone="store.restaurantTimeZone"
+      :server-now-millis="serverNowMillis"
+      :pending="store.isSaving"
+      :error="correctionError"
+      @cancel="closeCorrectionForm"
+      @save="saveCorrection"
+    />
+
     <div v-if="editForm.open" class="history-modal-overlay" @click.self="closeEditForm">
-      <section class="history-modal" role="dialog" aria-modal="true" :aria-labelledby="editForm.entryId ? 'correction-title' : 'add-title'">
-        <button class="history-modal-close" type="button" aria-label="Zamknij" :disabled="store.isSaving" @click="closeEditForm">×</button><h2 :id="editForm.entryId ? 'correction-title' : 'add-title'">{{ editForm.entryId ? 'Korekta czasu pracy' : 'Dodaj obecność' }}</h2><p>Osoba: <strong>{{ selectedEmployeeName }}</strong></p>
+      <section class="history-modal" role="dialog" aria-modal="true" aria-labelledby="add-title">
+        <button class="history-modal-close" type="button" aria-label="Zamknij" :disabled="store.isSaving" @click="closeEditForm">×</button><h2 id="add-title">Dodaj obecność</h2><p>Osoba: <strong>{{ selectedEmployeeName }}</strong></p>
         <div class="history-edit-stack">
           <WorkTimeDateTimeRow v-model:date-value="editForm.startDate" v-model:time-value="editForm.startTime" date-label="Data od" time-label="Godzina od" time-placeholder="08:00" @time-blur="normalizeEditTime('startTime')" />
           <WorkTimeDateTimeRow v-model:date-value="editForm.endDate" v-model:time-value="editForm.endTime" date-label="Data do" time-label="Godzina do" time-placeholder="16:00" @time-blur="normalizeEditTime('endTime')" />
         </div>
         <label class="history-reason"><span>Opis zmiany (opcjonalnie)</span><textarea v-model="editForm.description" maxlength="200" rows="3" placeholder="Dodaj krótki opis"></textarea></label>
-        <label v-if="editForm.entryId && editTimeChanged" class="history-reason"><span>Powód korekty godzin</span><textarea v-model="editForm.reason" maxlength="200" rows="3" placeholder="Podaj powód zmiany godzin"></textarea></label>
         <p v-if="editForm.error" class="history-error" role="alert">{{ editForm.error }}</p>
-        <div v-if="editForm.confirming" class="history-confirmation"><strong>{{ editForm.entryId ? 'Potwierdź zmianę' : 'Potwierdź zapis' }}</strong><span v-if="editForm.entryId">Przed: {{ editForm.beforeLabel }}</span><span>Po: {{ editForm.afterLabel }}</span><span v-if="editForm.description.trim()">Opis: {{ editForm.description.trim() }}</span><span v-if="editForm.entryId && editTimeChanged">Powód: {{ editForm.reason.trim() }}</span></div>
-        <div class="history-modal-actions"><button type="button" :disabled="store.isSaving" @click="editForm.confirming ? (editForm.confirming = false) : closeEditForm()">{{ editForm.confirming ? 'Wróć' : 'Anuluj' }}</button><button class="primary" type="button" :disabled="store.isSaving" @click="editForm.confirming ? saveEdit() : prepareConfirmation()">{{ store.isSaving ? 'Zapisywanie…' : editForm.confirming ? (editForm.entryId ? 'Potwierdź i zapisz' : 'Potwierdź zapis') : 'Zapisz' }}</button></div>
+        <div v-if="editForm.confirming" class="history-confirmation"><strong>Potwierdź zapis</strong><span>Po: {{ editForm.afterLabel }}</span><span v-if="editForm.description.trim()">Opis: {{ editForm.description.trim() }}</span></div>
+        <div class="history-modal-actions"><button type="button" :disabled="store.isSaving" @click="editForm.confirming ? (editForm.confirming = false) : closeEditForm()">{{ editForm.confirming ? 'Wróć' : 'Anuluj' }}</button><button class="primary" type="button" :disabled="store.isSaving" @click="editForm.confirming ? saveEdit() : prepareConfirmation()">{{ store.isSaving ? 'Zapisywanie…' : editForm.confirming ? 'Potwierdź zapis' : 'Zapisz' }}</button></div>
       </section>
     </div>
 
@@ -90,13 +101,14 @@ import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import EmployeeSearchSelect from '../components/common/EmployeeSearchSelect.vue'
 import WorkTimeDateTimeRow from '../components/workTime/WorkTimeDateTimeRow.vue'
+import WorkTimeEntryEditor from '../components/workTime/WorkTimeEntryEditor.vue'
 import { useAuthorizationStore } from '../stores/authorizationStore.js'
 import { useWorkTimeStore } from '../stores/workTimeStore.js'
 import { buildEmployeeSelectOptions, getEmployeeSelectPresentation } from '../utils/employeeSelect.js'
 import { buildWorkTimeHistoryRange, formatWorkTimeDateTime, formatWorkTimeDuration, getCurrentWorkTimeMonthRange, getWorkTimeMonthEndDate, localDateTimeToMillis, normalizeWorkTimeClockInput, workTimeEntrySpansLocalDates } from '../utils/workTime.js'
 
 const router=useRouter(),authorizationStore=useAuthorizationStore(),store=useWorkTimeStore()
-const nowMillis=ref(Date.now()),summaryReceivedAtMillis=ref(Date.now()),detailsEntry=ref(null)
+const nowMillis=ref(Date.now()),summaryReceivedAtMillis=ref(Date.now()),detailsEntry=ref(null),correctionEntry=ref(null),correctionError=ref('')
 let clockTimer=null
 const draftRange=reactive({dateFrom:'',timeFrom:'00:00',dateTo:'',timeTo:'23:59',includeCancelled:true,fullMonth:true})
 const editForm=reactive({open:false,entryId:null,expectedRevision:0,originalStart:null,originalEnd:null,startDate:'',startTime:'',endDate:'',endTime:'',initialStartDate:'',initialStartTime:'',initialEndDate:'',initialEndTime:'',description:'',reason:'',error:'',confirming:false,beforeLabel:'',afterLabel:''})
@@ -110,23 +122,8 @@ const liveIncrement=computed(()=>{const summary=store.historySummary;if(!summary
 const liveTotalMilliseconds=computed(()=>(store.historySummary?.totalMilliseconds||0)+liveIncrement.value)
 const liveRunningMilliseconds=computed(()=>(store.historySummary?.runningMilliseconds||0)+liveIncrement.value)
 const appliedRangeDescription=computed(()=>{const range=store.appliedHistoryRange;return range?`Od ${range.dateFrom} ${range.timeFrom} do ${range.dateTo} ${range.timeTo}`:''})
-const editStartedAtMillis=computed(()=>{
-  if(
-    editForm.entryId&&
-    editForm.startDate===editForm.initialStartDate&&
-    editForm.startTime===editForm.initialStartTime
-  )return editForm.originalStart
-  return localDateTimeToMillis({date:editForm.startDate,time:editForm.startTime,timeZone:store.restaurantTimeZone})
-})
-const editEndedAtMillis=computed(()=>{
-  if(
-    editForm.entryId&&
-    editForm.endDate===editForm.initialEndDate&&
-    editForm.endTime===editForm.initialEndTime
-  )return editForm.originalEnd
-  return localDateTimeToMillis({date:editForm.endDate,time:editForm.endTime,timeZone:store.restaurantTimeZone})
-})
-const editTimeChanged=computed(()=>Boolean(editForm.entryId)&&(editStartedAtMillis.value!==editForm.originalStart||editEndedAtMillis.value!==editForm.originalEnd))
+const editStartedAtMillis=computed(()=>localDateTimeToMillis({date:editForm.startDate,time:editForm.startTime,timeZone:store.restaurantTimeZone}))
+const editEndedAtMillis=computed(()=>localDateTimeToMillis({date:editForm.endDate,time:editForm.endTime,timeZone:store.restaurantTimeZone}))
 const formatDateTime=formatWorkTimeDateTime,formatDuration=formatWorkTimeDuration
 const duration=entry=>formatDuration(entry.isOpen?Math.max(0,serverNowMillis.value-entry.effectiveStartedAtMillis):entry.durationMilliseconds)
 const spansDates=entry=>workTimeEntrySpansLocalDates({startedAtMillis:entry.effectiveStartedAtMillis,endedAtMillis:entry.effectiveEndedAtMillis,restaurantTimeZone:entry.restaurantTimeZone})
@@ -147,22 +144,32 @@ const loadMore=async()=>{try{const result=await store.loadHistory({append:true})
 const changeEmployee=async employeeId=>{store.selectEmployee(employeeId);detailsEntry.value=null;if(!store.requiresSelection)await load(store.appliedHistoryRange||buildRange())}
 const initialize=async()=>{try{await store.loadTeamEmployees();if(!draftRange.dateFrom)setCurrentMonth();if(!store.requiresSelection)await load(buildRange())}catch{}}
 const resetEditForm=()=>Object.assign(editForm,{open:false,entryId:null,expectedRevision:0,originalStart:null,originalEnd:null,startDate:'',startTime:'',endDate:'',endTime:'',initialStartDate:'',initialStartTime:'',initialEndDate:'',initialEndTime:'',description:'',reason:'',error:'',confirming:false,beforeLabel:'',afterLabel:''})
-const openCorrectionForm=entry=>{const start=localInputParts(entry.effectiveStartedAtMillis),end=localInputParts(entry.effectiveEndedAtMillis||serverNowMillis.value);Object.assign(editForm,{open:true,entryId:entry.id,expectedRevision:entry.revision,originalStart:entry.effectiveStartedAtMillis,originalEnd:entry.effectiveEndedAtMillis,startDate:start.date,startTime:start.time,endDate:end.date,endTime:end.time,initialStartDate:start.date,initialStartTime:start.time,initialEndDate:end.date,initialEndTime:end.time,description:entry.description||'',reason:'',error:'',confirming:false,beforeLabel:entryRange(entry),afterLabel:''})}
+const openCorrectionForm=entry=>{correctionError.value='';correctionEntry.value=entry}
+const closeCorrectionForm=()=>{if(!store.isSaving){correctionEntry.value=null;correctionError.value=''}}
+const saveCorrection=async payload=>{
+  if(!correctionEntry.value)return
+  correctionError.value=''
+  try{
+    await store.saveCorrection({entryId:correctionEntry.value.id,expectedRevision:correctionEntry.value.revision,...payload})
+    summaryReceivedAtMillis.value=Date.now()
+    closeCorrectionForm()
+  }catch(error){correctionError.value=store.errorMessage||error.message||'Nie udało się zapisać zmiany.'}
+}
 const openAddForm=()=>{const end=localInputParts(serverNowMillis.value),start=localInputParts(serverNowMillis.value-8*60*60*1000);Object.assign(editForm,{open:true,entryId:null,expectedRevision:0,originalStart:null,originalEnd:null,startDate:start.date,startTime:start.time,endDate:start.date,endTime:end.time,initialStartDate:'',initialStartTime:'',initialEndDate:'',initialEndTime:'',description:'',reason:'',error:'',confirming:false,beforeLabel:'',afterLabel:''})}
 const closeEditForm=()=>{if(!store.isSaving)resetEditForm()}
-const editPayload=()=>{normalizeEditTime('startTime');normalizeEditTime('endTime');const startedAtMillis=editStartedAtMillis.value,endedAtMillis=editEndedAtMillis.value;if(!Number.isFinite(startedAtMillis)||!Number.isFinite(endedAtMillis)||endedAtMillis<=startedAtMillis)throw new Error('Podaj prawidłowy początek i koniec obecności.');if(endedAtMillis>serverNowMillis.value||startedAtMillis>serverNowMillis.value)throw new Error('Godziny nie mogą być z przyszłości.');if(editForm.entryId&&editTimeChanged.value&&editForm.reason.trim().length<3)throw new Error('Podaj krótki powód korekty godzin.');return{startedAtMillis,endedAtMillis,description:editForm.description.trim()||null,reason:editForm.entryId&&editTimeChanged.value?editForm.reason.trim():null}}
-const prepareConfirmation=()=>{try{editForm.error='';const payload=editPayload(),current=store.history.find(entry=>entry.id===editForm.entryId);if(editForm.entryId&&!editTimeChanged.value&&(editForm.description.trim()||null)===(current?.description||null))throw new Error('Nie zmieniono godzin ani opisu.');editForm.afterLabel=`${formatDateTime(payload.startedAtMillis,store.restaurantTimeZone)} – ${formatDateTime(payload.endedAtMillis,store.restaurantTimeZone)}`;editForm.confirming=true}catch(error){editForm.error=error.message}}
-const saveEdit=async()=>{try{editForm.error='';const payload=editPayload();if(editForm.entryId)await store.saveCorrection({entryId:editForm.entryId,expectedRevision:editForm.expectedRevision,...payload});else await store.addMissingEntry(payload);summaryReceivedAtMillis.value=Date.now();resetEditForm()}catch(error){editForm.error=store.errorMessage||error.message}}
+const editPayload=()=>{normalizeEditTime('startTime');normalizeEditTime('endTime');const startedAtMillis=editStartedAtMillis.value,endedAtMillis=editEndedAtMillis.value;if(!Number.isFinite(startedAtMillis)||!Number.isFinite(endedAtMillis)||endedAtMillis<=startedAtMillis)throw new Error('Podaj prawidłowy początek i koniec obecności.');if(endedAtMillis>serverNowMillis.value||startedAtMillis>serverNowMillis.value)throw new Error('Godziny nie mogą być z przyszłości.');return{startedAtMillis,endedAtMillis,description:editForm.description.trim()||null,reason:null}}
+const prepareConfirmation=()=>{try{editForm.error='';const payload=editPayload();editForm.afterLabel=`${formatDateTime(payload.startedAtMillis,store.restaurantTimeZone)} – ${formatDateTime(payload.endedAtMillis,store.restaurantTimeZone)}`;editForm.confirming=true}catch(error){editForm.error=error.message}}
+const saveEdit=async()=>{try{editForm.error='';await store.addMissingEntry(editPayload());summaryReceivedAtMillis.value=Date.now();resetEditForm()}catch(error){editForm.error=store.errorMessage||error.message}}
 const resetCancellation=()=>Object.assign(cancelForm,{open:false,entryId:null,expectedRevision:0,reason:'',rangeLabel:'',error:''})
 const openCancellation=entry=>Object.assign(cancelForm,{open:true,entryId:entry.id,expectedRevision:entry.revision,reason:'',rangeLabel:entryRange(entry),error:''})
 const closeCancellation=()=>{if(!store.isSaving)resetCancellation()}
 const confirmCancellation=async()=>{cancelForm.error='';if(cancelForm.reason.trim().length<3){cancelForm.error='Podaj krótki powód anulowania.';return}try{await store.cancelEntry({entryId:cancelForm.entryId,expectedRevision:cancelForm.expectedRevision,reason:cancelForm.reason.trim()});summaryReceivedAtMillis.value=Date.now();resetCancellation()}catch(error){cancelForm.error=store.errorMessage||error.message}}
 const handleVisibility=async()=>{if(document.visibilityState!=='visible'||store.requiresSelection)return;try{await Promise.all([store.refreshState({preserveMessage:true}),load(store.appliedHistoryRange||buildRange())])}catch{}}
-watch(contextKey,(next,previous)=>{if(next===previous)return;resetEditForm();resetCancellation();detailsEntry.value=null;store.clearSensitiveData();setCurrentMonth();initialize()})
+watch(contextKey,(next,previous)=>{if(next===previous)return;resetEditForm();resetCancellation();correctionEntry.value=null;correctionError.value='';detailsEntry.value=null;store.clearSensitiveData();setCurrentMonth();initialize()})
 watch(()=>draftRange.dateFrom,(dateFrom,previous)=>{if(!dateFrom||dateFrom===previous)return;const dateTo=getWorkTimeMonthEndDate(dateFrom);if(!dateTo)return;draftRange.dateTo=dateTo;draftRange.timeTo='23:59';draftRange.fullMonth=true})
 watch(()=>editForm.startDate,(startDate,previous)=>{if(!editForm.open||editForm.entryId||!startDate||startDate===previous)return;editForm.endDate=startDate})
 onMounted(()=>{initialize();clockTimer=window.setInterval(()=>{nowMillis.value=Date.now()},1000);document.addEventListener('visibilitychange',handleVisibility)})
-onBeforeUnmount(()=>{window.clearInterval(clockTimer);document.removeEventListener('visibilitychange',handleVisibility);resetEditForm();resetCancellation();detailsEntry.value=null})
+onBeforeUnmount(()=>{window.clearInterval(clockTimer);document.removeEventListener('visibilitychange',handleVisibility);resetEditForm();resetCancellation();correctionEntry.value=null;detailsEntry.value=null})
 </script>
 
 <style scoped>
